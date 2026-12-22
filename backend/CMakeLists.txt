@@ -18,10 +18,20 @@ find_package(libpqxx CONFIG REQUIRED)
 find_package(spdlog CONFIG REQUIRED)
 find_package(unofficial-sodium CONFIG REQUIRED)
 
-# Initially header-only. Add sources to these modules as implementation lands.
-add_library(exchange_domain INTERFACE)
-target_compile_features(exchange_domain INTERFACE cxx_std_23)
-target_link_libraries(exchange_domain INTERFACE Boost::multiprecision)
+add_library(exchange_domain
+    src/domain/arithmetic.cpp
+    src/domain/decimal.cpp
+    src/domain/enums.cpp
+)
+target_include_directories(exchange_domain PUBLIC src)
+target_compile_features(exchange_domain PUBLIC cxx_std_23)
+target_link_libraries(exchange_domain PUBLIC Boost::multiprecision)
+
+add_library(exchange_conversions
+    src/conversion/domain_text.cpp
+    src/api/domain_json.cpp
+)
+target_link_libraries(exchange_conversions PUBLIC exchange_domain JsonCpp::JsonCpp libpqxx::pqxx)
 
 add_library(exchange_matching INTERFACE)
 target_link_libraries(exchange_matching INTERFACE exchange_domain)
@@ -40,10 +50,30 @@ add_executable(exchange_backend
 
 target_link_libraries(exchange_backend PRIVATE spdlog::spdlog)
 target_link_libraries(exchange_backend PRIVATE Drogon::Drogon)
-target_link_libraries(exchange_backend PRIVATE libpqxx::pqxx)
+target_link_libraries(exchange_backend PRIVATE exchange_conversions)
 
 include(CTest)
 if(BUILD_TESTING)
     find_package(Catch2 3 CONFIG REQUIRED)
     include(Catch)
+
+    add_executable(arithmetic_tests tests/unit/arithmetic.cpp)
+    target_link_libraries(arithmetic_tests PRIVATE exchange_domain Catch2::Catch2WithMain)
+    catch_discover_tests(arithmetic_tests)
+
+    add_executable(conversion_tests
+        tests/unit/domain_json.cpp
+        tests/unit/domain_sql.cpp
+        tests/integration/domain_sql.cpp
+    )
+    target_link_libraries(conversion_tests PRIVATE exchange_conversions Catch2::Catch2WithMain)
+    catch_discover_tests(conversion_tests ADD_TAGS_AS_LABELS)
+
+    add_executable(decimal_tests tests/unit/decimal.cpp)
+    target_link_libraries(decimal_tests PRIVATE exchange_domain Catch2::Catch2WithMain)
+    catch_discover_tests(decimal_tests)
+
+    add_executable(enum_tests tests/unit/enums.cpp)
+    target_link_libraries(enum_tests PRIVATE exchange_domain Catch2::Catch2WithMain)
+    catch_discover_tests(enum_tests)
 endif()

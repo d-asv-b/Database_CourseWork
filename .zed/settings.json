@@ -1,0 +1,35 @@
+{
+  "languages": {
+      "C++": {
+          "language_servers": ["clangd"],
+          "document_folding_ranges": "on"
+      }
+  },
+  "lsp": {
+    "clangd": {
+      "binary": {
+        "path": "/usr/bin/python3",
+        "arguments": [
+          "-B",
+          ".zed/scripts/zed_clangd.py",
+          "--background-index",
+          "--query-driver=/usr/bin/g++,/usr/bin/c++"
+        ]
+      }
+    }
+  },
+  "dap": {
+    "CodeLLDB": {
+      "binary": "/home/developer/.local/share/zed/debug_adapters/CodeLLDB/CodeLLDB_v1.12.3/extension/adapter/codelldb"
+    },
+    "GDB": {
+      "binary": "/usr/bin/gdb",
+      "args": [
+        "--quiet",
+        "--interpreter=dap",
+        "-iex", "set debug dap-log-file /tmp/max-tg-gdb-dap.log",
+        "-iex", "set debug dap-log-level 2"
+      ]
+    }
+  }
+}

@@ -1,0 +1,107 @@
+name: Backend
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: exchange
+          POSTGRES_DB: exchange
+          POSTGRES_PASSWORD: test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U exchange -d exchange"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      VCPKG_ROOT: ${{ github.workspace }}/.ci/vcpkg
+      VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/.ci/vcpkg-cache
+      CMAKE_BUILD_PARALLEL_LEVEL: 2
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Prepare GCC and vcpkg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build autoconf-archive bison flex libtool
+          mkdir -p "$VCPKG_DEFAULT_BINARY_CACHE"
+          baseline=$(jq -r '."builtin-baseline"' backend/vcpkg.json)
+          git init "$VCPKG_ROOT"
+          git -C "$VCPKG_ROOT" fetch --depth=1 https://github.com/microsoft/vcpkg.git "$baseline"
+          git -C "$VCPKG_ROOT" checkout --detach FETCH_HEAD
+          "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
+
+      - uses: actions/cache@v5
+        with:
+          path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
+          key: backend-ubuntu-24.04-${{ hashFiles('backend/vcpkg.json') }}
+
+      - name: Run tests with PostgreSQL and measure line coverage
+        env:
+          POSTGRES_HOST: 127.0.0.1
+          POSTGRES_DB: exchange
+          POSTGRES_USER: exchange
+          POSTGRES_PASSWORD: test
+        run: |
+          ./backend/test.sh --coverage
+          cat backend/build/coverage/coverage.md >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: backend-coverage
+          path: |
+            backend/build/coverage/coverage.md
+            backend/build/coverage/coverage.svg
+          if-no-files-found: error
+
+  publish:
+    needs: tests
+    if: github.ref == 'refs/heads/master' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    concurrency: backend-coverage
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v8
+        with:
+          name: backend-coverage
+          path: ${{ runner.temp }}/report
+
+      - name: Publish the current master report
+        run: |
+          head=$(git ls-remote origin refs/heads/master | cut -f1)
+          if [[ "$head" != "$GITHUB_SHA" ]]; then
+            echo "A newer commit is already on master"
+            exit 0
+          fi
+
+          if git ls-remote --exit-code origin refs/heads/coverage; then
+            git fetch --depth=1 origin refs/heads/coverage
+            git switch -c coverage FETCH_HEAD
+          else
+            git switch --orphan coverage
+          fi
+
+          cp "$RUNNER_TEMP/report/coverage.svg" coverage.svg
+          cp "$RUNNER_TEMP/report/coverage.md" coverage.md
+          git add coverage.svg coverage.md
+          if ! git diff --cached --quiet; then
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -m "coverage: backend at ${GITHUB_SHA:0:12}"
+            git push origin HEAD:refs/heads/coverage
+          fi
