@@ -18,7 +18,10 @@ find_package(libpqxx CONFIG REQUIRED)
 find_package(spdlog CONFIG REQUIRED)
 find_package(unofficial-sodium CONFIG REQUIRED)
 
-add_library(exchange_domain STATIC src/domain/decimal.cpp)
+add_library(exchange_domain STATIC
+    src/domain/decimal.cpp
+    src/domain/market_rules.cpp
+)
 target_compile_features(exchange_domain PUBLIC cxx_std_23)
 target_include_directories(exchange_domain PUBLIC src)
 target_link_libraries(exchange_domain PUBLIC Boost::multiprecision)
@@ -48,7 +51,10 @@ if(BUILD_TESTING)
     find_package(Catch2 3 CONFIG REQUIRED)
     include(Catch)
 
-    add_executable(exchange_domain_tests tests/unit/domain_types_test.cpp)
+    add_executable(exchange_domain_tests
+        tests/unit/domain_types_test.cpp
+        tests/unit/market_rules_test.cpp
+    )
     target_link_libraries(exchange_domain_tests PRIVATE exchange_domain Catch2::Catch2WithMain)
     catch_discover_tests(exchange_domain_tests)
 endif()
