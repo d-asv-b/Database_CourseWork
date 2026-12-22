@@ -23,6 +23,7 @@ namespace exchange::server {
     void API::add_handlers() {
         drogon::app().registerHandler(
             "/",
+
             [this](const drogon::HttpRequestPtr &req, Callback &&callback) {
                 base_handler(req, std::move(callback));
             },
@@ -31,6 +32,7 @@ namespace exchange::server {
 
         drogon::app().registerHandler(
             "/health",
+
             [this](const drogon::HttpRequestPtr &req, Callback &&callback) {
                 health_handler(req, std::move(callback));
             },
@@ -39,6 +41,7 @@ namespace exchange::server {
 
         drogon::app().registerHandler(
             "/ready",
+
             [this](const drogon::HttpRequestPtr &req, Callback &&callback) {
                 ready_handler(req, std::move(callback));
             },
@@ -69,16 +72,25 @@ namespace exchange::server {
     }
 
     void API::ready_handler(const drogon::HttpRequestPtr &req, Callback &&callback) {
-        _db.submit(
-            [](database::Transaction& tx) { tx.exec("SELECT 1"); },
-            [callback = std::move(callback)](database::Status status) {
-                const bool ready = status == database::Status::ok;
+        auto handler =
+            [callback = std::move(callback)] (database::Status status) {
+                const bool ready = (status == database::Status::OK);
+
                 Json::Value json;
-                json["status"] = ready ? "ready" : "unavailable";
-                json["message"] = ready ? "App is ready." : "Database is unavailable.";
+
+                json["status"] =
+                    ready ? "ready" : "unavailable";
+                json["message"] =
+                    ready ? "App is ready." : "Database is unavailable.";
+
                 auto response = drogon::HttpResponse::newHttpJsonResponse(json);
-                response->setStatusCode(ready ? drogon::k200OK : drogon::k503ServiceUnavailable);
+                response->setStatusCode(
+                    ready ? drogon::k200OK : drogon::k503ServiceUnavailable
+                );
+
                 callback(response);
-            });
+            };
+
+        _db.check_ready(std::move(handler));
     }
 }

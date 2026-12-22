@@ -8,7 +8,7 @@ using namespace exchange::database;
 using namespace std::chrono_literals;
 
 namespace {
-    std::future<Status> submit(Database& db, Database::Work work) {
+    std::future<Status> submit(Database& db, Work work) {
         auto result = std::make_shared<std::promise<Status>>();
         db.submit(std::move(work), [result](Status s) { result->set_value(s); });
         return result->get_future();
@@ -24,21 +24,20 @@ TEST_CASE("Postgres transactions reuse the session after rollback", "[postgres]"
     REQUIRE(submit(db, [&](Transaction& tx) {
         tx.exec("CREATE TEMP TABLE probe (value text PRIMARY KEY)");
         tx.exec("INSERT INTO probe VALUES ($1)", pqxx::params{input});
-    }).get() == Status::ok);
+    }).get() == Status::OK);
 
     REQUIRE(submit(db, [&](Transaction& tx) {
         tx.exec("INSERT INTO probe VALUES ('rolled back')");
         tx.exec("INSERT INTO probe VALUES ($1)", pqxx::params{input});
-    }).get() == Status::conflict);
+    }).get() == Status::Conflict);
     REQUIRE(submit(db, [](Transaction& tx) {
         tx.exec("SELECT pg_sleep(2)");
-    }).get() == Status::timeout);
+    }).get() == Status::Timeout);
 
-    // A temp table is visible only to the same PostgreSQL session.
     std::string value;
     REQUIRE(submit(db, [&](Transaction& tx) {
         value = tx.exec("SELECT value FROM probe").one_row()[0].as<std::string>();
-    }).get() == Status::ok);
+    }).get() == Status::OK);
     REQUIRE(value == input);
 }
 
@@ -60,18 +59,18 @@ TEST_CASE("Postgres pool bounds parallel work and rejects overflow", "[postgres]
         });
     };
     auto a = hold(first);
-    // Allow worker one to dequeue before filling the one-slot queue again.
+    // В очереди одно место. Ждём, пока первый поток заберёт задачу и освободит его.
     REQUIRE(started.try_acquire_for(2s));
     auto b = hold(second);
     REQUIRE(started.try_acquire_for(2s));
     auto queued = submit(db, [](Transaction& tx) { tx.exec("SELECT 1"); });
     auto rejected = submit(db, [](Transaction&) {});
     REQUIRE(rejected.wait_for(0s) == std::future_status::ready);
-    REQUIRE(rejected.get() == Status::overloaded);
+    REQUIRE(rejected.get() == Status::Overloaded);
     release.set_value();
     db.disconnect();
-    REQUIRE(a.get() == Status::ok);
-    REQUIRE(b.get() == Status::ok);
+    REQUIRE(a.get() == Status::OK);
+    REQUIRE(b.get() == Status::OK);
     REQUIRE(first != second);
-    REQUIRE(queued.get() == Status::ok);
+    REQUIRE(queued.get() == Status::OK);
 }

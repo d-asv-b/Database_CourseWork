@@ -1,6 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
 
-# vcpkg reads manifest features when project() loads the toolchain.
 option(BUILD_TESTING "Configure backend tests" ON)
 if(BUILD_TESTING)
     list(APPEND VCPKG_MANIFEST_FEATURES tests)
@@ -18,7 +17,6 @@ find_package(libpqxx CONFIG REQUIRED)
 find_package(spdlog CONFIG REQUIRED)
 find_package(unofficial-sodium CONFIG REQUIRED)
 
-# Initially header-only. Add sources to these modules as implementation lands.
 add_library(exchange_domain INTERFACE)
 target_compile_features(exchange_domain INTERFACE cxx_std_23)
 target_link_libraries(exchange_domain INTERFACE Boost::multiprecision)
