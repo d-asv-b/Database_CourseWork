@@ -1,0 +1,26 @@
+{
+  "name": "Exchange · C++ and TypeScript",
+  "build": {
+    "dockerfile": "Dockerfile",
+    "context": ".."
+  },
+  "appPort": [
+      "127.0.0.1:8080:8080"
+  ],
+  "features": {
+    "ghcr.io/devcontainers/features/node:1": { "version": "24" }
+  },
+  "remoteUser": "vscode",
+  "onCreateCommand": ["sudo", "-n", "chsh", "-s", "/usr/bin/fish", "vscode"],
+  "postCreateCommand": ["cmake", "-S", "backend", "--preset", "debug"],
+  "customizations": {
+    "vscode": {
+      "extensions": ["ms-vscode.cpptools", "ms-vscode.cmake-tools"],
+      "settings": {
+        "cmake.sourceDirectory": "${workspaceFolder}/backend",
+        "cmake.configureOnOpen": false,
+        "terminal.integrated.defaultProfile.linux": "fish"
+      }
+    }
+  }
+}

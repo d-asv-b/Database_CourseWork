@@ -1,0 +1,20 @@
+{
+  "name": "exchange-backend",
+  "version-string": "0.1.0",
+  "builtin-baseline": "cd61e1e26a038e82d6550a3ebbe0fbbfe7da78e3",
+  "dependencies": [
+    "boost-multiprecision",
+    { "name": "drogon", "default-features": false },
+    { "name": "trantor", "features": ["spdlog"] },
+    "jsoncpp",
+    "libpqxx",
+    "libsodium",
+    "spdlog"
+  ],
+  "features": {
+    "tests": {
+      "description": "Build backend tests with Catch2",
+      "dependencies": ["catch2"]
+    }
+  }
+}
