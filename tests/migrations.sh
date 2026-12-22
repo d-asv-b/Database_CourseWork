@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+source database/env.sh
 tmp=$(mktemp -d)
 db="migration_test_$$"
 createdb "$db"

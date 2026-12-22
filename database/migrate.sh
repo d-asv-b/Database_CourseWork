@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+source "$(dirname "$0")/env.sh"
 export LC_ALL=C
 cd "$(dirname "$0")/migrations"
 snapshot=$(mktemp -d)

@@ -10,7 +10,7 @@
 cp backend/.env.example backend/.env
 ```
 
-В `backend/.env` задайте пароль в `POSTGRES_PASSWORD` и замените `POSTGRES_HOST=localhost` на `POSTGRES_HOST=postgres`. Остальные значения можно оставить без изменений.
+В `backend/.env` задайте пароль в `POSTGRES_PASSWORD` и проверьте, что указано `POSTGRES_HOST=postgres`. Остальные значения можно оставить без изменений.
 
 Внутри Dev Container адрес `localhost` указывает на сам контейнер разработки. По имени `postgres` сервер найдёт базу данных в общей сети Docker.
 

@@ -1,20 +1,28 @@
 # Миграции PostgreSQL
 
-Из корня проекта в Dev Container после подключения к сети exchange-dev
-заполните переменные libpq из настроек backend/.env. Для стандартного
-пользователя и базы команды выглядят так (пароль вводится скрыто).
+[Запустите PostgreSQL и подключите Dev Container к сети проекта](../README.md).
+Выполняйте команды из корня репозитория внутри Dev Container. В нём уже
+есть Bash, sha256sum и клиент PostgreSQL.
 
-```bash
-export PGHOST=postgres PGPORT=5432 PGUSER=exchange PGDATABASE=exchange
-read -rsp 'PostgreSQL password: ' PGPASSWORD
-export PGPASSWORD
+Скрипты загружают настройки подключения из `backend/.env` через Bash.
+Используйте доверенный файл с корректным для Bash синтаксисом.
+Непустые переменные окружения `PGHOST`, `PGPORT`, `PGUSER`, `PGDATABASE`
+и `PGPASSWORD` имеют приоритет. Если заданы все пять, файл не нужен.
+
+## Применение миграций
+
+```sh
 bash database/migrate.sh
-bash tests/migrations.sh
-unset PGPASSWORD
 ```
 
-Тест требует CREATEDB. Он создаёт отдельную БД и удаляет её при выходе.
-Для запуска нужны Bash, sha256sum и клиент PostgreSQL из Dev Container.
+## Проверка миграций
+
+```sh
+bash tests/migrations.sh
+```
+
+Тест создаёт отдельную базу данных, переключает на неё `PGDATABASE`
+и удаляет базу при выходе. Пользователю PostgreSQL нужно право `CREATEDB`.
 
 ## Добавление миграции
 
