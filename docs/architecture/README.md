@@ -32,7 +32,7 @@
 | Сборка и тесты | CMake 3.25 или новее, Ninja, vcpkg, Catch2 и CTest |
 
 Для Drogon и libpqxx выбраны версии портов из ревизии vcpkg
-[`a42af01`](https://github.com/microsoft/vcpkg/blob/a42af01b72c28a8e1d7b48107b33e4f286a55ef6/versions/baseline.json).
+[`cd61e1e`](https://github.com/microsoft/vcpkg/blob/cd61e1e26a038e82d6550a3ebbe0fbbfe7da78e3/versions/baseline.json).
 Полный идентификатор хранится в [манифесте](../../backend/vcpkg.json). Контейнер разработки использует ту же ревизию.
 
 ## ER-диаграмма

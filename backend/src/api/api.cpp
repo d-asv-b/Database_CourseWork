@@ -1,0 +1,93 @@
+#include "api.hpp"
+
+#include <drogon/HttpResponse.h>
+#include <drogon/HttpTypes.h>
+#include <json/value.h>
+
+namespace exchange::server {
+    API::API(const app::ServerConfig& config, database::Database& db)
+        : _config(config), _db(db) {}
+
+    void API::initialize() {
+        drogon::app()
+            .addListener(_config.host, _config.port)
+            .setThreadNum(_config.io_threads);
+
+        add_handlers();
+    }
+
+    void API::start_server() {
+        drogon::app().run();
+    }
+
+    void API::add_handlers() {
+        drogon::app().registerHandler(
+            "/",
+            [this](const drogon::HttpRequestPtr &req, Callback &&callback) {
+                base_handler(req, std::move(callback));
+            },
+            { drogon::Get }
+        );
+
+        drogon::app().registerHandler(
+            "/health",
+            [this](const drogon::HttpRequestPtr &req, Callback &&callback) {
+                health_handler(req, std::move(callback));
+            },
+            { drogon::Get }
+        );
+
+        drogon::app().registerHandler(
+            "/ready",
+            [this](const drogon::HttpRequestPtr &req, Callback &&callback) {
+                ready_handler(req, std::move(callback));
+            },
+            { drogon::Get }
+        );
+    }
+
+    void API::base_handler(const drogon::HttpRequestPtr &req, Callback &&callback) {
+        Json::Value json;
+
+        json["status"] = "ok";
+        json["message"] = "API is online!";
+
+        auto response = drogon::HttpResponse::newHttpJsonResponse(json);
+        callback(response);
+    }
+
+    void API::health_handler(const drogon::HttpRequestPtr &req, Callback &&callback) {
+        Json::Value json;
+
+        json["status"] = "ok";
+        json["message"] = "API is online!";
+
+        auto response = drogon::HttpResponse::newHttpJsonResponse(json);
+        response->setStatusCode(drogon::HttpStatusCode::k200OK);
+
+        callback(response);
+    }
+
+    void API::ready_handler(const drogon::HttpRequestPtr &req, Callback &&callback) {
+        const bool ready = _db.is_ready();
+
+        Json::Value json;
+
+        json["status"] = ready ?
+            "ready" :
+            "unavailable";
+        json["message"] = ready ?
+            "App is ready." :
+            "Database is down.";
+
+        auto response = drogon::HttpResponse::newHttpJsonResponse(json);
+
+        response->setStatusCode(
+            ready ?
+                drogon::HttpStatusCode::k200OK :
+                drogon::HttpStatusCode::k503ServiceUnavailable
+        );
+
+        callback(response);
+    }
+}
