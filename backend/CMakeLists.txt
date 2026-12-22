@@ -53,8 +53,9 @@ if(BUILD_TESTING)
 
     add_executable(exchange_domain_tests
         tests/unit/domain_types_test.cpp
+        tests/unit/domain_values_test.cpp
         tests/unit/market_rules_test.cpp
     )
-    target_link_libraries(exchange_domain_tests PRIVATE exchange_domain Catch2::Catch2WithMain)
+    target_link_libraries(exchange_domain_tests PRIVATE exchange_domain Catch2::Catch2WithMain JsonCpp::JsonCpp)
     catch_discover_tests(exchange_domain_tests)
 endif()

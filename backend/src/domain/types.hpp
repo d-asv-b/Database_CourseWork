@@ -69,6 +69,11 @@ public:
     }
 
     static DecimalValue parse(std::string_view text) {
+        if constexpr (Kind == DecimalKind::quantity) {
+            if (text.starts_with('-')) {
+                throw std::invalid_argument("Quantity must be nonnegative");
+            }
+        }
         return DecimalValue(Decimal::parse(text));
     }
 
