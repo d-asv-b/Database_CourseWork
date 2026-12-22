@@ -1,6 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
 
-# vcpkg reads manifest features when project() loads the toolchain.
 option(BUILD_TESTING "Configure backend tests" ON)
 if(BUILD_TESTING)
     list(APPEND VCPKG_MANIFEST_FEATURES tests)
@@ -57,7 +56,24 @@ if(BUILD_TESTING)
     find_package(Catch2 3 CONFIG REQUIRED)
     include(Catch)
 
-    add_executable(arithmetic_tests tests/unit/arithmetic.cpp)
+    add_executable(database_tests
+        tests/integration/database.cpp
+        src/db/database.cpp
+        src/app/config.cpp
+    )
+    target_include_directories(database_tests PRIVATE src)
+    target_link_libraries(database_tests
+        PRIVATE Catch2::Catch2WithMain libpqxx::pqxx spdlog::spdlog
+    )
+    catch_discover_tests(database_tests
+        PROPERTIES
+            LABELS integration
+            TIMEOUT 30
+    )
+
+    add_executable(arithmetic_tests
+        tests/unit/arithmetic.cpp
+    )
     target_link_libraries(arithmetic_tests PRIVATE exchange_domain Catch2::Catch2WithMain)
     catch_discover_tests(arithmetic_tests)
 
@@ -66,14 +82,21 @@ if(BUILD_TESTING)
         tests/unit/domain_sql.cpp
         tests/integration/domain_sql.cpp
     )
-    target_link_libraries(conversion_tests PRIVATE exchange_conversions Catch2::Catch2WithMain)
+    target_link_libraries(conversion_tests
+        PRIVATE exchange_conversions Catch2::Catch2WithMain)
     catch_discover_tests(conversion_tests ADD_TAGS_AS_LABELS)
 
-    add_executable(decimal_tests tests/unit/decimal.cpp)
-    target_link_libraries(decimal_tests PRIVATE exchange_domain Catch2::Catch2WithMain)
+    add_executable(decimal_tests
+        tests/unit/decimal.cpp
+    )
+    target_link_libraries(decimal_tests
+        PRIVATE exchange_domain Catch2::Catch2WithMain)
     catch_discover_tests(decimal_tests)
 
-    add_executable(enum_tests tests/unit/enums.cpp)
-    target_link_libraries(enum_tests PRIVATE exchange_domain Catch2::Catch2WithMain)
+    add_executable(enum_tests
+        tests/unit/enums.cpp
+    )
+    target_link_libraries(enum_tests
+        PRIVATE exchange_domain Catch2::Catch2WithMain)
     catch_discover_tests(enum_tests)
 endif()

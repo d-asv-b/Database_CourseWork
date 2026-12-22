@@ -23,6 +23,8 @@ namespace exchange::app {
         std::string password;
 
         std::size_t pool_size = 8;
+        std::size_t queue_size = 32;
+        std::chrono::milliseconds timeout{5000};
         std::chrono::seconds connect_timeout{5};
     };
 
