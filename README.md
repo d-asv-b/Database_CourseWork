@@ -40,6 +40,8 @@ docker network connect exchange-dev DEV_CONTAINER_NAME
 
 Этот шаг нужно повторить, если вы пересоздали Dev Container.
 
+Перед запуском сервера примените [миграции PostgreSQL](database/README.md).
+
 ## 4. Соберите и запустите сервер
 
 В терминале **внутри Dev Container** из корня репозитория выполните следующие команды.
