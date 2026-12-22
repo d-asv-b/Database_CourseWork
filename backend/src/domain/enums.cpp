@@ -31,6 +31,7 @@ namespace exchange::types {
             throw std::invalid_argument("Unknown enum name");
         }
 
+        #pragma region Enum names
         constexpr Entry<UserStatus> userStatusNames[] = {
             {UserStatus::Active, "ACTIVE"},
             {UserStatus::Blocked, "BLOCKED"},
@@ -86,8 +87,10 @@ namespace exchange::types {
             {LedgerTransactionType::Deposit, "DEPOSIT"},
             {LedgerTransactionType::Withdraw, "WITHDRAW"},
         };
+        #pragma endregion Enum names
     }
 
+    #pragma region String conversions
     std::string_view toString(UserStatus value) {
         return format(value, userStatusNames);
     }
@@ -167,4 +170,5 @@ namespace exchange::types {
     LedgerTransactionType parseLedgerTransactionType(std::string_view name) {
         return parse(name, ledgerTransactionTypeNames);
     }
+    #pragma endregion String conversions
 }

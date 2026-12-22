@@ -3,7 +3,7 @@
 #include <string_view>
 
 namespace exchange::types {
-    #pragma region Enums
+    #pragma region Domain enums
     enum class UserStatus {
         Active,
         Blocked
@@ -59,9 +59,9 @@ namespace exchange::types {
         Deposit,
         Withdraw
     };
-    #pragma endregion Enums
+    #pragma endregion Domain enums
 
-    #pragma region Converters
+    #pragma region String conversions
     [[nodiscard]] std::string_view toString(UserStatus value);
     [[nodiscard]] UserStatus parseUserStatus(std::string_view name);
 
@@ -91,5 +91,5 @@ namespace exchange::types {
 
     [[nodiscard]] std::string_view toString(LedgerTransactionType value);
     [[nodiscard]] LedgerTransactionType parseLedgerTransactionType(std::string_view name);
-    #pragma endregion Converters
+    #pragma endregion String conversions
 }

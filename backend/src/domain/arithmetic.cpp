@@ -5,6 +5,7 @@
 #include <utility>
 
 namespace exchange::types {
+    #pragma region Quantity and cost
     namespace {
         Integer affordableRaw(const Amount& budget, const Price& price, const Quantity& step) {
             if (budget.value().isNegative()) {
@@ -15,7 +16,7 @@ namespace exchange::types {
                 throw std::invalid_argument("Price and quantity step must be positive");
             }
 
-            // Делим один раз, затем переводим целое число шагов обратно в объём.
+            // Целочисленное деление даёт число полных шагов, которые можно оплатить.
             const Integer stepCost = price.value().raw() * step.value().raw();
             const Integer steps = budget.value().raw() * Decimal::factor() / stepCost;
 
@@ -50,7 +51,9 @@ namespace exchange::types {
     Quantity affordableQuantity(const Amount& budget, const Price& price, const Quantity& step) {
         return Quantity{ Decimal::fromRaw(affordableRaw(budget, price, step)) };
     }
+    #pragma endregion Quantity and cost
 
+    #pragma region Market validation
     MarketRules::MarketRules(
         Price tickSize,
         Quantity quantityStep,
@@ -83,6 +86,7 @@ namespace exchange::types {
             throw std::invalid_argument("Minimum quantity must be a positive multiple of the step");
         }
 
+        // Стоимость одного шага по цене в один тик должна быть кратна единице котируемого актива.
         const Integer cost = _tickSize.value().raw() * _quantityStep.value().raw();
         if (cost % (Decimal::factor() * _quoteUnit.raw()) != 0) {
             throw std::invalid_argument("Cost of one step at one tick exceeds quote asset precision");
@@ -115,6 +119,7 @@ namespace exchange::types {
             throw std::invalid_argument("Budget must be a positive multiple of the quote unit");
         }
     }
+    #pragma endregion Market validation
 
     Quantity MarketRules::marketBuyQuantity(
         const Amount& budget,
@@ -137,7 +142,7 @@ namespace exchange::types {
             }
         }
 
-        // До ограничения остатками ордеров доступный объём может выйти за диапазон NUMERIC(40,20).
+        // Ограничиваем объём до преобразования в Decimal, иначе возможна ошибка переполнения.
         const auto& available = std::min(takerRemaining, makerRemaining);
         const Integer affordable = affordableRaw(budget, price, _quantityStep);
 

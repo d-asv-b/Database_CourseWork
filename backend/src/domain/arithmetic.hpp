@@ -3,12 +3,11 @@
 #include "value.hpp"
 
 namespace exchange::types {
-    // Минимальная единица актива
+    // Минимальная единица актива равна 10^(-decimals), где decimals от 0 до 20.
     [[nodiscard]]
     Decimal assetUnit(int decimals);
 
-    // Точная стоимость сделки.
-    // Цена и объём должны быть кратны тику и шагу соответственно.
+    // Вычисляет стоимость без округления. Кратность цены тику и объёма шагу проверяет вызывающий код.
     [[nodiscard]]
     Amount notional(const Price& price, const Quantity& quantity);
 
@@ -29,13 +28,20 @@ namespace exchange::types {
                 Price tickSize,
                 Quantity quantityStep,
                 Quantity minQuantity,
-                int baseDecimals,int quoteDecimals
+                int baseDecimals,
+                int quoteDecimals
             );
 
             void validatePrice(const Price& price) const;
+
+            // Минимальный объём проверяется только при приёме заявки.
             void validateOrderQuantity(const Quantity& quantity) const;
+
+            // Начальный бюджет MARKET BUY должен быть положительным и кратным единице котируемого актива.
             void validateBudget(const Amount& budget) const;
 
+            // Объём сделки по текущей цене ограничен остатками обеих заявок и бюджета.
+            // Если денег не хватает на один шаг, возвращает ноль.
             [[nodiscard]]
             Quantity marketBuyQuantity(
                 const Amount& budget,

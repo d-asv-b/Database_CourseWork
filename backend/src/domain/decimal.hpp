@@ -12,6 +12,7 @@
 namespace exchange::types {
     using Integer = boost::multiprecision::cpp_int;
 
+    // Значение равно _raw / 10^20. Для NUMERIC(40,20) требуется |_raw| < 10^40.
     class Decimal {
         private:
             static const Integer Factor;
@@ -44,7 +45,7 @@ namespace exchange::types {
             [[nodiscard]]
             const Integer& raw() const noexcept;
 
-            #pragma region Checkers
+            #pragma region Predicates
             [[nodiscard]]
             bool isZero() const noexcept;
 
@@ -54,15 +55,18 @@ namespace exchange::types {
             [[nodiscard]]
             bool isNegative() const noexcept;
 
+            // Проверяет, делится ли значение на положительный шаг без остатка.
             [[nodiscard]]
             bool isMultipleOf(const Decimal& step) const;
-            #pragma endregion Checkers
+            #pragma endregion Predicates
 
             #pragma region Operators
             Decimal operator-() const;
 
             Decimal& operator+=(const Decimal& other);
             Decimal& operator-=(const Decimal& other);
+
+            // При потере точности умножение и деление выбрасывают std::domain_error.
             Decimal& operator*=(const Decimal& other);
             Decimal& operator/=(const Decimal& other);
 

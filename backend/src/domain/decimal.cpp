@@ -50,6 +50,7 @@ namespace exchange::types {
 
     Decimal::Decimal(std::int64_t value) : _raw(value * Factor) {}
 
+    #pragma region Conversions
     Decimal Decimal::fromString(std::string_view value) {
         const bool negative = value.starts_with('-');
         if (negative) {
@@ -114,8 +115,9 @@ namespace exchange::types {
     const Integer& Decimal::raw() const noexcept {
         return _raw;
     }
+    #pragma endregion Conversions
 
-    #pragma region Checkers
+    #pragma region Predicates
     bool Decimal::isZero() const noexcept {
         return _raw == 0;
     }
@@ -128,7 +130,6 @@ namespace exchange::types {
         return _raw < 0;
     }
 
-    // Кратно ли step
     bool Decimal::isMultipleOf(const Decimal& step) const {
         if (!step.isPositive()) {
             throw std::invalid_argument("Decimal step must be positive");
@@ -136,7 +137,7 @@ namespace exchange::types {
 
         return _raw % step._raw == 0;
     }
-    #pragma endregion Checkers
+    #pragma endregion Predicates
 
     #pragma region Operators
     Decimal Decimal::operator-() const {
