@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+tests_dir="$PWD/tests"
 source database/env.sh
 tmp=$(mktemp -d)
 db="migration_test_$$"
@@ -19,6 +20,7 @@ reject() {
 }
 
 bash migrate.sh
+psql -X -v ON_ERROR_STOP=1 -f "$tests_dir/identity.sql"
 before=$(query 'SELECT * FROM schema_migrations ORDER BY version')
 bash migrate.sh
 [[ -n "$before" && "$before" == "$(query 'SELECT * FROM schema_migrations ORDER BY version')" ]]
