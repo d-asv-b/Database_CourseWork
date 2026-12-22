@@ -1,18 +1,19 @@
-## Покрытие строк backend — 64.8% (381 из 588)
+## Покрытие строк backend — 74.6% (515 из 690)
 
 | Файл в `backend/src` | Покрыто строк | Покрытие |
 |---|---:|---:|
-| `api/api.cpp` | 0/51 | 0.0% |
+| `api/api.cpp` | 0/54 | 0.0% |
 | `api/api.hpp` | 0/1 | 0.0% |
 | `api/domain_json.cpp` | 8/8 | 100.0% |
 | `api/domain_json.hpp` | 17/17 | 100.0% |
 | `app/app.cpp` | 0/15 | 0.0% |
 | `app/app.hpp` | 0/1 | 0.0% |
-| `app/config.cpp` | 0/85 | 0.0% |
+| `app/config.cpp` | 51/88 | 58.0% |
 | `app/logging.cpp` | 0/12 | 0.0% |
 | `conversion/domain_text.cpp` | 76/78 | 97.4% |
 | `conversion/domain_text.hpp` | 16/16 | 100.0% |
-| `db/database.cpp` | 0/27 | 0.0% |
+| `db/database.cpp` | 80/120 | 66.7% |
+| `db/database.hpp` | 3/3 | 100.0% |
 | `db/domain_sql.hpp` | 16/16 | 100.0% |
 | `domain/arithmetic.cpp` | 76/76 | 100.0% |
 | `domain/decimal.cpp` | 99/99 | 100.0% |
