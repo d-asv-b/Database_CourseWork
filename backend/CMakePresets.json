@@ -22,6 +22,11 @@
       "cacheVariables": { "CMAKE_BUILD_TYPE": "Release", "BUILD_TESTING": "OFF" }
     },
     {
+      "name": "coverage",
+      "inherits": "debug",
+      "cacheVariables": { "CMAKE_CXX_FLAGS": "--coverage" }
+    },
+    {
       "name": "sanitize",
       "inherits": "debug",
       "cacheVariables": {
