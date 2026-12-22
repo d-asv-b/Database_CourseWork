@@ -69,25 +69,16 @@ namespace exchange::server {
     }
 
     void API::ready_handler(const drogon::HttpRequestPtr &req, Callback &&callback) {
-        const bool ready = _db.is_ready();
-
-        Json::Value json;
-
-        json["status"] = ready ?
-            "ready" :
-            "unavailable";
-        json["message"] = ready ?
-            "App is ready." :
-            "Database is down.";
-
-        auto response = drogon::HttpResponse::newHttpJsonResponse(json);
-
-        response->setStatusCode(
-            ready ?
-                drogon::HttpStatusCode::k200OK :
-                drogon::HttpStatusCode::k503ServiceUnavailable
-        );
-
-        callback(response);
+        _db.submit(
+            [](database::Transaction& tx) { tx.exec("SELECT 1"); },
+            [callback = std::move(callback)](database::Status status) {
+                const bool ready = status == database::Status::ok;
+                Json::Value json;
+                json["status"] = ready ? "ready" : "unavailable";
+                json["message"] = ready ? "App is ready." : "Database is unavailable.";
+                auto response = drogon::HttpResponse::newHttpJsonResponse(json);
+                response->setStatusCode(ready ? drogon::k200OK : drogon::k503ServiceUnavailable);
+                callback(response);
+            });
     }
 }

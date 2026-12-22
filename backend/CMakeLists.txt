@@ -46,4 +46,11 @@ include(CTest)
 if(BUILD_TESTING)
     find_package(Catch2 3 CONFIG REQUIRED)
     include(Catch)
+
+    add_executable(database_tests tests/integration/database.cpp
+        src/db/database.cpp src/app/config.cpp)
+    target_include_directories(database_tests PRIVATE src)
+    target_link_libraries(database_tests PRIVATE
+        Catch2::Catch2WithMain libpqxx::pqxx spdlog::spdlog)
+    catch_discover_tests(database_tests PROPERTIES LABELS postgres TIMEOUT 30)
 endif()

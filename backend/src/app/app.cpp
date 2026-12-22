@@ -6,7 +6,7 @@
 
 namespace exchange::app {
     App::App(const Config& config)
-        : _db(config.database), _api(config.server, _db)
+        : _db(config.database, config.execution.worker_threads), _api(config.server, _db)
     {}
 
     void App::initialize() {

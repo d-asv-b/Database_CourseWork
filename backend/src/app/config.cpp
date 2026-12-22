@@ -125,6 +125,10 @@ namespace exchange::app {
         db.user = required_value("POSTGRES_USER");
         db.password = required_value("POSTGRES_PASSWORD");
         db.pool_size = load_number("POSTGRES_POOL_SIZE", db.pool_size);
+        db.queue_size = load_number("POSTGRES_QUEUE_SIZE", db.queue_size);
+        db.timeout = std::chrono::milliseconds{
+            load_number("POSTGRES_TIMEOUT_MS", db.timeout.count())
+        };
         db.connect_timeout = std::chrono::seconds{
             load_number("POSTGRES_CONNECT_TIMEOUT", db.connect_timeout.count())
         };
