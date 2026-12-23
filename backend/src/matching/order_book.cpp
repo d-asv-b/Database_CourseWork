@@ -114,15 +114,53 @@ namespace exchange::matching {
     }
 
     void OrderBook::applyCommitted(LimitOrder& taker, const Fill& fill) {
-        const auto current = planLimit(taker);
+        applyFill(taker.remaining, fill, planLimit(taker));
+    }
 
+    Decision OrderBook::planMarket(const MarketOrder& taker, const MarketRules& rules) const {
+        const bool buy = taker.side == OrderSide::Buy;
+        if (!taker.remaining.value().isPositive() || buy != taker.budget.has_value()) {
+            throw std::invalid_argument("MARKET requires positive remaining volume and a budget only for BUY");
+        }
+        if (find(taker.id)) {
+            throw std::invalid_argument("Taker already resting");
+        }
+
+        const auto* maker = best(buy ? OrderSide::Sell : OrderSide::Buy);
+        if (!maker) {
+            return Stop::Empty;
+        }
+        if (maker->owner == taker.owner) {
+            return Stop::SelfTrade;
+        }
+
+        const auto quantity = buy
+            ? rules.marketBuyQuantity(*taker.budget, maker->price, taker.remaining, maker->remaining)
+            : std::min(taker.remaining, maker->remaining);
+        if (quantity.value().isZero()) {
+            return Stop::BudgetExhausted;
+        }
+        return Fill{maker->id, taker.id, maker->price, quantity, notional(maker->price, quantity)};
+    }
+
+    void OrderBook::applyCommitted(MarketOrder& taker, const Fill& fill, const MarketRules& rules) {
+        const auto current = planMarket(taker, rules);
+        auto budget = taker.budget;
+        if (budget) {
+            *budget -= fill.amount;
+        }
+        applyFill(taker.remaining, fill, current);
+        taker.budget = std::move(budget);
+    }
+
+    void OrderBook::applyFill(Quantity& remaining, const Fill& fill, const Decision& current) {
         if (std::get_if<Fill>(&current) == nullptr || std::get<Fill>(current) != fill) {
             throw std::logic_error("Fill does not match the book");
         }
 
         auto& maker = _orders.at(fill.maker.value());
         auto makerLeft = maker.remaining - fill.quantity;
-        auto takerLeft = taker.remaining - fill.quantity;
+        auto takerLeft = remaining - fill.quantity;
         if (makerLeft.value().isPositive()) {
             maker.remaining = std::move(makerLeft);
         }
@@ -130,6 +168,6 @@ namespace exchange::matching {
             cancel(fill.maker);
         }
 
-        taker.remaining = std::move(takerLeft);
+        remaining = std::move(takerLeft);
     }
 }
