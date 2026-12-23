@@ -43,8 +43,11 @@ add_executable(exchange_backend
     src/app/logging.cpp
 
     src/api/api.cpp
+    src/api/dto/echo.cpp
+    src/api/http.cpp
 
     src/db/database.cpp
+    src/db/demo_repository.cpp
 )
 
 target_link_libraries(exchange_backend PRIVATE spdlog::spdlog)
@@ -89,6 +92,16 @@ if(BUILD_TESTING)
     target_link_libraries(conversion_tests
         PRIVATE exchange_conversions Catch2::Catch2WithMain)
     catch_discover_tests(conversion_tests ADD_TAGS_AS_LABELS)
+
+    add_executable(http_tests
+        tests/unit/http.cpp
+        src/api/dto/echo.cpp
+        src/api/http.cpp
+    )
+    target_link_libraries(http_tests
+        PRIVATE exchange_conversions Drogon::Drogon spdlog::spdlog Catch2::Catch2WithMain
+    )
+    catch_discover_tests(http_tests)
 
     add_executable(decimal_tests
         tests/unit/decimal.cpp

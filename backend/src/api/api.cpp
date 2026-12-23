@@ -1,18 +1,24 @@
 #include "api.hpp"
 
-#include <drogon/HttpResponse.h>
-#include <drogon/HttpTypes.h>
-#include <json/value.h>
+#include "api/dto/echo.hpp"
+#include "db/demo_repository.hpp"
+
+#include <drogon/HttpAppFramework.h>
 
 namespace exchange::server {
-    API::API(const app::ServerConfig& config, database::Database& db)
-        : _config(config), _db(db) {}
+    namespace {
+        constexpr auto echo_path = "/api/v1/demo/echo";
+    }
+
+    API::API(const app::ServerConfig& config, database::DemoRepository& demo, CheckReady check_ready)
+        : _config(config), _demo(demo), _check_ready(std::move(check_ready)) {}
 
     void API::initialize() {
         drogon::app()
             .addListener(_config.host, _config.port)
             .setThreadNum(_config.io_threads);
 
+        http::configure(_config);
         add_handlers();
     }
 
@@ -46,6 +52,14 @@ namespace exchange::server {
                 ready_handler(req, std::move(callback));
             },
             { drogon::Get }
+        );
+
+        http::register_route(
+            echo_path,
+            drogon::Post,
+            [this](const drogon::HttpRequestPtr& req, Callback&& callback) {
+                echo_handler(req, std::move(callback));
+            }
         );
     }
 
@@ -91,6 +105,42 @@ namespace exchange::server {
                 callback(response);
             };
 
-        _db.check_ready(std::move(handler));
+        _check_ready(std::move(handler));
+    }
+
+    void API::echo_handler(const drogon::HttpRequestPtr& req, Callback&& callback) {
+        const auto& encoding = req->getHeader("content-encoding");
+        if (req->contentType() != drogon::CT_APPLICATION_JSON
+            || (!encoding.empty() && encoding != "identity")) {
+            callback(http::error(req, drogon::k415UnsupportedMediaType, "UNSUPPORTED_MEDIA_TYPE",
+                                 "Expected an uncompressed application/json request."));
+            return;
+        }
+
+        const auto json = http::parse_json(req->body());
+        if (!json) {
+            callback(http::error(req, drogon::k400BadRequest, "INVALID_JSON", "Invalid JSON body."));
+            return;
+        }
+
+        auto input = dto::parse_echo_request(*json);
+        if (!input) {
+            callback(http::error(req, drogon::k400BadRequest, "INVALID_DTO", input.error()));
+            return;
+        }
+
+        http::dispatch(
+            req,
+            std::move(callback),
+            [this, input = std::move(*input)](database::DemoRepository::EchoCompletion done) mutable {
+                _demo.echo(input.id, std::move(input.amount), std::move(done));
+            },
+            [](const database::EchoResult& result) {
+                return http::json_response(
+                    dto::echo_response(result.id, result.amount, result.checked_at),
+                    drogon::k200OK
+                );
+            }
+        );
     }
 }

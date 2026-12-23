@@ -2,6 +2,9 @@
 
 #include <spdlog/common.h>
 
+#include <chrono>
+#include <string>
+
 namespace exchange::app {
     enum class LogEnvironment {
         dev,
@@ -12,6 +15,7 @@ namespace exchange::app {
         std::string host = "0.0.0.0";
         std::uint16_t port = 8080;
         std::size_t io_threads = 2;
+        std::string cors_origin;
     };
 
     struct DatabaseConfig {
