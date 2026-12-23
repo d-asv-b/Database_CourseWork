@@ -33,7 +33,9 @@ cmake --build "$build" --parallel "${CMAKE_BUILD_PARALLEL_LEVEL:-4}"
 
 if [[ "$suite" != unit && -z "${EXCHANGE_TEST_DATABASE_URL:-}" ]]; then
     if [[ -f ../.env ]]; then
+        set -a
         source ../.env
+        set +a
     fi
 
     export PGHOST="${POSTGRES_HOST:-postgres}"
