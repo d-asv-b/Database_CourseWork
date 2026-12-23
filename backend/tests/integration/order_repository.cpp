@@ -333,7 +333,7 @@ TEST_CASE("Repository moves an order through matching, resting and terminal stat
         CHECK_THROWS_AS(fill(terminal.id, "0.001"), std::domain_error);
         CHECK_THROWS_AS(
             fixture.run([&](Transaction& tx) {
-                return fixture.orders.cancel(tx, activeMarket, terminal.id);
+                return fixture.orders.cancelByOms(tx, activeMarket, terminal.id);
             }),
             std::domain_error
         );
@@ -366,11 +366,26 @@ TEST_CASE("A complete MARKET SELL fill closes an OPEN order", "[postgres]") {
     const auto taker =
         fixture.run([&](Transaction& tx) { return fixture.orders.create(tx, sell); });
     CHECK(taker.progress.status == OrderStatus::Open);
-    const auto filled = fixture.run([&](Transaction& tx) {
-        (void)fixture.orders.lockForMatching(tx, activeMarket, maker.id, taker.id);
-        (void)fixture.orders.applyFill(tx, activeMarket, maker.id, maker.quantity);
-        return fixture.orders.applyFill(tx, activeMarket, taker.id, taker.quantity);
+    CHECK_THROWS_AS(
+        fixture.run([&](Transaction& tx) -> bool {
+            (void)fixture.orders.applyMatch(tx, activeMarket, maker.id, taker.id, maker.quantity);
+            throw std::runtime_error("Settlement failed");
+        }),
+        std::runtime_error
+    );
+    for (const auto& order : {maker, taker}) {
+        const auto stored =
+            fixture.run([&](Transaction& tx) { return fixture.orders.find(tx, order.id).value(); });
+        CHECK(stored.remaining() == order.quantity);
+        CHECK(stored.progress.status == OrderStatus::Open);
+    }
+    const auto pair = fixture.run([&](Transaction& tx) {
+        return fixture.orders.applyMatch(tx, activeMarket, taker.id, maker.id, taker.quantity);
     });
+    CHECK(pair[0].id == maker.id);
+    CHECK(pair[0].progress.status == OrderStatus::Filled);
+    const auto& filled = pair[1];
+    CHECK(filled.id == taker.id);
     CHECK(filled.progress.status == OrderStatus::Filled);
     CHECK(filled.remaining() == quantity("0"));
     CHECK_FALSE(filled.progress.matchingPending);
@@ -393,7 +408,7 @@ TEST_CASE("History cursor preserves equal timestamps and separates owners", "[po
     });
     const auto newer = fixture.run([&](Transaction& tx) {
         auto second = fixture.orders.create(tx, limit());
-        (void)fixture.orders.cancel(tx, activeMarket, second.id);
+        (void)fixture.orders.cancelByOms(tx, activeMarket, second.id);
         (void)fixture.orders.create(tx, marketBuy());
         return second;
     });

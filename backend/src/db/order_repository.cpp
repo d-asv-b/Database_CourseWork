@@ -100,7 +100,33 @@ namespace exchange::database {
                 )sql",
                 pqxx::params{id, progress.status, progress.filledQuantity, progress.matchingPending}
             );
+            if (result.empty()) {
+                throw std::logic_error("Failed to update a locked active order");
+            }
             return readOrder(result.one_row_ref());
+        }
+
+        std::array<oms::Order, 2> lockActiveOrders(
+            Transaction& tx,
+            types::MarketId marketId,
+            types::OrderId first,
+            types::OrderId second
+        ) {
+            if (first == second) {
+                throw std::invalid_argument("Matching requires two distinct orders");
+            }
+            const auto result = tx.exec(
+                "SELECT * FROM orders WHERE market_id = $1 AND id IN ($2, $3) ORDER BY id FOR UPDATE",
+                pqxx::params{marketId, first, second}
+            );
+            if (result.size() != 2) {
+                throw std::out_of_range("Both orders must belong to the market");
+            }
+            std::array orders{readOrder(result[0]), readOrder(result[1])};
+            if (!orders[0].isActive() || !orders[1].isActive()) {
+                throw std::domain_error("Matching requires two active orders");
+            }
+            return orders;
         }
 
         void requireActiveMarket(const OrderMarket& market) {
@@ -220,22 +246,28 @@ namespace exchange::database {
         types::OrderId first,
         types::OrderId second
     ) const {
-        if (first == second) {
-            throw std::invalid_argument("Matching requires two distinct orders");
-        }
         requireActiveMarket(lockMarket(tx, marketId));
-        const auto result = tx.exec(
-            "SELECT * FROM orders WHERE market_id = $1 AND id IN ($2, $3) ORDER BY id FOR UPDATE",
-            pqxx::params{marketId, first, second}
-        );
-        if (result.size() != 2) {
-            throw std::out_of_range("Both orders must belong to the market");
+        return lockActiveOrders(tx, marketId, first, second);
+    }
+
+    std::array<oms::Order, 2> OrderRepository::applyMatch(
+        Transaction& tx,
+        types::MarketId marketId,
+        types::OrderId first,
+        types::OrderId second,
+        const types::Quantity& amount
+    ) const {
+        const auto market = lockMarket(tx, marketId);
+        requireActiveMarket(market);
+        const auto orders = lockActiveOrders(tx, marketId, first, second);
+        const auto& [left, right] = orders;
+        if (left.side == right.side ||
+            left.progress.matchingPending == right.progress.matchingPending) {
+            throw std::domain_error("Expected opposing resting and pending orders");
         }
-        std::array orders{readOrder(result[0]), readOrder(result[1])};
-        if (!orders[0].isActive() || !orders[1].isActive()) {
-            throw std::domain_error("Matching requires two active orders");
-        }
-        return orders;
+        const auto leftProgress = left.afterFill(amount, market.rules);
+        const auto rightProgress = right.afterFill(amount, market.rules);
+        return {saveProgress(tx, left.id, leftProgress), saveProgress(tx, right.id, rightProgress)};
     }
 
     oms::Order OrderRepository::applyFill(
@@ -260,13 +292,22 @@ namespace exchange::database {
         Transaction& tx,
         types::MarketId marketId,
         types::OrderId id,
-        std::optional<types::UserId> owner
+        types::UserId owner
     ) const {
         (void)lockMarket(tx, marketId);
         const auto order = lockOrder(tx, marketId, id);
-        if (owner && *owner != order.userId) {
+        if (owner != order.userId) {
             throw std::domain_error("Order belongs to another user");
         }
         return saveProgress(tx, id, order.afterCancel());
+    }
+
+    oms::Order OrderRepository::cancelByOms(
+        Transaction& tx,
+        types::MarketId marketId,
+        types::OrderId id
+    ) const {
+        (void)lockMarket(tx, marketId);
+        return saveProgress(tx, id, lockOrder(tx, marketId, id).afterCancel());
     }
 }

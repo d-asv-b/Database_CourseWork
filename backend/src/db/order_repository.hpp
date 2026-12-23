@@ -68,14 +68,28 @@ namespace exchange::database {
             [[nodiscard]]
             oms::Order rest(Transaction& tx, types::MarketId marketId, types::OrderId id) const;
 
-            // Для пользовательской отмены передаётся владелец. OMS может закрыть IOC
-            // или отменить ордера при остановке рынка без проверки владельца.
+            // Обе стороны исполнения в транзакции OMS. Результат упорядочен по ID.
+            [[nodiscard]]
+            std::array<oms::Order, 2> applyMatch(
+                Transaction& tx,
+                types::MarketId marketId,
+                types::OrderId first,
+                types::OrderId second,
+                const types::Quantity& amount
+            ) const;
+
+            // Владелец берётся из аутентифицированного контекста.
             [[nodiscard]]
             oms::Order cancel(
                 Transaction& tx,
                 types::MarketId marketId,
                 types::OrderId id,
-                std::optional<types::UserId> owner = std::nullopt
+                types::UserId owner
             ) const;
+
+            // Только для завершения IOC и остановки рынка в OMS.
+            [[nodiscard]]
+            oms::Order
+            cancelByOms(Transaction& tx, types::MarketId marketId, types::OrderId id) const;
     };
 }
