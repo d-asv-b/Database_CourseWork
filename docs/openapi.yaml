@@ -1,0 +1,132 @@
+openapi: 3.0.3
+info:
+  title: Exchange HTTP API
+  version: 1.0.0
+servers:
+  - url: /api/v1
+paths:
+  /demo/echo:
+    post:
+      summary: Проверить числовой контракт и подключение к PostgreSQL
+      operationId: demoEcho
+      parameters:
+        - name: X-Correlation-Id
+          in: header
+          schema:
+            $ref: '#/components/schemas/CorrelationId'
+          description: При отсутствии или неверном формате сервер создаёт идентификатор.
+      requestBody:
+        required: true
+        description: 'Несжатый JSON, максимум 16 КиБ.'
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EchoRequest'
+      responses:
+        '200':
+          description: Значения после чтения из PostgreSQL
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EchoResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '413':
+          description: Превышен лимит тела
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '415':
+          description: Ожидается несжатый application/json
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Ошибка сервера или неизвестный результат COMMIT
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Пул перегружен, недоступен или транзакция откатилась из-за конфликта
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '504':
+          description: Истёк тайм-аут SQL-запроса или ожидания в очереди при извлечении задачи
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+components:
+  schemas:
+    BigInt:
+      type: string
+      pattern: '^-?[0-9]+$'
+      description: Целое число в диапазоне PostgreSQL BIGINT.
+      example: '9223372036854775807'
+    Decimal:
+      type: string
+      pattern: '^-?[0-9]{1,20}(\.[0-9]{1,20})?$'
+      description: Десятичное число в диапазоне NUMERIC(40,20).
+      example: '123.00000000000000000001'
+    Timestamp:
+      type: string
+      format: date-time
+      pattern: 'Z$'
+      description: RFC 3339 в UTC.
+      example: '2026-12-22T16:20:00.000000Z'
+    CorrelationId:
+      type: string
+      pattern: '^[A-Za-z0-9_.-]{1,64}$'
+      example: 'demo-42'
+    EchoRequest:
+      type: object
+      additionalProperties: false
+      required: [id, amount]
+      properties:
+        id:
+          $ref: '#/components/schemas/BigInt'
+        amount:
+          $ref: '#/components/schemas/Decimal'
+    EchoResponse:
+      type: object
+      required: [id, amount, checked_at]
+      properties:
+        id:
+          $ref: '#/components/schemas/BigInt'
+        amount:
+          $ref: '#/components/schemas/Decimal'
+        checked_at:
+          $ref: '#/components/schemas/Timestamp'
+    Error:
+      type: object
+      required: [code, message, correlation_id]
+      properties:
+        code:
+          type: string
+          example: INVALID_DTO
+        message:
+          type: string
+        correlation_id:
+          $ref: '#/components/schemas/CorrelationId'
+  headers:
+    CorrelationId:
+      schema:
+        $ref: '#/components/schemas/CorrelationId'
+  responses:
+    BadRequest:
+      description: Неверный JSON или значения полей
+      headers:
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'

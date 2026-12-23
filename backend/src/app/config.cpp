@@ -117,6 +117,7 @@ namespace exchange::app {
         server.host = load_value("SERVER_HOST", server.host);
         server.port = load_number("SERVER_PORT", server.port);
         server.io_threads = load_number("SERVER_IO_THREADS", server.io_threads);
+        server.cors_origin = load_value("SERVER_CORS_ORIGIN", "");
 
         auto& db = config.database;
         db.host = load_value("POSTGRES_HOST", db.host);
@@ -143,6 +144,23 @@ namespace exchange::app {
     }
 
     void Config::validate() const {
+        std::string_view origin = server.cors_origin;
+        if (!origin.empty()) {
+            if (origin.starts_with("https://")) {
+                origin.remove_prefix(8);
+            }
+            else if (origin.starts_with("http://")) {
+                origin.remove_prefix(7);
+            }
+            else {
+                throw std::runtime_error("SERVER_CORS_ORIGIN must start with http:// or https://");
+            }
+            constexpr std::string_view host_chars =
+                "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-:[]";
+            if (origin.empty() || origin.find_first_not_of(host_chars) != std::string_view::npos) {
+                throw std::runtime_error("SERVER_CORS_ORIGIN must contain only a host and optional port");
+            }
+        }
         if (logging.format != "text" && logging.format != "json") {
             throw std::runtime_error("LOG_FORMAT must be text or json");
         }

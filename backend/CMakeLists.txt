@@ -43,6 +43,7 @@ add_executable(exchange_backend
     src/app/logging.cpp
 
     src/api/api.cpp
+    src/api/http.cpp
 
     src/db/database.cpp
 )

@@ -1,16 +1,11 @@
 #pragma once
 
-#include "../app/config.hpp"
-#include "../db/database.hpp"
-
-#include <drogon/drogon.h>
+#include "api/http.hpp"
 
 namespace exchange::server {
     class API {
         private:
-            using Callback = std::function<
-                void(const drogon::HttpResponsePtr&)
-            >;
+            using Callback = http::Callback;
 
             app::ServerConfig _config;
 
@@ -21,6 +16,7 @@ namespace exchange::server {
             void base_handler(const drogon::HttpRequestPtr& req, Callback&& callback);
             void health_handler(const drogon::HttpRequestPtr& req, Callback&& callback);
             void ready_handler(const drogon::HttpRequestPtr& req, Callback&& callback);
+            void echo_handler(const drogon::HttpRequestPtr& req, Callback&& callback);
 
         public:
             API(const app::ServerConfig& config, database::Database& db);
