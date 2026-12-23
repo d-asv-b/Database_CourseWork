@@ -66,7 +66,9 @@ namespace exchange::server::http {
         }
 
         drogon::HttpResponsePtr preflight(const drogon::HttpRequestPtr& request, const std::string& allowed_origin) {
-            static const std::set<std::string_view> allowed_headers{"Content-Type", "X-Correlation-Id"};
+            static const std::set<std::string_view> allowed_headers{
+                "Content-Type", "X-Correlation-Id", "Authorization", "X-CSRF-Protection"
+            };
             auto response = drogon::HttpResponse::newOptionsResponse(
                 request,
                 allowed_headers,
@@ -74,7 +76,7 @@ namespace exchange::server::http {
                     return !allowed_origin.empty() && origin == allowed_origin;
                 },
                 /*allowNullOrigin=*/false,
-                /*allowCredentials=*/false,
+                /*allowCredentials=*/true,
                 /*allowPNA=*/false
             );
             if (response->statusCode() != drogon::k204NoContent) {
@@ -158,6 +160,7 @@ namespace exchange::server::http {
                     response->addHeader("cache-control", "no-store");
                     if (!allowed_origin.empty() && request->getHeader("origin") == allowed_origin) {
                         response->addHeader("access-control-allow-origin", allowed_origin);
+                        response->addHeader("access-control-allow-credentials", "true");
                         response->addHeader(
                             "access-control-expose-headers", "X-Correlation-Id, Retry-After"
                         );

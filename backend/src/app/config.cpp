@@ -6,6 +6,9 @@
 
 namespace exchange::app {
     namespace {
+        // Ограничение совпадает с ёмкостью семафора PasswordHasher.
+        constexpr std::size_t maxPasswordOperations = 16;
+
         std::string load_value(const char* name, const std::string& fallback) {
             const char* value = std::getenv(name);
 
@@ -75,6 +78,39 @@ namespace exchange::app {
             throw std::runtime_error("LOG_LEVEL must be trace, debug, info, warn, error, critical or off");
         }
 
+        bool load_flag(const char* name, bool fallback) {
+            const auto value = load_value(name, "");
+            if (value.empty()) {
+                return fallback;
+            }
+
+            if (value == "true" || value == "1") {
+                return true;
+            }
+
+            if (value == "false" || value == "0") {
+                return false;
+            }
+
+            throw std::runtime_error(std::string(name) + " must be true, false, 1 or 0");
+        }
+
+        AuthConfig load_auth() {
+            AuthConfig auth;
+            auth.access_ttl =
+                std::chrono::seconds{load_number("AUTH_ACCESS_TTL", auth.access_ttl.count())};
+            auth.refresh_ttl =
+                std::chrono::seconds{load_number("AUTH_REFRESH_TTL", auth.refresh_ttl.count())};
+            auth.login_window =
+                std::chrono::seconds{load_number("AUTH_LOGIN_WINDOW", auth.login_window.count())};
+            auth.login_email_limit = load_number("AUTH_LOGIN_EMAIL_LIMIT", auth.login_email_limit);
+            auth.login_ip_limit = load_number("AUTH_LOGIN_IP_LIMIT", auth.login_ip_limit);
+            auth.password_max_in_flight =
+                load_number("AUTH_PASSWORD_MAX_IN_FLIGHT", auth.password_max_in_flight);
+            auth.secure_cookie = load_flag("AUTH_SECURE_COOKIE", auth.secure_cookie);
+            return auth;
+        }
+
         LoggingConfig load_logging() {
             LoggingConfig logging;
 
@@ -138,6 +174,8 @@ namespace exchange::app {
 
         config.execution.worker_threads = load_number("WORKER_THREADS", config.execution.worker_threads);
 
+        config.auth = load_auth();
+
         config.validate();
 
         return config;
@@ -163,6 +201,12 @@ namespace exchange::app {
         }
         if (logging.format != "text" && logging.format != "json") {
             throw std::runtime_error("LOG_FORMAT must be text or json");
+        }
+        if (auth.refresh_ttl <= auth.access_ttl) {
+            throw std::runtime_error("AUTH_REFRESH_TTL must be greater than AUTH_ACCESS_TTL");
+        }
+        if (auth.password_max_in_flight > maxPasswordOperations) {
+            throw std::runtime_error("AUTH_PASSWORD_MAX_IN_FLIGHT must not exceed 16");
         }
     }
 }

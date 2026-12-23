@@ -61,7 +61,10 @@ add_executable(exchange_backend
     src/app/logging.cpp
 
     src/api/api.cpp
+    src/api/authentication.cpp
+    src/api/authorization.cpp
     src/api/dto/echo.cpp
+    src/api/dto/login.cpp
     src/api/dto/registration.cpp
     src/api/http.cpp
     src/api/registration.cpp
@@ -107,6 +110,10 @@ if(BUILD_TESTING)
         tests/unit/login.cpp
         tests/integration/registration.cpp
         tests/integration/sessions.cpp
+        tests/integration/auth_http.cpp
+        src/api/authentication.cpp
+        src/api/authorization.cpp
+        src/api/dto/login.cpp
         src/api/dto/registration.cpp
         src/api/http.cpp
         src/api/registration.cpp
