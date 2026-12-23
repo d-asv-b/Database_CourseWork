@@ -27,8 +27,8 @@ namespace {
         const Timestamp created{std::chrono::microseconds{123456}};
         const std::optional<Price> missing;
         const auto result = transaction.exec(
-            "SELECT $1::bigint AS id, $2::numeric(40,20) AS price, $3::varchar AS side, "
-            "$4::timestamptz AS created, $5::numeric(40,20) AS missing",
+            "SELECT $1::bigint AS id, $2::numeric(40, 20) AS price, $3::varchar AS side, "
+            "$4::timestamptz AS created, $5::numeric(40, 20) AS missing",
             pqxx::params{id, price, OrderSide::Buy, created, missing}
         );
 

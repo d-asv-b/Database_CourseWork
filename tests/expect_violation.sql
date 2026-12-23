@@ -1,4 +1,4 @@
--- Accept only the expected constraint violation, never an arbitrary SQL error.
+-- Ошибка другого ограничения не должна засчитываться как успешная проверка.
 CREATE FUNCTION pg_temp.expect_violation(expected text, stmt text)
 RETURNS void LANGUAGE plpgsql AS $$
 DECLARE
@@ -13,5 +13,6 @@ BEGIN
         END IF;
         RETURN;
     END;
+
     RAISE EXCEPTION 'Expected % for %', expected, stmt;
 END $$;

@@ -33,6 +33,15 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Test SQL migrations
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: 5432
+          PGDATABASE: exchange
+          PGUSER: exchange
+          PGPASSWORD: test
+        run: bash tests/migrations.sh
+
       - name: Prepare GCC and vcpkg
         run: |
           sudo apt-get update
