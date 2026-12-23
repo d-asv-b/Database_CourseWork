@@ -28,16 +28,22 @@ paths:
                 email:
                   type: string
                   description: >-
-                    ASCII-адрес до 256 байт, до 64 байт перед @. Перед проверкой
-                    удаляются внешние пробелы и адрес приводится к нижнему регистру.
+                    ASCII-адрес с DNS-доменом до 254 байт после удаления внешних пробелов.
+                    До 64 байт перед @. Допустимы dot-atom, локальная часть в кавычках и
+                    домен в Punycode. Адрес приводится к нижнему регистру, эквивалентные
+                    варианты кавычек и экранирования нормализуются.
                 name:
                   type: string
-                  description: Имя от 1 до 128 байт без управляющих символов ASCII после удаления внешних пробелов.
+                  description: >-
+                    От 1 до 128 кодовых точек Unicode после удаления внешних ASCII-пробелов.
+                    Управляющие символы C0 и C1, а также DEL запрещены.
                 password:
                   type: string
                   format: password
                   writeOnly: true
-                  description: От 15 до 128 байт.
+                  minLength: 15
+                  maxLength: 128
+                  description: От 15 до 128 кодовых точек Unicode. Пробелы и регистр сохраняются.
       responses:
         '201':
           description: Пользователь создан
@@ -135,6 +141,29 @@ paths:
                       code:
                         type: string
                         enum: [INVALID_REGISTRATION, CONSTRAINT_VIOLATION]
+        '429':
+          description: >-
+            Достигнут лимит попыток регистрации за минуту. Разрешено до 5 запросов с одного
+            IP-адреса TCP-соединения и до 60 запросов на процесс. Учитываются и невалидные запросы.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+            Retry-After:
+              description: Число секунд до сброса лимита.
+              schema:
+                type: integer
+                minimum: 1
+                maximum: 60
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Error'
+                  - type: object
+                    properties:
+                      code:
+                        type: string
+                        enum: [REGISTRATION_RATE_LIMIT]
         '500':
           description: >-
             Внутренняя ошибка сервера. При COMMIT_UNKNOWN результат фиксации транзакции

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "identity/registration_service.hpp"
+#include "identity/registration_input.hpp"
 
 #include <expected>
 #include <string_view>

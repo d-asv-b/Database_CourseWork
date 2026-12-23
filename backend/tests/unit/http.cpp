@@ -89,7 +89,7 @@ TEST_CASE("JSON requests return a DTO without sending a response on success") {
     REQUIRE(user);
     CHECK(user->email == "a@example.com");
     CHECK(user->name == "Alice");
-    CHECK(user->password == "example password");
+    CHECK(user->password.view() == "example password");
 
     request->setBody(R"({"id":"7","amount":"0.01"})");
     const auto echo = http::parse_request(request, callback, dto::parse_echo_request);

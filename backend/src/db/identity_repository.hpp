@@ -4,6 +4,7 @@
 #include "domain/id.hpp"
 
 #include <expected>
+#include <functional>
 #include <string>
 
 namespace exchange::database {
