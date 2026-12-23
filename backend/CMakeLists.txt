@@ -37,6 +37,7 @@ target_link_libraries(exchange_matching PUBLIC exchange_domain)
 
 add_library(exchange_identity
     src/db/identity_repository.cpp
+    src/db/session_repository.cpp
     src/identity/password.cpp
     src/identity/email.cpp
     src/identity/password_hasher.cpp
@@ -101,6 +102,7 @@ if(BUILD_TESTING)
         tests/unit/password_hasher.cpp
         tests/unit/auth.cpp
         tests/integration/registration.cpp
+        tests/integration/sessions.cpp
         src/api/dto/registration.cpp
         src/api/http.cpp
         src/api/registration.cpp
