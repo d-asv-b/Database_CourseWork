@@ -7,10 +7,20 @@ preset=debug
 suite=all
 while (( $# )); do
     case "$1" in
-        --unit) suite=unit ;;
-        --integration) suite=integration ;;
-        --sanitize) preset=sanitize ;;
-        --coverage) preset=coverage ;;
+        --unit|--integration)
+            if [[ "$suite" != all && "$suite" != "${1#--}" ]]; then
+                echo "Choose either --unit or --integration" >&2
+                exit 2
+            fi
+            suite="${1#--}"
+            ;;
+        --sanitize|--coverage)
+            if [[ "$preset" != debug && "$preset" != "${1#--}" ]]; then
+                echo "Choose either --coverage or --sanitize" >&2
+                exit 2
+            fi
+            preset="${1#--}"
+            ;;
         -h|--help)
             echo "Usage: ./test.sh [--unit | --integration] [--coverage | --sanitize]"
             exit 0

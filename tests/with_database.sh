@@ -14,11 +14,12 @@ export POSTGRES_HOST="$PGHOST" POSTGRES_PORT="$PGPORT"
 export POSTGRES_USER="$PGUSER" POSTGRES_PASSWORD="$PGPASSWORD"
 
 # Обе библиотеки получают одно имя. Внешняя строка подключения могла указать рабочую БД.
+unset PGSERVICE PGHOSTADDR PGDATABASE EXCHANGE_TEST_DATABASE_URL
 db="exchange_test_${RANDOM}_${RANDOM}_$$"
 createdb --maintenance-db=postgres --template=template0 "$db"
-trap 'dropdb --maintenance-db=postgres "$db"' EXIT
+trap 'dropdb --maintenance-db=postgres --force "$db" || exit 1' EXIT
 export PGDATABASE="$db" POSTGRES_DB="$db"
-unset EXCHANGE_TEST_DATABASE_URL
+export EXCHANGE_TEST_DB="$db"
 
 bash "$root/database/migrate.sh"
 psql -X -v ON_ERROR_STOP=1 -f "$root/tests/seed.sql"

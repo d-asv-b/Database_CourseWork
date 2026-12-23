@@ -1,12 +1,7 @@
-BEGIN;
+\set ON_ERROR_STOP on
+\ir require_database.sql
 
-DO $$
-BEGIN
-    IF current_database() !~ '^exchange_test_[0-9]+_[0-9]+_[0-9]+$' THEN
-        RAISE EXCEPTION 'Seed requires an isolated test database';
-    END IF;
-END
-$$;
+BEGIN;
 
 INSERT INTO roles (name, permission_code)
 VALUES ('ADMIN', 1);

@@ -1,3 +1,6 @@
+\set ON_ERROR_STOP on
+\ir require_database.sql
+
 -- Один и тот же набор переводов с откатом каждого прогона.
 CREATE FUNCTION pg_temp.check_baseline() RETURNS void LANGUAGE plpgsql AS $$
 BEGIN
@@ -44,18 +47,29 @@ $$;
 
 DO $$
 BEGIN
-    IF (SELECT count(*) FROM user_roles) <> 3 OR
+    IF (
+        SELECT array_agg(r.name::text ORDER BY ur.user_id, r.name)
+        FROM user_roles ur
+        JOIN roles r ON r.id = ur.role_id
+    ) IS DISTINCT FROM ARRAY['TRADER', 'TRADER', 'ADMIN'] OR
+        (SELECT count(DISTINCT user_id) FROM user_roles) <> 3 OR
+        (SELECT symbol FROM assets WHERE id = 1) IS DISTINCT FROM 'BTC' OR
+        (SELECT symbol FROM assets WHERE id = 2) IS DISTINCT FROM 'USDT' OR
         (SELECT balance FROM accounts WHERE user_id = 1 AND asset_id = 2) IS DISTINCT FROM 1000 OR
         (SELECT balance FROM accounts WHERE user_id = 2 AND asset_id = 1) IS DISTINCT FROM 0.1 OR
         NOT EXISTS (
             SELECT FROM markets
-            WHERE id = 1 AND tick_size = 0.01 AND min_quantity = 0.001 AND status = 'ACTIVE'
+            WHERE id = 1 AND base_asset_id = 1 AND quote_asset_id = 2
+                AND tick_size = 0.01 AND quantity_step = 0.001
+                AND min_quantity = 0.001 AND status = 'ACTIVE'
         ) OR (
             SELECT array_agg(o.price ORDER BY o.price)
             FROM orders o
             JOIN reservations r ON r.order_id = o.id
             WHERE o.market_id = 1 AND o.user_id = 2 AND o.side = 'SELL'
-                AND o.quantity = 0.01 AND NOT o.matching_pending
+                AND o.order_type = 'LIMIT' AND o.status = 'OPEN'
+                AND o.quantity = 0.01 AND o.filled_quantity = 0 AND NOT o.matching_pending
+                AND r.status = 'ACTIVE' AND r.amount = o.quantity
                 AND r.remaining_amount = o.quantity AND r.account_id = 3
         ) IS DISTINCT FROM ARRAY[30000, 30100]::numeric[]
     THEN
