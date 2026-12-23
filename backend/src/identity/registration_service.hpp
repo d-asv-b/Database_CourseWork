@@ -18,7 +18,9 @@ namespace exchange::identity {
         private:
             // Argon2 работает в одном потоке. Очередь ограничивает число паролей в памяти.
             using QueueSlots = std::counting_semaphore<16>;
+
             database::IdentityRepository& _repository;
+
             QueueSlots _slots{16};
             trantor::SerialTaskQueue _worker{"registration"};
 

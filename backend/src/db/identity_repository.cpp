@@ -16,9 +16,11 @@ namespace exchange::database {
         RegistrationCompletion done
     ) {
         _db.query(
-            [email = std::move(email),
-             name = std::move(name),
-             hash = std::move(passwordHash)](Transaction& tx) -> std::optional<types::UserId> {
+            [
+                email = std::move(email),
+                name = std::move(name),
+                hash = std::move(passwordHash)
+            ](Transaction& tx) -> std::optional<types::UserId> {
                 const auto inserted = tx.exec(
                     "INSERT INTO users (email, name, pwd_hash) VALUES ($1, $2, $3) "
                     "ON CONFLICT ON CONSTRAINT uq_users_email DO NOTHING RETURNING id",
