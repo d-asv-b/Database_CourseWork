@@ -1,5 +1,7 @@
 #include "registration_service.hpp"
 
+#include "registration_validation.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -69,6 +71,13 @@ namespace exchange::identity {
         }
     }
 
+    bool detail::normalizeAndValidate(RegistrationInput& input) {
+        normalizeEmail(input.email);
+        trim(input.name);
+
+        return isValidEmail(input.email) && isValidName(input.name) && isValidPassword(input.password);
+    }
+
     RegistrationService::RegistrationService(database::IdentityRepository& repository)
         : _repository(repository) {
         if (sodium_init() < 0) {
@@ -84,11 +93,7 @@ namespace exchange::identity {
         RegistrationInput input,
         RegistrationCompletion done
     ) {
-        normalizeEmail(input.email);
-        trim(input.name);
-
-        if (!isValidEmail(input.email) || !isValidName(input.name) ||
-            !isValidPassword(input.password)) {
+        if (!detail::normalizeAndValidate(input)) {
             done(std::unexpected(RegistrationError::InvalidInput));
             return;
         }

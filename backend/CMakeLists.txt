@@ -92,6 +92,7 @@ if(BUILD_TESTING)
     )
 
     add_executable(identity_tests
+        tests/unit/registration.cpp
         tests/integration/registration.cpp
         src/db/database.cpp
         src/app/config.cpp
@@ -99,7 +100,10 @@ if(BUILD_TESTING)
     target_link_libraries(identity_tests PRIVATE
         exchange_identity unofficial-sodium::sodium spdlog::spdlog Catch2::Catch2WithMain
     )
-    catch_discover_tests(identity_tests PROPERTIES LABELS integration TIMEOUT 30)
+    target_compile_definitions(identity_tests PRIVATE
+        MIGRATIONS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../database/migrations"
+    )
+    catch_discover_tests(identity_tests ADD_TAGS_AS_LABELS PROPERTIES TIMEOUT 30)
 
     add_executable(arithmetic_tests
         tests/unit/arithmetic.cpp
