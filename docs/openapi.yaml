@@ -20,15 +20,17 @@ paths:
               properties:
                 email:
                   type: string
-                  description: ASCII-адрес. Перед записью удаляются внешние пробелы и приводится регистр.
+                  description: ASCII-адрес до 254 байт с DNS-доменом. Допустимы dot-atom, quoted local-part и Punycode для домена. Перед записью адрес нормализуется.
                 name:
                   type: string
-                  description: Имя от 1 до 128 байт после удаления внешних пробелов.
+                  description: Имя от 1 до 128 кодовых точек Unicode после удаления внешних ASCII-пробелов.
                 password:
                   type: string
                   format: password
                   writeOnly: true
-                  description: От 15 до 128 байт.
+                  minLength: 15
+                  maxLength: 128
+                  description: От 15 до 128 кодовых точек Unicode. Пробелы и регистр сохраняются.
       responses:
         '201':
           description: Пользователь создан
@@ -42,12 +44,22 @@ paths:
                     $ref: '#/components/schemas/BigInt'
         '400':
           $ref: '#/components/responses/BadRequest'
-        default:
-          description: Ошибка регистрации, в том числе конфликт или неверные значения
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+        '409':
+          $ref: '#/components/responses/RegistrationConflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/InvalidRegistration'
+        '429':
+          $ref: '#/components/responses/RegistrationRateLimit'
+        '500':
+          $ref: '#/components/responses/RegistrationFailed'
+        '503':
+          $ref: '#/components/responses/RegistrationUnavailable'
+        '504':
+          $ref: '#/components/responses/DatabaseTimeout'
   /demo/echo:
     post:
       summary: Проверить числовой контракт и подключение к PostgreSQL
@@ -164,6 +176,39 @@ components:
       schema:
         $ref: '#/components/schemas/CorrelationId'
   responses:
+    RegistrationConflict:
+      description: Конфликт уникальности email.
+      content: &errorContent
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    PayloadTooLarge:
+      description: Превышен допустимый размер тела запроса.
+      content: *errorContent
+    UnsupportedMediaType:
+      description: Маршрут принимает несжатый application/json.
+      content: *errorContent
+    InvalidRegistration:
+      description: Недопустимый формат email, имени или пароля.
+      content: *errorContent
+    RegistrationRateLimit:
+      description: Превышены 5 попыток с адреса TCP-соединения или 60 попыток на процесс за минуту.
+      headers:
+        Retry-After:
+          description: Сколько секунд осталось до сброса лимита.
+          schema:
+            type: integer
+            minimum: 1
+      content: *errorContent
+    RegistrationFailed:
+      description: Внутренняя ошибка или неизвестный результат транзакции.
+      content: *errorContent
+    RegistrationUnavailable:
+      description: Сервис регистрации или PostgreSQL перегружен либо недоступен.
+      content: *errorContent
+    DatabaseTimeout:
+      description: Истёк тайм-аут очереди PostgreSQL или выполнения SQL.
+      content: *errorContent
     BadRequest:
       description: Неверный JSON или значения полей
       headers:

@@ -37,6 +37,8 @@ target_link_libraries(exchange_matching PUBLIC exchange_domain)
 
 add_library(exchange_identity
     src/db/identity_repository.cpp
+    src/identity/password.cpp
+    src/identity/registration_input.cpp
     src/identity/registration_service.cpp
 )
 target_link_libraries(exchange_identity
@@ -92,11 +94,14 @@ if(BUILD_TESTING)
 
     add_executable(identity_tests
         tests/integration/registration.cpp
+        src/api/dto/registration.cpp
+        src/api/http.cpp
+        src/api/registration.cpp
         src/db/database.cpp
         src/app/config.cpp
     )
     target_link_libraries(identity_tests PRIVATE
-        exchange_identity unofficial-sodium::sodium spdlog::spdlog Catch2::Catch2WithMain
+        exchange_identity Drogon::Drogon unofficial-sodium::sodium spdlog::spdlog Catch2::Catch2WithMain
     )
     catch_discover_tests(identity_tests PROPERTIES LABELS integration TIMEOUT 30)
 

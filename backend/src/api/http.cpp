@@ -158,7 +158,9 @@ namespace exchange::server::http {
                     response->addHeader("cache-control", "no-store");
                     if (!allowed_origin.empty() && request->getHeader("origin") == allowed_origin) {
                         response->addHeader("access-control-allow-origin", allowed_origin);
-                        response->addHeader("access-control-expose-headers", "X-Correlation-Id");
+                        response->addHeader(
+                            "access-control-expose-headers", "X-Correlation-Id, Retry-After"
+                        );
                     }
                 }
 

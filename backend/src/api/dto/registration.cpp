@@ -6,10 +6,15 @@ namespace exchange::server::dto {
             !json["name"].isString() || !json["password"].isString()) {
             return std::nullopt;
         }
+        const char* begin = nullptr;
+        const char* end = nullptr;
+        if (!json["password"].getString(&begin, &end)) {
+            return std::nullopt;
+        }
         return identity::RegistrationInput{
             json["email"].asString(),
             json["name"].asString(),
-            json["password"].asString()
+            identity::Password{std::string_view(begin, end)}
         };
     }
 }
