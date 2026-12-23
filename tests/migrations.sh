@@ -21,6 +21,7 @@ reject() {
 
 bash migrate.sh
 psql -X -v ON_ERROR_STOP=1 -f "$tests_dir/identity.sql"
+psql -X -v ON_ERROR_STOP=1 -f "$tests_dir/trading.sql"
 before=$(query 'SELECT * FROM schema_migrations ORDER BY version')
 bash migrate.sh
 [[ -n "$before" && "$before" == "$(query 'SELECT * FROM schema_migrations ORDER BY version')" ]]
