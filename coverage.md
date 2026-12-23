@@ -1,4 +1,4 @@
-## Покрытие строк backend — 64.7% (657 из 1016)
+## Покрытие строк backend — 65.5% (683 из 1043)
 
 | Файл в `backend/src` | Покрыто строк | Покрытие |
 |---|---:|---:|
@@ -26,5 +26,5 @@
 | `domain/id.hpp` | 6/6 | 100.0% |
 | `domain/value.hpp` | 18/18 | 100.0% |
 | `main.cpp` | 0/13 | 0.0% |
-| `matching/order_book.cpp` | 64/73 | 87.7% |
+| `matching/order_book.cpp` | 90/100 | 90.0% |
 | `matching/order_book.hpp` | 6/6 | 100.0% |
