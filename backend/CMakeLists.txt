@@ -44,6 +44,7 @@ add_library(exchange_identity
     src/identity/registration_input.cpp
     src/identity/registration_service.cpp
     src/identity/token.cpp
+    src/identity/session_service.cpp
 )
 target_link_libraries(exchange_identity
     PUBLIC exchange_conversions Trantor::Trantor
