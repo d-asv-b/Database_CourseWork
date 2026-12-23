@@ -5,6 +5,49 @@ info:
 servers:
   - url: /api/v1
 paths:
+  /auth/register:
+    post:
+      summary: Создать пользователя с ролью TRADER
+      operationId: registerUser
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [email, name, password]
+              properties:
+                email:
+                  type: string
+                  description: ASCII-адрес. Перед записью удаляются внешние пробелы и приводится регистр.
+                name:
+                  type: string
+                  description: Имя от 1 до 128 байт после удаления внешних пробелов.
+                password:
+                  type: string
+                  format: password
+                  writeOnly: true
+                  description: От 15 до 128 байт.
+      responses:
+        '201':
+          description: Пользователь создан
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id]
+                properties:
+                  id:
+                    $ref: '#/components/schemas/BigInt'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        default:
+          description: Ошибка регистрации, в том числе конфликт или неверные значения
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /demo/echo:
     post:
       summary: Проверить числовой контракт и подключение к PostgreSQL
