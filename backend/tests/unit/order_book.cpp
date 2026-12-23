@@ -117,3 +117,104 @@ TEST_CASE("Recovery order cannot change fills or skip a self trade") {
     REQUIRE(std::get<Stop>(forward.planLimit(sell)) == Stop::SelfTrade);
     REQUIRE(sell.remaining == Quantity{Decimal{1}});
 }
+
+namespace {
+    Quantity qty(const char* value) { return Quantity{Decimal::fromString(value)}; }
+    Amount money(const char* value) { return Amount{Decimal::fromString(value)}; }
+
+    MarketRules rules() {
+        return {Price{Decimal::fromString("0.01")}, qty("0.001"), qty("0.005"), 8, 6};
+    }
+}
+
+TEST_CASE("MARKET BUY recalculates affordable steps at each ask", "[market]") {
+    OrderBook book;
+    book.add(order(1, Sell, 100, 1));
+    book.add(order(2, Sell, 120, 1));
+    MarketOrder buy{OrderId{3}, UserId{3}, Buy, qty("2"), money("100.359999")};
+    const auto market = rules();
+    auto first = std::get<Fill>(book.planMarket(buy, market));
+    REQUIRE(first.maker == OrderId{1});
+    REQUIRE(first.amount == money("100"));
+    REQUIRE(buy.budget == money("100.359999"));
+    REQUIRE(book.find(first.maker)->remaining == qty("1"));
+    book.applyCommitted(buy, first, market);
+    REQUIRE(buy.budget == money("0.359999"));
+    REQUIRE_THROWS_AS(book.applyCommitted(buy, first, market), std::logic_error);
+    REQUIRE(buy.budget == money("0.359999"));
+
+    // Three steps cost 0.36. Even one missing quote unit reduces the fill.
+    auto next = std::get<Fill>(book.planMarket(buy, market));
+    REQUIRE(next.quantity == qty("0.002"));
+    REQUIRE(next.amount == money("0.24"));
+    book.applyCommitted(buy, next, market);
+    REQUIRE(buy.remaining == qty("0.998"));
+    REQUIRE(buy.budget == money("0.119999"));
+    REQUIRE(book.best(Sell)->remaining == qty("0.998"));
+    REQUIRE(std::get<Stop>(book.planMarket(buy, market)) == Stop::BudgetExhausted);
+    REQUIRE_FALSE(book.find(buy.id));
+}
+
+TEST_CASE("MARKET BUY never spends beyond budget or requested quantity", "[market]") {
+    OrderBook book;
+    MarketOrder buy{OrderId{3}, UserId{3}, Buy, qty("0.01"), money("1")};
+    REQUIRE(std::get<Stop>(book.planMarket(buy, rules())) == Stop::Empty);
+    book.add(order(1, Sell, 100, 2));
+    SECTION("exactly one affordable step") {
+        buy.budget = money("0.1");
+        auto fill = std::get<Fill>(book.planMarket(buy, rules()));
+        REQUIRE(fill.quantity == qty("0.001"));
+        REQUIRE(fill.amount == money("0.1"));
+        book.applyCommitted(buy, fill, rules());
+        REQUIRE(buy.budget == money("0"));
+        REQUIRE(std::get<Stop>(book.planMarket(buy, rules())) == Stop::BudgetExhausted);
+    }
+    SECTION("excess budget") {
+        buy.budget = money("500");
+        auto fill = std::get<Fill>(book.planMarket(buy, rules()));
+        book.applyCommitted(buy, fill, rules());
+        REQUIRE(buy.remaining == qty("0"));
+        REQUIRE(buy.budget == money("499"));
+        REQUIRE(book.best(Sell)->remaining == qty("1.99"));
+    }
+    SECTION("invalid budget") {
+        buy.budget.reset();
+        REQUIRE_THROWS_AS(book.planMarket(buy, rules()), std::invalid_argument);
+        buy.budget = money("-1");
+        REQUIRE_THROWS_AS(book.planMarket(buy, rules()), std::invalid_argument);
+    }
+}
+
+TEST_CASE("MARKET SELL consumes highest bids first and leaves no resting IOC", "[market]") {
+    OrderBook book;
+    book.add(order(1, Buy, 100, 2));
+    book.add(order(2, Buy, 110, 1));
+    MarketOrder sell{OrderId{3}, UserId{3}, Sell, qty("4"), std::nullopt};
+    auto first = std::get<Fill>(book.planMarket(sell, rules()));
+    REQUIRE(first.maker == OrderId{2});
+    book.applyCommitted(sell, first, rules());
+    REQUIRE(sell.remaining == qty("3"));
+    SECTION("liquidity runs out") {
+        auto second = std::get<Fill>(book.planMarket(sell, rules()));
+        book.applyCommitted(sell, second, rules());
+        REQUIRE(sell.remaining == qty("1"));
+        REQUIRE(std::get<Stop>(book.planMarket(sell, rules())) == Stop::Empty);
+        REQUIRE_FALSE(book.find(sell.id));
+    }
+    SECTION("limited available volume") {
+        sell.remaining = qty("0.5");
+        auto fill = std::get<Fill>(book.planMarket(sell, rules()));
+        book.applyCommitted(sell, fill, rules());
+        REQUIRE(sell.remaining == qty("0"));
+        REQUIRE(book.best(Buy)->remaining == qty("1.5"));
+    }
+    SECTION("self trade stops immediately") {
+        sell.owner = UserId{1};
+        REQUIRE(std::get<Stop>(book.planMarket(sell, rules())) == Stop::SelfTrade);
+        REQUIRE(book.best(Buy)->remaining == qty("2"));
+    }
+    SECTION("SELL cannot carry a quote budget") {
+        sell.budget = money("1");
+        REQUIRE_THROWS_AS(book.planMarket(sell, rules()), std::invalid_argument);
+    }
+}
