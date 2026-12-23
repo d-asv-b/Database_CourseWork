@@ -1,0 +1,272 @@
+#include "order_repository.hpp"
+
+#include "db/database.hpp"
+#include "db/domain_sql.hpp"
+
+#include <stdexcept>
+
+namespace exchange::database {
+    namespace {
+        oms::Order readOrder(const pqxx::row_ref& row) {
+            return {
+                row["id"].as<types::OrderId>(),
+                row["user_id"].as<types::UserId>(),
+                row["market_id"].as<types::MarketId>(),
+                row["side"].as<types::OrderSide>(),
+                row["order_type"].as<types::OrderType>(),
+                row["quantity"].as<types::Quantity>(),
+                row["price"].as<std::optional<types::Price>>(),
+                row["created_at"].as<types::Timestamp>(),
+                row["updated_at"].as<std::optional<types::Timestamp>>(),
+                {row["status"].as<types::OrderStatus>(),
+                 row["filled_quantity"].as<types::Quantity>(),
+                 row["matching_pending"].as<bool>()}
+            };
+        }
+
+        std::optional<oms::Order> readOptional(const pqxx::result& result) {
+            if (result.empty()) {
+                return std::nullopt;
+            }
+            return readOrder(result.one_row_ref());
+        }
+
+        std::vector<oms::Order> readOrders(const pqxx::result& result) {
+            std::vector<oms::Order> orders;
+            orders.reserve(result.size());
+            for (const auto row : result) {
+                orders.push_back(readOrder(row));
+            }
+            return orders;
+        }
+
+        oms::Order
+        insertOrder(Transaction& tx, const oms::PlaceOrder& command, types::OrderStatus status) {
+            const auto result = tx.exec(
+                R"sql(
+                    INSERT INTO orders (
+                        user_id, market_id, side, order_type, status, quantity, price,
+                        matching_pending, created_at
+                    )
+                    VALUES (
+                        $1, $2, $3, $4, $5, $6, $7, $8,
+                        GREATEST(clock_timestamp(), (
+                            SELECT created_at
+                            FROM orders
+                            WHERE market_id = $2
+                            ORDER BY created_at DESC, id DESC
+                            LIMIT 1
+                        ))
+                    )
+                    RETURNING *
+                )sql",
+                pqxx::params{
+                    command.userId,
+                    command.marketId,
+                    command.side,
+                    command.type,
+                    status,
+                    command.quantity,
+                    command.price,
+                    status == types::OrderStatus::Open
+                }
+            );
+            return readOrder(result.one_row_ref());
+        }
+
+        oms::Order lockOrder(Transaction& tx, types::MarketId marketId, types::OrderId id) {
+            const auto result = tx.exec(
+                "SELECT * FROM orders WHERE market_id = $1 AND id = $2 FOR UPDATE",
+                pqxx::params{marketId, id}
+            );
+            if (result.empty()) {
+                throw std::out_of_range("Order not found on this market");
+            }
+            return readOrder(result.one_row_ref());
+        }
+
+        oms::Order
+        saveProgress(Transaction& tx, types::OrderId id, const oms::OrderProgress& progress) {
+            const auto result = tx.exec(
+                R"sql(
+                    UPDATE orders
+                    SET
+                        status = $2,
+                        filled_quantity = $3,
+                        matching_pending = $4,
+                        updated_at = GREATEST(clock_timestamp(), created_at, updated_at)
+                    WHERE id = $1 AND status IN ('OPEN', 'PARTIALLY_FILLED')
+                    RETURNING *
+                )sql",
+                pqxx::params{id, progress.status, progress.filledQuantity, progress.matchingPending}
+            );
+            return readOrder(result.one_row_ref());
+        }
+
+        void requireActiveMarket(const OrderMarket& market) {
+            if (market.status != types::MarketStatus::Active) {
+                throw std::domain_error("Market is inactive");
+            }
+        }
+    }
+
+    OrderMarket OrderRepository::lockMarket(Transaction& tx, types::MarketId id) const {
+        const auto result = tx.exec(
+            R"sql(
+                SELECT m.status, m.base_asset_id, m.quote_asset_id,
+                    m.tick_size, m.quantity_step, m.min_quantity,
+                    b.decimals AS base_decimals, q.decimals AS quote_decimals
+                FROM markets AS m
+                JOIN assets AS b ON b.id = m.base_asset_id
+                JOIN assets AS q ON q.id = m.quote_asset_id
+                WHERE m.id = $1
+                FOR UPDATE OF m
+            )sql",
+            pqxx::params{id}
+        );
+        if (result.empty()) {
+            throw std::out_of_range("Market not found");
+        }
+        const auto row = result.one_row();
+        return {
+            row["status"].as<types::MarketStatus>(),
+            row["base_asset_id"].as<types::AssetId>(),
+            row["quote_asset_id"].as<types::AssetId>(),
+            types::MarketRules{
+                row["tick_size"].as<types::Price>(),
+                row["quantity_step"].as<types::Quantity>(),
+                row["min_quantity"].as<types::Quantity>(),
+                row["base_decimals"].as<int>(),
+                row["quote_decimals"].as<int>()
+            }
+        };
+    }
+
+    oms::Order OrderRepository::create(Transaction& tx, const oms::PlaceOrder& command) const {
+        const auto market = lockMarket(tx, command.marketId);
+        oms::validateOrderAdmission(command, market.status, market.rules);
+        return insertOrder(tx, command, types::OrderStatus::Open);
+    }
+
+    oms::Order
+    OrderRepository::recordRejected(Transaction& tx, const oms::PlaceOrder& command) const {
+        oms::validateOrderShape(command);
+        (void)lockMarket(tx, command.marketId);
+        return insertOrder(tx, command, types::OrderStatus::Rejected);
+    }
+
+    std::optional<oms::Order> OrderRepository::find(Transaction& tx, types::OrderId id) const {
+        return readOptional(tx.exec("SELECT * FROM orders WHERE id = $1", pqxx::params{id}));
+    }
+
+    std::optional<oms::Order> OrderRepository::findOpen(Transaction& tx, types::OrderId id) const {
+        auto order = find(tx, id);
+        if (order && order->isActive()) {
+            return order;
+        }
+        return std::nullopt;
+    }
+
+    std::optional<oms::Order>
+    OrderRepository::findPending(Transaction& tx, types::MarketId marketId) const {
+        return readOptional(tx.exec(
+            "SELECT * FROM orders WHERE market_id = $1 AND matching_pending",
+            pqxx::params{marketId}
+        ));
+    }
+
+    std::vector<oms::Order>
+    OrderRepository::listResting(Transaction& tx, types::MarketId marketId) const {
+        return readOrders(tx.exec(
+            R"sql(
+                SELECT *
+                FROM orders
+                WHERE market_id = $1 AND order_type = 'LIMIT'
+                    AND status IN ('OPEN', 'PARTIALLY_FILLED') AND NOT matching_pending
+                ORDER BY created_at, id
+            )sql",
+            pqxx::params{marketId}
+        ));
+    }
+
+    std::vector<oms::Order> OrderRepository::history(
+        Transaction& tx,
+        types::UserId userId,
+        std::int32_t limit,
+        std::optional<OrderHistoryCursor> before
+    ) const {
+        if (limit < 1 || limit > 200) {
+            throw std::invalid_argument("History page size must be between 1 and 200");
+        }
+
+        const auto createdAt = before ? std::optional{before->createdAt} : std::nullopt;
+        const auto id = before ? std::optional{before->id} : std::nullopt;
+        return readOrders(tx.exec(
+            R"sql(
+                SELECT *
+                FROM orders
+                WHERE user_id = $1
+                    AND ($2::timestamptz IS NULL OR (created_at, id) < ($2, $3))
+                ORDER BY created_at DESC, id DESC
+                LIMIT $4
+            )sql",
+            pqxx::params{userId, createdAt, id, limit}
+        ));
+    }
+
+    std::array<oms::Order, 2> OrderRepository::lockForMatching(
+        Transaction& tx,
+        types::MarketId marketId,
+        types::OrderId first,
+        types::OrderId second
+    ) const {
+        if (first == second) {
+            throw std::invalid_argument("Matching requires two distinct orders");
+        }
+        requireActiveMarket(lockMarket(tx, marketId));
+        const auto result = tx.exec(
+            "SELECT * FROM orders WHERE market_id = $1 AND id IN ($2, $3) ORDER BY id FOR UPDATE",
+            pqxx::params{marketId, first, second}
+        );
+        if (result.size() != 2) {
+            throw std::out_of_range("Both orders must belong to the market");
+        }
+        std::array orders{readOrder(result[0]), readOrder(result[1])};
+        if (!orders[0].isActive() || !orders[1].isActive()) {
+            throw std::domain_error("Matching requires two active orders");
+        }
+        return orders;
+    }
+
+    oms::Order OrderRepository::applyFill(
+        Transaction& tx,
+        types::MarketId marketId,
+        types::OrderId id,
+        const types::Quantity& amount
+    ) const {
+        const auto market = lockMarket(tx, marketId);
+        requireActiveMarket(market);
+        const auto order = lockOrder(tx, marketId, id);
+        return saveProgress(tx, id, order.afterFill(amount, market.rules));
+    }
+
+    oms::Order
+    OrderRepository::rest(Transaction& tx, types::MarketId marketId, types::OrderId id) const {
+        requireActiveMarket(lockMarket(tx, marketId));
+        return saveProgress(tx, id, lockOrder(tx, marketId, id).afterRest());
+    }
+
+    oms::Order OrderRepository::cancel(
+        Transaction& tx,
+        types::MarketId marketId,
+        types::OrderId id,
+        std::optional<types::UserId> owner
+    ) const {
+        (void)lockMarket(tx, marketId);
+        const auto order = lockOrder(tx, marketId, id);
+        if (owner && *owner != order.userId) {
+            throw std::domain_error("Order belongs to another user");
+        }
+        return saveProgress(tx, id, order.afterCancel());
+    }
+}

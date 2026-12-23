@@ -1,0 +1,81 @@
+#pragma once
+
+#include "oms/order.hpp"
+
+#include <array>
+#include <cstdint>
+#include <optional>
+#include <vector>
+
+namespace exchange::database {
+    class Transaction;
+
+    struct OrderMarket {
+            types::MarketStatus status;
+            types::AssetId baseAssetId;
+            types::AssetId quoteAssetId;
+            types::MarketRules rules;
+    };
+
+    struct OrderHistoryCursor {
+            types::Timestamp createdAt;
+            types::OrderId id;
+    };
+
+    // Работает в транзакции OMS. Проверка средств и запись резерва входят в ту же
+    // транзакцию приёма. Бюджет MARKET BUY хранится в резерве.
+    class OrderRepository {
+        public:
+            [[nodiscard]]
+            OrderMarket lockMarket(Transaction& tx, types::MarketId id) const;
+            [[nodiscard]]
+            oms::Order create(Transaction& tx, const oms::PlaceOrder& command) const;
+
+            // Сохраняет структурно корректную заявку, отклонённую по бизнес-правилу.
+            [[nodiscard]]
+            oms::Order recordRejected(Transaction& tx, const oms::PlaceOrder& command) const;
+            [[nodiscard]]
+            std::optional<oms::Order> find(Transaction& tx, types::OrderId id) const;
+            [[nodiscard]]
+            std::optional<oms::Order> findOpen(Transaction& tx, types::OrderId id) const;
+            [[nodiscard]]
+            std::optional<oms::Order> findPending(Transaction& tx, types::MarketId marketId) const;
+            [[nodiscard]]
+            std::vector<oms::Order> listResting(Transaction& tx, types::MarketId marketId) const;
+            [[nodiscard]]
+            std::vector<oms::Order> history(
+                Transaction& tx,
+                types::UserId userId,
+                std::int32_t limit,
+                std::optional<OrderHistoryCursor> before = std::nullopt
+            ) const;
+
+            // Сначала блокирует рынок, затем два ордера по возрастанию ID.
+            [[nodiscard]]
+            std::array<oms::Order, 2> lockForMatching(
+                Transaction& tx,
+                types::MarketId marketId,
+                types::OrderId first,
+                types::OrderId second
+            ) const;
+            [[nodiscard]]
+            oms::Order applyFill(
+                Transaction& tx,
+                types::MarketId marketId,
+                types::OrderId id,
+                const types::Quantity& amount
+            ) const;
+            [[nodiscard]]
+            oms::Order rest(Transaction& tx, types::MarketId marketId, types::OrderId id) const;
+
+            // Для пользовательской отмены передаётся владелец. OMS может закрыть IOC
+            // или отменить ордера при остановке рынка без проверки владельца.
+            [[nodiscard]]
+            oms::Order cancel(
+                Transaction& tx,
+                types::MarketId marketId,
+                types::OrderId id,
+                std::optional<types::UserId> owner = std::nullopt
+            ) const;
+    };
+}
