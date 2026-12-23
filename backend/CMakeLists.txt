@@ -44,6 +44,8 @@ add_library(exchange_identity
     src/identity/registration_input.cpp
     src/identity/registration_service.cpp
     src/identity/token.cpp
+    src/identity/authentication_service.cpp
+    src/identity/login_rate_limiter.cpp
     src/identity/session_service.cpp
 )
 target_link_libraries(exchange_identity
@@ -102,6 +104,7 @@ if(BUILD_TESTING)
         tests/unit/registration.cpp
         tests/unit/password_hasher.cpp
         tests/unit/auth.cpp
+        tests/unit/login.cpp
         tests/integration/registration.cpp
         tests/integration/sessions.cpp
         src/api/dto/registration.cpp
