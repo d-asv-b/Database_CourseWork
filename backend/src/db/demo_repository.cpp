@@ -10,7 +10,7 @@ namespace exchange::database {
         _db.query(
             [id, amount = std::move(amount)](Transaction& tx) {
                 const auto row = tx.exec(
-                    "SELECT $1::bigint, $2::numeric(40,20), CURRENT_TIMESTAMP",
+                    "SELECT $1::bigint, $2::numeric(40, 20), CURRENT_TIMESTAMP",
                     pqxx::params{id, amount}
                 ).one_row();
 

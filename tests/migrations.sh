@@ -22,15 +22,20 @@ reject() {
 bash migrate.sh
 psql -X -v ON_ERROR_STOP=1 -f "$tests_dir/identity.sql"
 psql -X -v ON_ERROR_STOP=1 -f "$tests_dir/trading.sql"
+psql -X -v ON_ERROR_STOP=1 -f "$tests_dir/finance.sql"
 before=$(query 'SELECT * FROM schema_migrations ORDER BY version')
 bash migrate.sh
 [[ -n "$before" && "$before" == "$(query 'SELECT * FROM schema_migrations ORDER BY version')" ]]
 n=$(query 'SELECT max(version) + 1 FROM schema_migrations')
 file=$(printf 'migrations/%04d_probe.sql' "$n")
-echo 'CREATE TABLE migration_probe(id integer); SELECT 1/0;' > "$file"
+echo 'CREATE TABLE migration_probe (id integer); SELECT 1 / 0;' > "$file"
 reject 'division by zero'
-[[ $(query "SELECT to_regclass('migration_probe') IS NULL AND NOT EXISTS (SELECT FROM schema_migrations WHERE version=$n)") == t ]]
-echo 'CREATE TABLE migration_probe(id integer);' > "$file"
+[[ $(query "
+    SELECT
+        to_regclass('migration_probe') IS NULL AND
+        NOT EXISTS (SELECT FROM schema_migrations WHERE version = $n)
+") == t ]]
+echo 'CREATE TABLE migration_probe (id integer);' > "$file"
 bash migrate.sh
 mv "$file" "$tmp/held"
 reject 'missing files'
@@ -38,7 +43,7 @@ mv "$tmp/held" "$file"
 echo '-- edited' >> "$file"
 reject 'Migration changed'
 
-# Hold the lock until the competing process exits.
+# Удерживаем блокировку до завершения второго процесса.
 psql -X -v ON_ERROR_STOP=1 <<'SQL'
 BEGIN;
 SELECT pg_advisory_xact_lock(480004);
