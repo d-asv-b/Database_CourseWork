@@ -117,6 +117,7 @@ if(BUILD_TESTING)
 
     add_executable(http_tests
         tests/unit/http.cpp
+        src/api/dto/registration.cpp
         src/api/dto/echo.cpp
         src/api/http.cpp
     )

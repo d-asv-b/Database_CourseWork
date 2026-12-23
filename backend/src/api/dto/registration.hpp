@@ -2,10 +2,14 @@
 
 #include "identity/registration_service.hpp"
 
-#include <optional>
+#include <expected>
+#include <string_view>
 
 #include <json/value.h>
 
 namespace exchange::server::dto {
-    std::optional<identity::RegistrationInput> parseRegistration(const Json::Value& json);
+    std::expected<
+        identity::RegistrationInput,
+        std::string_view
+    > parseRegistration(const Json::Value& json);
 }

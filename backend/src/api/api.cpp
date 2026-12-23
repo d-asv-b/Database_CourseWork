@@ -109,23 +109,8 @@ namespace exchange::server {
     }
 
     void API::echo_handler(const drogon::HttpRequestPtr& req, Callback&& callback) {
-        const auto& encoding = req->getHeader("content-encoding");
-        if (req->contentType() != drogon::CT_APPLICATION_JSON
-            || (!encoding.empty() && encoding != "identity")) {
-            callback(http::error(req, drogon::k415UnsupportedMediaType, "UNSUPPORTED_MEDIA_TYPE",
-                                 "Expected an uncompressed application/json request."));
-            return;
-        }
-
-        const auto json = http::parse_json(req->body());
-        if (!json) {
-            callback(http::error(req, drogon::k400BadRequest, "INVALID_JSON", "Invalid JSON body."));
-            return;
-        }
-
-        auto input = dto::parse_echo_request(*json);
+        auto input = http::parse_request(req, callback, dto::parse_echo_request);
         if (!input) {
-            callback(http::error(req, drogon::k400BadRequest, "INVALID_DTO", input.error()));
             return;
         }
 

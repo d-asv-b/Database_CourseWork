@@ -8,8 +8,10 @@
 #include <json/value.h>
 
 #include <exception>
+#include <expected>
 #include <functional>
 #include <optional>
+#include <string_view>
 #include <utility>
 
 namespace exchange::server::http {
@@ -23,7 +25,31 @@ namespace exchange::server::http {
                                   drogon::HttpStatusCode status,
                                   std::string_view code, std::string_view message);
     drogon::HttpResponsePtr database_error(const drogon::HttpRequestPtr& request, database::Status status);
-    std::optional<Json::Value> parse_json(std::string_view body);
+    std::optional<Json::Value> parse_json_body(
+        const drogon::HttpRequestPtr& request,
+        const Callback& callback
+    );
+
+    // При ошибке ответ уже отправлен через callback.
+    template<typename T>
+    std::optional<T> parse_request(
+        const drogon::HttpRequestPtr& request,
+        const Callback& callback,
+        std::expected<T, std::string_view> (*parser)(const Json::Value&)
+    ) {
+        const auto json = parse_json_body(request, callback);
+        if (!json) {
+            return std::nullopt;
+        }
+
+        auto input = parser(*json);
+        if (!input) {
+            callback(error(request, drogon::k400BadRequest, "INVALID_DTO", input.error()));
+            return std::nullopt;
+        }
+
+        return std::move(*input);
+    }
 
     template<typename Operation, typename Render>
     void dispatch(drogon::HttpRequestPtr request, Callback callback, Operation operation, Render render) {
