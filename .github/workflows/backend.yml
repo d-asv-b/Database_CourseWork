@@ -4,6 +4,7 @@ on:
   push:
     branches: [master]
   pull_request:
+    branches: [master]
   workflow_dispatch:
 
 permissions:
@@ -32,6 +33,19 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+          fetch-depth: 0
+
+      - name: Check formatting of changed C++ lines
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-format-18
+          git diff -U0 "$BASE_SHA" HEAD -- backend/src backend/tests |
+            clang-format-diff-18 -p1 -binary clang-format-18 > "$RUNNER_TEMP/format.diff"
+          cat "$RUNNER_TEMP/format.diff"
+          test ! -s "$RUNNER_TEMP/format.diff"
 
       - name: Test SQL migrations
         env:
