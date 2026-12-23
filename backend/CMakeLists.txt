@@ -35,6 +35,17 @@ target_link_libraries(exchange_conversions PUBLIC exchange_domain JsonCpp::JsonC
 add_library(exchange_matching src/matching/order_book.cpp)
 target_link_libraries(exchange_matching PUBLIC exchange_domain)
 
+add_library(exchange_identity
+    src/db/identity_repository.cpp
+    src/identity/password.cpp
+    src/identity/registration_input.cpp
+    src/identity/registration_service.cpp
+)
+target_link_libraries(exchange_identity
+    PUBLIC exchange_conversions Trantor::Trantor
+    PRIVATE unofficial-sodium::sodium
+)
+
 add_executable(exchange_backend
     src/main.cpp
 
@@ -44,7 +55,10 @@ add_executable(exchange_backend
 
     src/api/api.cpp
     src/api/dto/echo.cpp
+    src/api/dto/registration.cpp
     src/api/http.cpp
+    src/api/registration.cpp
+    src/api/registration_error.cpp
 
     src/db/database.cpp
     src/db/demo_repository.cpp
@@ -53,6 +67,7 @@ add_executable(exchange_backend
 target_link_libraries(exchange_backend PRIVATE spdlog::spdlog)
 target_link_libraries(exchange_backend PRIVATE Drogon::Drogon)
 target_link_libraries(exchange_backend PRIVATE exchange_conversions)
+target_link_libraries(exchange_backend PRIVATE exchange_identity)
 
 include(CTest)
 if(BUILD_TESTING)
@@ -78,6 +93,24 @@ if(BUILD_TESTING)
             TIMEOUT 30
     )
 
+    add_executable(identity_tests
+        tests/unit/registration.cpp
+        tests/integration/registration.cpp
+        src/api/dto/registration.cpp
+        src/api/http.cpp
+        src/api/registration.cpp
+        src/api/registration_error.cpp
+        src/db/database.cpp
+        src/app/config.cpp
+    )
+    target_link_libraries(identity_tests PRIVATE
+        exchange_identity Drogon::Drogon unofficial-sodium::sodium spdlog::spdlog Catch2::Catch2WithMain
+    )
+    target_compile_definitions(identity_tests PRIVATE
+        MIGRATIONS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../database/migrations"
+    )
+    catch_discover_tests(identity_tests ADD_TAGS_AS_LABELS PROPERTIES TIMEOUT 30)
+
     add_executable(arithmetic_tests
         tests/unit/arithmetic.cpp
     )
@@ -95,11 +128,13 @@ if(BUILD_TESTING)
 
     add_executable(http_tests
         tests/unit/http.cpp
+        src/api/registration_error.cpp
+        src/api/dto/registration.cpp
         src/api/dto/echo.cpp
         src/api/http.cpp
     )
     target_link_libraries(http_tests
-        PRIVATE exchange_conversions Drogon::Drogon spdlog::spdlog Catch2::Catch2WithMain
+        PRIVATE exchange_identity Drogon::Drogon spdlog::spdlog Catch2::Catch2WithMain
     )
     catch_discover_tests(http_tests)
 
