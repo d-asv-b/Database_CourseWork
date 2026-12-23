@@ -42,6 +42,7 @@ add_library(exchange_identity
     src/identity/password_hasher.cpp
     src/identity/registration_input.cpp
     src/identity/registration_service.cpp
+    src/identity/token.cpp
 )
 target_link_libraries(exchange_identity
     PUBLIC exchange_conversions Trantor::Trantor
@@ -98,6 +99,7 @@ if(BUILD_TESTING)
     add_executable(identity_tests
         tests/unit/registration.cpp
         tests/unit/password_hasher.cpp
+        tests/unit/auth.cpp
         tests/integration/registration.cpp
         src/api/dto/registration.cpp
         src/api/http.cpp
