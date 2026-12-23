@@ -56,6 +56,7 @@ add_executable(exchange_backend
     src/api/dto/registration.cpp
     src/api/http.cpp
     src/api/registration.cpp
+    src/api/registration_error.cpp
 
     src/db/database.cpp
     src/db/demo_repository.cpp
@@ -117,6 +118,7 @@ if(BUILD_TESTING)
 
     add_executable(http_tests
         tests/unit/http.cpp
+        src/api/registration_error.cpp
         src/api/dto/registration.cpp
         src/api/dto/echo.cpp
         src/api/http.cpp

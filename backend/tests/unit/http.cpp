@@ -1,6 +1,7 @@
 #include "api/http.hpp"
 #include "api/dto/echo.hpp"
 #include "api/dto/registration.hpp"
+#include "api/registration.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -140,4 +141,33 @@ TEST_CASE("Invalid JSON requests send exactly one error and return no DTO") {
     );
     CHECK_FALSE(input);
     CHECK(calls == 1);
+}
+
+TEST_CASE("Registration distinguishes service failures from database failures") {
+    using namespace exchange::identity;
+    const auto check =
+        [](RegistrationFailure failure, drogon::HttpStatusCode status, std::string_view code) {
+            drogon::HttpResponsePtr response;
+            http::dispatch(
+                drogon::HttpRequest::newHttpRequest(),
+                [&](const auto& sent) { response = sent; },
+                [failure](auto done) { done(RegistrationResult{std::unexpected(failure)}); },
+                [](auto) { return drogon::HttpResponse::newHttpResponse(); },
+                registrationError
+            );
+
+            REQUIRE(response);
+            CHECK(response->statusCode() == status);
+            const auto body = response->getJsonObject();
+            REQUIRE(body);
+            CHECK((*body)["code"].asString() == code);
+            CHECK_FALSE((*body)["correlation_id"].asString().empty());
+        };
+
+    check(RegistrationError::InvalidInput, drogon::k422UnprocessableEntity, "INVALID_REGISTRATION");
+    check(RegistrationError::Overloaded, drogon::k503ServiceUnavailable, "REGISTRATION_OVERLOADED");
+    check(RegistrationError::HashingFailed, drogon::k500InternalServerError, "INTERNAL_ERROR");
+    check(Status::Overloaded, drogon::k503ServiceUnavailable, "DB_OVERLOADED");
+    check(Status::Constraint, drogon::k422UnprocessableEntity, "CONSTRAINT_VIOLATION");
+    check(Status::Conflict, drogon::k409Conflict, "CONFLICT");
 }

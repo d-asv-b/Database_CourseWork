@@ -82,19 +82,19 @@ namespace exchange::identity {
 
     void RegistrationService::registerUser(
         RegistrationInput input,
-        database::IdentityRepository::RegistrationCompletion done
+        RegistrationCompletion done
     ) {
         normalizeEmail(input.email);
         trim(input.name);
 
         if (!isValidEmail(input.email) || !isValidName(input.name) ||
             !isValidPassword(input.password)) {
-            done(std::unexpected(database::Status::Constraint));
+            done(std::unexpected(RegistrationError::InvalidInput));
             return;
         }
 
         if (!_slots.try_acquire()) {
-            done(std::unexpected(database::Status::Overloaded));
+            done(std::unexpected(RegistrationError::Overloaded));
             return;
         }
 
@@ -122,7 +122,7 @@ namespace exchange::identity {
                     sodium_memzero(input.password.data(), input.password.size());
 
                     if (hashed != 0) {
-                        done(std::unexpected(database::Status::Internal));
+                        done(std::unexpected(RegistrationError::HashingFailed));
                         return;
                     }
 

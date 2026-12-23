@@ -2,8 +2,11 @@
 
 #include "db/identity_repository.hpp"
 
+#include <expected>
+#include <functional>
 #include <semaphore>
 #include <string>
+#include <variant>
 
 #include <trantor/utils/SerialTaskQueue.h>
 
@@ -13,6 +16,16 @@ namespace exchange::identity {
             std::string name;
             std::string password;
     };
+
+    enum class RegistrationError {
+        InvalidInput,
+        Overloaded,
+        HashingFailed
+    };
+
+    using RegistrationFailure = std::variant<RegistrationError, database::Status>;
+    using RegistrationResult = std::expected<types::UserId, RegistrationFailure>;
+    using RegistrationCompletion = std::function<void(RegistrationResult)>;
 
     class RegistrationService {
         private:
@@ -28,9 +41,6 @@ namespace exchange::identity {
             explicit RegistrationService(database::IdentityRepository& repository);
             ~RegistrationService();
 
-            void registerUser(
-                RegistrationInput input,
-                database::IdentityRepository::RegistrationCompletion done
-            );
+            void registerUser(RegistrationInput input, RegistrationCompletion done);
     };
 }

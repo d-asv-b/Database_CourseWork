@@ -27,7 +27,8 @@ namespace exchange::server {
                         Json::Value body;
                         body["id"] = toJson(id);
                         return http::json_response(body, drogon::k201Created);
-                    }
+                    },
+                    registrationError
                 );
             }
         );

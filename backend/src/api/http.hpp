@@ -51,13 +51,19 @@ namespace exchange::server::http {
         return std::move(*input);
     }
 
-    template<typename Operation, typename Render>
-    void dispatch(drogon::HttpRequestPtr request, Callback callback, Operation operation, Render render) {
+    template<typename Operation, typename Render, typename RenderError = decltype(&database_error)>
+    void dispatch(
+        drogon::HttpRequestPtr request,
+        Callback callback,
+        Operation operation,
+        Render render,
+        RenderError renderError = database_error
+    ) {
         operation(
             [request = std::move(request), callback = std::move(callback),
-             render = std::move(render)](auto result) mutable {
+             render = std::move(render), renderError = std::move(renderError)](auto result) mutable {
                 if (!result) {
-                    callback(database_error(request, result.error()));
+                    callback(renderError(request, result.error()));
                     return;
                 }
 

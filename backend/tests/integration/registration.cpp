@@ -11,7 +11,7 @@ using namespace exchange;
 using namespace std::chrono_literals;
 
 namespace {
-    using Result = database::IdentityRepository::RegistrationResult;
+    using Result = identity::RegistrationResult;
 
     database::Status execute(database::Database& db, database::Work work) {
         auto result = std::make_shared<std::promise<database::Status>>();
@@ -87,10 +87,10 @@ TEST_CASE(
 
     const auto duplicate = registerUser(service, {"ALICE@example.com", "Other", password});
     REQUIRE_FALSE(duplicate);
-    CHECK(duplicate.error() == database::Status::Conflict);
+    CHECK(duplicate.error() == identity::RegistrationFailure{database::Status::Conflict});
     const auto invalid = registerUser(service, {"bad-email", "Other", "short"});
     REQUIRE_FALSE(invalid);
-    CHECK(invalid.error() == database::Status::Constraint);
+    CHECK(invalid.error() == identity::RegistrationFailure{identity::RegistrationError::InvalidInput});
 
     REQUIRE(execute(db, [](database::Transaction& tx) {
                 tx.exec("DELETE FROM user_roles");
