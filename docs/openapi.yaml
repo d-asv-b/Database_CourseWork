@@ -5,6 +5,216 @@ info:
 servers:
   - url: /api/v1
 paths:
+  /auth/register:
+    post:
+      summary: Создать пользователя с ролью TRADER
+      operationId: registerUser
+      parameters:
+        - name: X-Correlation-Id
+          in: header
+          schema:
+            $ref: '#/components/schemas/CorrelationId'
+          description: При отсутствии или неверном формате сервер создаёт идентификатор.
+      requestBody:
+        required: true
+        description: Несжатый JSON, максимум 16 КиБ.
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [email, name, password]
+              properties:
+                email:
+                  type: string
+                  description: >-
+                    ASCII-адрес с DNS-доменом до 254 байт после удаления внешних пробелов.
+                    До 64 байт перед @. Допустимы dot-atom, локальная часть в кавычках и
+                    домен в Punycode. Адрес приводится к нижнему регистру, эквивалентные
+                    варианты кавычек и экранирования нормализуются.
+                name:
+                  type: string
+                  description: >-
+                    От 1 до 128 кодовых точек Unicode после удаления внешних ASCII-пробелов.
+                    Управляющие символы C0 и C1, а также DEL запрещены.
+                password:
+                  type: string
+                  format: password
+                  writeOnly: true
+                  minLength: 15
+                  maxLength: 128
+                  description: От 15 до 128 кодовых точек Unicode. Пробелы и регистр сохраняются.
+      responses:
+        '201':
+          description: Пользователь создан
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id]
+                properties:
+                  id:
+                    $ref: '#/components/schemas/BigInt'
+        '400':
+          description: >-
+            Неверный JSON, отсутствуют обязательные поля, есть лишние поля или нарушены типы
+            данных.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Error'
+                  - type: object
+                    properties:
+                      code:
+                        type: string
+                        enum: [INVALID_JSON, INVALID_DTO, BAD_REQUEST]
+        '409':
+          description: >-
+            Конфликт с существующими данными, в том числе повторная регистрация адреса после
+            нормализации.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Error'
+                  - type: object
+                    properties:
+                      code:
+                        type: string
+                        enum: [CONFLICT]
+        '413':
+          description: >-
+            Тело запроса превышает 16 КиБ.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Error'
+                  - type: object
+                    properties:
+                      code:
+                        type: string
+                        enum: [PAYLOAD_TOO_LARGE]
+        '415':
+          description: >-
+            Ожидается несжатый application/json.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Error'
+                  - type: object
+                    properties:
+                      code:
+                        type: string
+                        enum: [UNSUPPORTED_MEDIA_TYPE]
+        '422':
+          description: >-
+            INVALID_REGISTRATION означает ошибку проверки почты, имени или пароля.
+            CONSTRAINT_VIOLATION означает нарушение ограничения БД.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Error'
+                  - type: object
+                    properties:
+                      code:
+                        type: string
+                        enum: [INVALID_REGISTRATION, CONSTRAINT_VIOLATION]
+        '429':
+          description: >-
+            Достигнут лимит попыток регистрации за минуту. Разрешено до 5 запросов с одного
+            IP-адреса TCP-соединения и до 60 запросов на процесс. Учитываются и невалидные запросы.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+            Retry-After:
+              description: Число секунд до сброса лимита.
+              schema:
+                type: integer
+                minimum: 1
+                maximum: 60
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Error'
+                  - type: object
+                    properties:
+                      code:
+                        type: string
+                        enum: [REGISTRATION_RATE_LIMIT]
+        '500':
+          description: >-
+            Внутренняя ошибка сервера. При COMMIT_UNKNOWN результат фиксации транзакции
+            неизвестен.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Error'
+                  - type: object
+                    properties:
+                      code:
+                        type: string
+                        enum: [INTERNAL_ERROR, COMMIT_UNKNOWN]
+        '503':
+          description: >-
+            REGISTRATION_OVERLOADED означает перегрузку очереди регистрации, DB_OVERLOADED —
+            очереди БД. DB_UNAVAILABLE означает недоступность БД, DB_RETRYABLE — откат транзакции
+            из-за временного конфликта.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Error'
+                  - type: object
+                    properties:
+                      code:
+                        type: string
+                        enum: [REGISTRATION_OVERLOADED, DB_OVERLOADED, DB_UNAVAILABLE, DB_RETRYABLE]
+        '504':
+          description: >-
+            Истёк срок ожидания в очереди БД или выполнения запроса.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Error'
+                  - type: object
+                    properties:
+                      code:
+                        type: string
+                        enum: [DB_TIMEOUT]
   /demo/echo:
     post:
       summary: Проверить числовой контракт и подключение к PostgreSQL

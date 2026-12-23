@@ -158,7 +158,9 @@ namespace exchange::server::http {
                     response->addHeader("cache-control", "no-store");
                     if (!allowed_origin.empty() && request->getHeader("origin") == allowed_origin) {
                         response->addHeader("access-control-allow-origin", allowed_origin);
-                        response->addHeader("access-control-expose-headers", "X-Correlation-Id");
+                        response->addHeader(
+                            "access-control-expose-headers", "X-Correlation-Id, Retry-After"
+                        );
                     }
                 }
 
@@ -201,14 +203,16 @@ namespace exchange::server::http {
         return response;
     }
 
-    std::optional<Json::Value> parse_json(std::string_view body) {
+    static std::optional<Json::Value> parse_json(std::string_view body) {
         if (body.empty()) {
             return std::nullopt;
         }
+
         Json::CharReaderBuilder builder;
         Json::CharReaderBuilder::strictMode(&builder.settings_);
         builder["stackLimit"] = 16;
         const std::unique_ptr<Json::CharReader> reader(builder.newCharReader());
+
         Json::Value value;
         try {
             if (reader->parse(body.data(), body.data() + body.size(), &value, nullptr)) {
@@ -218,7 +222,38 @@ namespace exchange::server::http {
         catch (const Json::Exception&) {
             // JsonCpp throws when the nesting limit is exceeded.
         }
+
         return std::nullopt;
     }
 
+    std::optional<Json::Value> parse_json_body(
+        const drogon::HttpRequestPtr& request,
+        const Callback& callback
+    ) {
+        const auto& encoding = request->getHeader("content-encoding");
+        if (request->contentType() != drogon::CT_APPLICATION_JSON ||
+            (!encoding.empty() && encoding != "identity")) {
+            callback(error(
+                request,
+                drogon::k415UnsupportedMediaType,
+                "UNSUPPORTED_MEDIA_TYPE",
+                "Expected an uncompressed application/json request."
+            ));
+            return std::nullopt;
+        }
+
+        auto json = parse_json(request->body());
+        if (!json) {
+            callback(
+                error(
+                    request,
+                    drogon::k400BadRequest,
+                    "INVALID_JSON",
+                    "Invalid JSON body."
+                )
+            );
+        }
+
+        return json;
+    }
 }
