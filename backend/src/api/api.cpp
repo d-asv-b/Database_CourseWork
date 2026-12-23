@@ -1,22 +1,17 @@
 #include "api.hpp"
 
-#include "api/domain_json.hpp"
-#include "db/domain_sql.hpp"
+#include "api/dto/echo.hpp"
+#include "db/demo_repository.hpp"
 
 #include <drogon/HttpAppFramework.h>
 
 namespace exchange::server {
     namespace {
         constexpr auto echo_path = "/api/v1/demo/echo";
-
-        struct EchoRequest {
-            std::int64_t id{};
-            types::Decimal amount;
-        };
     }
 
-    API::API(const app::ServerConfig& config, database::Database& db)
-        : _config(config), _db(db) {}
+    API::API(const app::ServerConfig& config, database::DemoRepository& demo, CheckReady check_ready)
+        : _config(config), _demo(demo), _check_ready(std::move(check_ready)) {}
 
     void API::initialize() {
         drogon::app()
@@ -59,25 +54,11 @@ namespace exchange::server {
             { drogon::Get }
         );
 
-        drogon::app().registerHandler(
+        http::register_route(
             echo_path,
+            drogon::Post,
             [this](const drogon::HttpRequestPtr& req, Callback&& callback) {
                 echo_handler(req, std::move(callback));
-            },
-            { drogon::Post }
-        );
-
-        // Drogon answers OPTIONS automatically after routing. Apply our allowlist before that.
-        drogon::app().registerPreRoutingAdvice(
-            [origin = _config.cors_origin](const drogon::HttpRequestPtr& req,
-                                           drogon::AdviceCallback&& respond,
-                                           drogon::AdviceChainCallback&& next) {
-                if (req->method() == drogon::Options && req->path() == echo_path) {
-                    respond(http::preflight(req, origin, "POST"));
-                }
-                else {
-                    next();
-                }
             }
         );
     }
@@ -124,7 +105,7 @@ namespace exchange::server {
                 callback(response);
             };
 
-        _db.check_ready(std::move(handler));
+        _check_ready(std::move(handler));
     }
 
     void API::echo_handler(const drogon::HttpRequestPtr& req, Callback&& callback) {
@@ -142,36 +123,24 @@ namespace exchange::server {
             return;
         }
 
-        EchoRequest input;
-        try {
-            if (!json->isObject() || json->size() != 2 || !json->isMember("id") || !json->isMember("amount")) {
-                throw std::invalid_argument("Expected id and amount");
+        auto input = dto::parse_echo_request(*json);
+        if (!input) {
+            callback(http::error(req, drogon::k400BadRequest, "INVALID_DTO", input.error()));
+            return;
+        }
+
+        http::dispatch(
+            req,
+            std::move(callback),
+            [this, input = std::move(*input)](database::DemoRepository::EchoCompletion done) mutable {
+                _demo.echo(input.id, std::move(input.amount), std::move(done));
+            },
+            [](const database::EchoResult& result) {
+                return http::json_response(
+                    dto::echo_response(result.id, result.amount, result.checked_at),
+                    drogon::k200OK
+                );
             }
-            input.id = fromJson<std::int64_t>((*json)["id"]);
-            input.amount = fromJson<types::Decimal>((*json)["amount"]);
-        }
-        catch (const std::invalid_argument&) {
-            callback(http::error(req, drogon::k400BadRequest, "INVALID_DTO",
-                                 "Expected id (BIGINT) and amount (NUMERIC(40,20)) as strings."));
-            return;
-        }
-        catch (const std::overflow_error&) {
-            callback(http::error(req, drogon::k400BadRequest, "INVALID_DTO",
-                                 "Amount is outside the NUMERIC(40,20) range."));
-            return;
-        }
-
-        http::dispatch(_db, req, std::move(callback), [input = std::move(input)](database::Transaction& tx) {
-            const auto row = tx.exec(
-                "SELECT $1::bigint, $2::numeric(40,20), CURRENT_TIMESTAMP",
-                pqxx::params{input.id, input.amount}
-            ).one_row();
-
-            Json::Value response;
-            response["id"] = toJson(row[0].as<std::int64_t>());
-            response["amount"] = toJson(row[1].as<types::Decimal>());
-            response["checked_at"] = toJson(row[2].as<types::Timestamp>());
-            return response;
-        });
+        );
     }
 }

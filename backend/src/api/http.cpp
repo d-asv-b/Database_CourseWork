@@ -1,11 +1,14 @@
 #include "api/http.hpp"
 
 #include <drogon/HttpAppFramework.h>
+#include <drogon/HttpMiddleware.h>
 #include <drogon/utils/Utilities.h>
 #include <json/reader.h>
 #include <spdlog/spdlog.h>
 
 #include <algorithm>
+#include <memory>
+#include <set>
 
 namespace exchange::server::http {
     namespace {
@@ -62,34 +65,58 @@ namespace exchange::server::http {
             }
         }
 
-        drogon::HttpResponsePtr database_error(const drogon::HttpRequestPtr& request,
-                                               database::Status status) {
-            using database::Status;
-            switch (status) {
-                case Status::Timeout:
-                    return error(request, drogon::k504GatewayTimeout, "DB_TIMEOUT", "Database operation timed out.");
-                case Status::Overloaded:
-                    return error(request, drogon::k503ServiceUnavailable, "DB_OVERLOADED", "Database queue is full.");
-                case Status::Unavailable:
-                    return error(request, drogon::k503ServiceUnavailable, "DB_UNAVAILABLE", "Database is unavailable.");
-                case Status::Retryable:
-                    return error(request, drogon::k503ServiceUnavailable, "DB_RETRYABLE", "Transaction was rolled back.");
-                case Status::Conflict:
-                    return error(request, drogon::k409Conflict, "CONFLICT", "The operation conflicts with existing data.");
-                case Status::Constraint:
-                    return error(request, drogon::k422UnprocessableEntity, "CONSTRAINT_VIOLATION",
-                                 "The operation violates a data constraint.");
-                case Status::CommitUnknown:
-                    return error(request, drogon::k500InternalServerError, "COMMIT_UNKNOWN",
-                                 "Transaction outcome is unknown.");
-                default:
-                    return error(request, drogon::k500InternalServerError, "INTERNAL_ERROR", "Internal server error.");
+        drogon::HttpResponsePtr preflight(const drogon::HttpRequestPtr& request, const std::string& allowed_origin) {
+            static const std::set<std::string_view> allowed_headers{"Content-Type", "X-Correlation-Id"};
+            auto response = drogon::HttpResponse::newOptionsResponse(
+                request,
+                allowed_headers,
+                [&allowed_origin](std::string_view origin) {
+                    return !allowed_origin.empty() && origin == allowed_origin;
+                },
+                /*allowNullOrigin=*/false,
+                /*allowCredentials=*/false,
+                /*allowPNA=*/false
+            );
+            if (response->statusCode() != drogon::k204NoContent) {
+                auto denial = error(request, response->statusCode(), "CORS_DENIED", "CORS preflight is not allowed.");
+                const auto& allowed = response->getHeader("allow");
+                if (!allowed.empty()) {
+                    denial->addHeader("allow", allowed);
+                }
+                response = std::move(denial);
             }
+            response->addHeader("vary", "Access-Control-Request-Method, Access-Control-Request-Headers");
+            return response;
+        }
+    }
+
+    drogon::HttpResponsePtr database_error(const drogon::HttpRequestPtr& request, database::Status status) {
+        using database::Status;
+        switch (status) {
+            case Status::Timeout:
+                return error(request, drogon::k504GatewayTimeout, "DB_TIMEOUT", "Database operation timed out.");
+            case Status::Overloaded:
+                return error(request, drogon::k503ServiceUnavailable, "DB_OVERLOADED", "Database queue is full.");
+            case Status::Unavailable:
+                return error(request, drogon::k503ServiceUnavailable, "DB_UNAVAILABLE", "Database is unavailable.");
+            case Status::Retryable:
+                return error(request, drogon::k503ServiceUnavailable, "DB_RETRYABLE", "Transaction was rolled back.");
+            case Status::Conflict:
+                return error(request, drogon::k409Conflict, "CONFLICT", "The operation conflicts with existing data.");
+            case Status::Constraint:
+                return error(request, drogon::k422UnprocessableEntity, "CONSTRAINT_VIOLATION",
+                             "The operation violates a data constraint.");
+            case Status::CommitUnknown:
+                return error(request, drogon::k500InternalServerError, "COMMIT_UNKNOWN",
+                             "Transaction outcome is unknown.");
+            default:
+                return error(request, drogon::k500InternalServerError, "INTERNAL_ERROR", "Internal server error.");
         }
     }
 
     void configure(const app::ServerConfig& config) {
         drogon::app()
+            .registerMiddleware(std::make_shared<drogon::HttpOptionsMiddleware>())
             .setClientMaxBodySize(max_http_body)
             .setClientMaxMemoryBodySize(max_http_body)
             .setMaxConnectionNum(1024)
@@ -108,6 +135,17 @@ namespace exchange::server::http {
                                  "Request body exceeds 16 KiB.");
                 }
                 return nullptr;
+            })
+            .registerPreHandlingAdvice([allowed_origin = config.cors_origin](
+                const drogon::HttpRequestPtr& request, drogon::AdviceCallback&& respond,
+                drogon::AdviceChainCallback&& next
+            ) {
+                if (is_api_request(request) && request->method() == drogon::Options) {
+                    respond(preflight(request, allowed_origin));
+                }
+                else {
+                    next();
+                }
             })
             .registerPreSendingAdvice([allowed_origin = config.cors_origin](
                 const drogon::HttpRequestPtr& request, const drogon::HttpResponsePtr& response
@@ -136,6 +174,20 @@ namespace exchange::server::http {
             });
     }
 
+    void register_route(const std::string& path, drogon::HttpMethod method, Handler handler) {
+        drogon::app().registerHandler(
+            path,
+            std::move(handler),
+            {method, drogon::Options, drogon::HttpOptionsMiddleware::classTypeName()}
+        );
+    }
+
+    drogon::HttpResponsePtr json_response(const Json::Value& body, drogon::HttpStatusCode status) {
+        auto response = drogon::HttpResponse::newHttpJsonResponse(body);
+        response->setStatusCode(status);
+        return response;
+    }
+
     drogon::HttpResponsePtr error(const drogon::HttpRequestPtr& request,
                                   drogon::HttpStatusCode status,
                                   std::string_view code, std::string_view message) {
@@ -144,24 +196,8 @@ namespace exchange::server::http {
         body["code"] = std::string(code);
         body["message"] = std::string(message);
         body["correlation_id"] = id;
-        auto response = drogon::HttpResponse::newHttpJsonResponse(body);
-        response->setStatusCode(status);
+        auto response = json_response(body, status);
         response->addHeader(correlation_header, id);
-        return response;
-    }
-
-    drogon::HttpResponsePtr preflight(const drogon::HttpRequestPtr& request,
-                                      const std::string& allowed_origin, std::string_view allowed_method) {
-        if (allowed_origin.empty() || request->getHeader("origin") != allowed_origin
-            || request->getHeader("access-control-request-method") != allowed_method) {
-            return error(request, drogon::k403Forbidden, "CORS_DENIED", "CORS preflight is not allowed.");
-        }
-
-        auto response = drogon::HttpResponse::newHttpResponse();
-        response->setStatusCode(drogon::k204NoContent);
-        response->addHeader("access-control-allow-methods", std::string(allowed_method));
-        response->addHeader("access-control-allow-headers", "Content-Type, X-Correlation-Id");
-        response->addHeader("vary", "Access-Control-Request-Method, Access-Control-Request-Headers");
         return response;
     }
 
@@ -185,21 +221,4 @@ namespace exchange::server::http {
         return std::nullopt;
     }
 
-    void dispatch(database::Database& db, drogon::HttpRequestPtr request,
-                  Callback callback, Query query) {
-        auto result = std::make_shared<Json::Value>();
-        db.submit(
-            [query = std::move(query), result](database::Transaction& tx) {
-                *result = query(tx);
-            },
-            [request = std::move(request), callback = std::move(callback), result](database::Status status) {
-                if (status == database::Status::OK) {
-                    callback(drogon::HttpResponse::newHttpJsonResponse(*result));
-                }
-                else {
-                    callback(database_error(request, status));
-                }
-            }
-        );
-    }
 }

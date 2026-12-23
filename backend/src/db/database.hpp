@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../app/config.hpp"
+#include "status.hpp"
 
 #include <deque>
 #include <mutex>
@@ -9,22 +10,14 @@
 #include <vector>
 #include <functional>
 #include <condition_variable>
+#include <expected>
+#include <optional>
+#include <type_traits>
+#include <utility>
 
 #include <pqxx/pqxx>
 
 namespace exchange::database {
-    enum class Status {
-        OK,
-        Overloaded,
-        Timeout,
-        Conflict,
-        Constraint,
-        Retryable,
-        Unavailable,
-        CommitUnknown,
-        Internal
-    };
-
     // В рамках одной задачи все репозитории работают с одной и той же транзакцией.
     class Transaction {
         private:
@@ -41,7 +34,6 @@ namespace exchange::database {
             }
     };
 
-    using Completion = std::function<void(Status)>;
     using Work = std::function<void(Transaction&)>;
 
     class Database {
@@ -81,6 +73,28 @@ namespace exchange::database {
             // Для принятой задачи рабочий поток вызывает done после обработки.
             // При отказе submit() сразу вызывает done в вызывающем потоке.
             void submit(Work work, Completion done);
+
+            // Передаём значение вызывающему коду только после успешного COMMIT.
+            template<typename Query, typename Done>
+            void query(Query work, Done done) {
+                using Value = std::invoke_result_t<Query&, Transaction&>;
+                using Result = std::expected<Value, Status>;
+                auto value = std::make_shared<std::optional<Value>>();
+
+                submit(
+                    [work = std::move(work), value](Transaction& tx) mutable {
+                        value->emplace(work(tx));
+                    },
+                    [done = std::move(done), value](Status status) mutable {
+                        if (status == Status::OK) {
+                            done(Result{std::move(value->value())});
+                        }
+                        else {
+                            done(Result{std::unexpected(status)});
+                        }
+                    }
+                );
+            }
 
             void check_ready(Completion done);
     };

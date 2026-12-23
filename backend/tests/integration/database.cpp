@@ -74,3 +74,26 @@ TEST_CASE("Postgres pool bounds parallel work and rejects overflow", "[postgres]
     REQUIRE(first != second);
     REQUIRE(queued.get() == Status::OK);
 }
+
+TEST_CASE("A typed database result is withheld if commit fails", "[postgres]") {
+    const auto config = exchange::app::Config::load().database;
+    Database db(config, 1);
+    db.connect();
+
+    using Result = std::expected<int, Status>;
+    auto result = std::make_shared<std::promise<Result>>();
+    auto completed = result->get_future();
+    db.query(
+        [](Transaction& tx) {
+            tx.exec("CREATE TEMP TABLE probe (id integer UNIQUE DEFERRABLE INITIALLY DEFERRED)");
+            tx.exec("INSERT INTO probe VALUES (7), (7)");
+            return 7;
+        },
+        [result](Result outcome) { result->set_value(std::move(outcome)); }
+    );
+
+    REQUIRE(completed.wait_for(5s) == std::future_status::ready);
+    const auto outcome = completed.get();
+    REQUIRE_FALSE(outcome.has_value());
+    CHECK(outcome.error() == Status::Conflict);
+}

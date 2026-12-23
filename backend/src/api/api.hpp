@@ -2,14 +2,22 @@
 
 #include "api/http.hpp"
 
+namespace exchange::database {
+    class DemoRepository;
+}
+
 namespace exchange::server {
     class API {
+        public:
+            using CheckReady = std::function<void(database::Completion)>;
+
         private:
             using Callback = http::Callback;
 
             app::ServerConfig _config;
 
-            database::Database& _db;
+            database::DemoRepository& _demo;
+            CheckReady _check_ready;
 
             void add_handlers();
 
@@ -19,7 +27,7 @@ namespace exchange::server {
             void echo_handler(const drogon::HttpRequestPtr& req, Callback&& callback);
 
         public:
-            API(const app::ServerConfig& config, database::Database& db);
+            API(const app::ServerConfig& config, database::DemoRepository& demo, CheckReady check_ready);
             ~API() = default;
 
             void initialize();
