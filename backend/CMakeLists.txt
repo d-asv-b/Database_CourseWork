@@ -32,8 +32,8 @@ add_library(exchange_conversions
 )
 target_link_libraries(exchange_conversions PUBLIC exchange_domain JsonCpp::JsonCpp libpqxx::pqxx)
 
-add_library(exchange_matching INTERFACE)
-target_link_libraries(exchange_matching INTERFACE exchange_domain)
+add_library(exchange_matching src/matching/order_book.cpp)
+target_link_libraries(exchange_matching PUBLIC exchange_domain)
 
 add_executable(exchange_backend
     src/main.cpp
@@ -55,6 +55,10 @@ include(CTest)
 if(BUILD_TESTING)
     find_package(Catch2 3 CONFIG REQUIRED)
     include(Catch)
+
+    add_executable(matching_tests tests/unit/order_book.cpp)
+    target_link_libraries(matching_tests PRIVATE exchange_matching Catch2::Catch2WithMain)
+    catch_discover_tests(matching_tests)
 
     add_executable(database_tests
         tests/integration/database.cpp
