@@ -1,0 +1,47 @@
+# C++ в backend/src и backend/tests. Соглашения об именах см. в CONTRIBUTING.md.
+BasedOnStyle: LLVM
+Language: Cpp
+Standard: Latest
+ColumnLimit: 100
+UseTab: Never
+IndentWidth: 4
+TabWidth: 4
+ContinuationIndentWidth: 4
+NamespaceIndentation: All
+IndentAccessModifiers: true
+IndentCaseLabels: true
+FixNamespaceComments: false
+
+# Фигурные скобки и управляющие конструкции.
+BreakBeforeBraces: Custom
+BraceWrapping:
+  BeforeElse: true
+  BeforeCatch: true
+  BeforeWhile: true
+InsertBraces: true
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false
+AllowShortBlocksOnASingleLine: Never
+AllowShortFunctionsOnASingleLine: Empty
+AllowShortLambdasOnASingleLine: Inline
+AllowShortEnumsOnASingleLine: false
+SpaceBeforeParens: ControlStatements
+
+# Объявления и переносы.
+DerivePointerAlignment: false
+PointerAlignment: Left
+ReferenceAlignment: Left
+AlignAfterOpenBracket: BlockIndent
+BinPackArguments: false
+BinPackParameters: false
+AllowAllArgumentsOnNextLine: false
+AllowAllParametersOfDeclarationOnNextLine: false
+PackConstructorInitializers: NextLine
+BreakAfterAttributes: Always
+BreakStringLiterals: false
+
+# Сохраняем группы заголовков и авторскую разбивку комментариев.
+IncludeBlocks: Preserve
+SortIncludes: CaseSensitive
+ReflowComments: false
+MaxEmptyLinesToKeep: 1
