@@ -158,6 +158,16 @@ export function createSession(cache: QueryClient) {
             void clear()
 
             const unauthorized = error instanceof ApiError && error.status === 401
+            if (unauthorized && token) {
+                // При явном входе форма остаётся открытой и показывает причину отказа.
+                throw new ApiError(
+                    401,
+                    'LOGIN_SESSION_REJECTED',
+                    'Не удалось подтвердить сессию.',
+                    error.correlation_id,
+                )
+            }
+
             if (unauthorized) {
                 publish(anonymous)
                 return
@@ -193,9 +203,7 @@ export function createSession(cache: QueryClient) {
                 return
             }
 
-            signingIn = undefined
             channel?.postMessage('login')
-            publish(initializing)
             await connect(tokens.access_token)
         } finally {
             if (signingIn === pending) {

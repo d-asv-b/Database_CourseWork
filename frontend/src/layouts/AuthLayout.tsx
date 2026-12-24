@@ -1,3 +1,4 @@
+import { Suspense } from 'react'
 import { Outlet } from 'react-router'
 import { cn } from '@/shared/utils'
 import { Brand } from './Brand'
@@ -12,7 +13,9 @@ export function AuthLayout() {
                     'rounded-xl border bg-card text-card-foreground shadow-lg',
                 )}
             >
-                <Outlet />
+                <Suspense fallback={<p role="status">Загрузка формы…</p>}>
+                    <Outlet />
+                </Suspense>
             </div>
         </main>
     )

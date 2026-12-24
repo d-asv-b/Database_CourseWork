@@ -1,8 +1,12 @@
-import type { ReactNode } from 'react'
+import { Outlet } from 'react-router'
 import { Button } from '@/shared/ui/button'
 import { useAuth } from './useAuth'
 
-export function SessionBoundary({ children }: { children: ReactNode }) {
+interface SessionBoundaryProps {
+    allowRestoreError?: boolean
+}
+
+export function SessionBoundary({ allowRestoreError = false }: SessionBoundaryProps) {
     const auth = useAuth()
 
     if (auth.status === 'initializing') {
@@ -16,6 +20,11 @@ export function SessionBoundary({ children }: { children: ReactNode }) {
     }
 
     if (auth.status === 'error') {
+        const bypass = allowRestoreError && auth.operation === 'restore'
+        if (bypass) {
+            return <Outlet />
+        }
+
         const logout = auth.operation === 'logout'
         const title = logout ? 'Сервер не подтвердил выход' : 'Не удалось восстановить сессию'
         const message = logout
@@ -38,5 +47,5 @@ export function SessionBoundary({ children }: { children: ReactNode }) {
         )
     }
 
-    return children
+    return <Outlet />
 }
