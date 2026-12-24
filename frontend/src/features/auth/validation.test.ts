@@ -1,0 +1,92 @@
+import { describe, expect, it } from 'vitest'
+import { loginSchema, registrationSchema } from './schemas'
+import { canAccessAdmin, hasPermission, Permission } from './permissions'
+
+const password = '🔒'.repeat(15)
+const data = { name: '  Анна  ', email: 'user@example.org', password, confirmation: password }
+
+describe('registration', () => {
+    it('trims ASCII whitespace and preserves the password', () => {
+        const secret = '  ' + password + '  '
+        const result = registrationSchema.parse({
+            ...data,
+            email: ' U+tag@Example.org ',
+            password: secret,
+            confirmation: secret,
+        })
+
+        expect(result).toEqual({ name: 'Анна', email: 'u+tag@example.org', password: secret })
+    })
+
+    it.each(['', ' \t ', 'a\u0085b', 'a\u007fb', '😃'.repeat(129)])(
+        'rejects invalid name %#',
+        (name) => {
+            expect(registrationSchema.safeParse({ ...data, name }).success).toBe(false)
+        },
+    )
+
+    it.each([14, 15, 128, 129])('counts Unicode code points: %i', (length) => {
+        const secret = '🔒'.repeat(length)
+        const result = registrationSchema.safeParse({
+            ...data,
+            password: secret,
+            confirmation: secret,
+        })
+
+        expect(result.success).toBe(length === 15 || length === 128)
+    })
+
+    it('requires matching passwords', () => {
+        expect(registrationSchema.safeParse({ ...data, confirmation: 'other' }).success).toBe(false)
+    })
+})
+
+describe('login', () => {
+    it.each([
+        'a+b@example.org',
+        '"a @ b"@example.org',
+        'user@xn--d1acufc.xn--p1ai',
+        '"a\\"b"@example.com',
+    ])('accepts %s', (email) => {
+        expect(loginSchema.safeParse({ email, password: 'x' }).success).toBe(true)
+    })
+
+    it.each([
+        '.a@example.org',
+        'a..b@example.org',
+        'a@local',
+        'б@example.org',
+        'a@-bad.org',
+        'a@bad-.org',
+        'a'.repeat(65) + '@example.org',
+        'a@' + 'a'.repeat(64) + '.org',
+    ])('rejects %s', (email) => {
+        expect(loginSchema.safeParse({ email, password }).success).toBe(false)
+    })
+
+    it('uses the login byte limit, not the registration minimum', () => {
+        const email = data.email
+
+        expect(loginSchema.safeParse({ email, password: '' }).success).toBe(false)
+        expect(loginSchema.safeParse({ email, password: '🔒'.repeat(128) }).success).toBe(true)
+        expect(loginSchema.safeParse({ email, password: '🔒'.repeat(129) }).success).toBe(false)
+    })
+})
+
+describe('permissions', () => {
+    it('requires all bits of a combined mask', () => {
+        const mask = Permission.ManageAssets | Permission.ManageMarkets
+
+        expect(hasPermission(1, mask)).toBe(false)
+        expect(hasPermission(3, mask)).toBe(true)
+    })
+
+    it.each([1, 2, 4, 8, 15])('allows known administrative rights: %i', (mask) => {
+        expect(canAccessAdmin(mask)).toBe(true)
+    })
+
+    it('does not grant access to guests or unknown bits', () => {
+        expect(canAccessAdmin(0)).toBe(false)
+        expect(canAccessAdmin(16)).toBe(false)
+    })
+})

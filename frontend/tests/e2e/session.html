@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Проверка сессии</title>
+  </head>
+  <body>
+    <button disabled>Получить счета</button>
+    <output></output>
+    <script type="module">
+      import { queryClient } from '/src/app/queryClient.ts'
+      import { createSession } from '/src/features/auth/session/session.ts'
+
+      const session = createSession(queryClient)
+      const button = document.querySelector('button')
+      session.subscribe(() => {
+        button.disabled = session.getSnapshot().status !== 'authenticated'
+      })
+      session.start()
+
+      button.onclick = async () => {
+        await session.getSnapshot().request('GET', '/accounts')
+        document.querySelector('output').value = 'Готово'
+      }
+    </script>
+  </body>
+</html>

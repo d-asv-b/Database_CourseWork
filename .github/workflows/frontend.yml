@@ -1,0 +1,97 @@
+name: Frontend
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run format:check
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm run test
+      - run: npm run build
+
+  e2e:
+    needs: checks
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: exchange
+          POSTGRES_DB: exchange
+          POSTGRES_PASSWORD: test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U exchange -d exchange"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      VCPKG_ROOT: ${{ github.workspace }}/.ci/vcpkg
+      VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/.ci/vcpkg-cache
+      CMAKE_BUILD_PARALLEL_LEVEL: 2
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+        working-directory: frontend
+      - run: npx --no-install playwright install --with-deps --only-shell chromium
+        working-directory: frontend
+
+      - name: Prepare GCC and vcpkg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build autoconf-archive bison flex libtool postgresql-client
+          mkdir -p "$VCPKG_DEFAULT_BINARY_CACHE"
+          baseline=$(jq -r '."builtin-baseline"' backend/vcpkg.json)
+          git init "$VCPKG_ROOT"
+          git -C "$VCPKG_ROOT" fetch --depth=1 https://github.com/microsoft/vcpkg.git "$baseline"
+          git -C "$VCPKG_ROOT" checkout --detach FETCH_HEAD
+          "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
+
+      - uses: actions/cache@v5
+        with:
+          path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
+          key: backend-ubuntu-24.04-${{ hashFiles('backend/vcpkg.json') }}
+
+      - name: Build backend
+        working-directory: backend
+        run: |
+          cmake --preset debug
+          cmake --build --preset debug --target exchange_backend
+
+      - name: Test authentication in Chromium
+        working-directory: frontend
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: 5432
+          PGUSER: exchange
+          PGPASSWORD: test
+        run: npm run test:e2e

@@ -1,0 +1,251 @@
+// @vitest-environment jsdom
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { cleanup, render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, expect, it, vi } from 'vitest'
+import { AuthProvider } from '@/features/auth/session/AuthProvider'
+import { App } from './App'
+
+const tokens = () =>
+    Response.json({ access_token: 'fixture', expires_in: 60, token_type: 'Bearer' })
+const profile = (permissions: number) =>
+    Response.json({
+        name: 'Тест',
+        email: 'test@example.org',
+        id: '1',
+        roles: ['TRADER'],
+        permissions,
+    })
+const denied = () => new Response(null, { status: 401 })
+
+function deferredResponse() {
+    let finish!: (response: Response) => void
+    const pending = new Promise<Response>((resolve) => {
+        finish = resolve
+    })
+
+    return { pending, finish }
+}
+
+function setup(path: string, permissions?: number, initialResponse = denied()) {
+    history.replaceState(null, '', path)
+    const fetch = vi.fn<typeof globalThis.fetch>()
+    if (permissions === undefined) {
+        fetch.mockResolvedValueOnce(initialResponse)
+    } else {
+        fetch.mockResolvedValueOnce(tokens()).mockResolvedValueOnce(profile(permissions))
+    }
+
+    vi.stubGlobal('fetch', fetch)
+    render(
+        <QueryClientProvider client={new QueryClient()}>
+            <AuthProvider>
+                <App />
+            </AuthProvider>
+        </QueryClientProvider>,
+    )
+
+    return { fetch, user: userEvent.setup() }
+}
+
+afterEach(() => {
+    cleanup()
+    vi.unstubAllGlobals()
+})
+
+it.each(['/', '/trade'])('opens the public terminal for a guest at %s', async (path) => {
+    const { user } = setup(path)
+
+    await screen.findByRole('heading', { name: 'Торговый терминал' })
+    await user.click(await screen.findByRole('button', { name: 'Меню пользователя' }))
+    expect(location.pathname).toBe('/trade')
+    expect(screen.getByRole('menuitem', { name: 'Войти' }).getAttribute('href')).toBe('/login')
+    expect(screen.queryByRole('menuitem', { name: 'Кошелёк' })).toBeNull()
+})
+
+it.each(['/wallet', '/settings', '/admin'])('redirects a guest from %s to login', async (path) => {
+    setup(path)
+
+    await screen.findByRole('heading', { name: 'Вход' })
+    expect(location.pathname).toBe('/login')
+})
+
+it.each(['/', '/login', '/register'])(
+    'redirects a signed-in user from %s to trade',
+    async (path) => {
+        setup(path, 0)
+
+        await screen.findByRole('heading', { name: 'Торговый терминал' })
+        expect(location.pathname).toBe('/trade')
+        expect(document.querySelector('nav a[href="/admin"]')).toBeNull()
+    },
+)
+
+it('denies direct access to admin for traders', async () => {
+    setup('/admin', 0)
+
+    await screen.findByRole('heading', { name: /403/ })
+    expect(location.pathname).toBe('/403')
+})
+
+it('uses permissions rather than role names', async () => {
+    setup('/admin', 4)
+
+    await screen.findByRole('heading', { name: 'Администрирование' })
+    expect(document.querySelector('nav a[href="/admin"]')).not.toBeNull()
+})
+
+it('keeps the not-found page public', async () => {
+    setup('/missing')
+
+    await screen.findByRole('heading', { name: /404/ })
+})
+
+it('registers without sending confirmation, prefills email and logs in', async () => {
+    const { fetch, user } = setup('/register')
+    const password = 'long test password'
+    const email = 'test@example.org'
+    fetch
+        .mockResolvedValueOnce(Response.json({ id: '1' }, { status: 201 }))
+        .mockResolvedValueOnce(tokens())
+        .mockResolvedValueOnce(profile(0))
+
+    await user.type(await screen.findByLabelText('Имя'), 'Тест')
+    await user.type(screen.getByLabelText('Электронная почта'), email)
+    await user.type(screen.getByLabelText('Пароль'), password)
+    await user.type(screen.getByLabelText('Повторите пароль'), password)
+    await user.click(screen.getByRole('button', { name: 'Создать аккаунт' }))
+
+    await screen.findByRole('heading', { name: 'Вход' })
+    expect(JSON.parse(String(fetch.mock.calls[1]?.[1]?.body))).toEqual({
+        email,
+        name: 'Тест',
+        password,
+    })
+    expect(screen.getByDisplayValue(email)).toBeDefined()
+    expect(JSON.stringify(history.state)).not.toContain(password)
+    expect(location.search).toBe('')
+
+    const field = screen.getByLabelText('Пароль')
+    expect(field.getAttribute('type')).toBe('password')
+    await user.click(screen.getByRole('button', { name: 'Показать пароль' }))
+    expect(field.getAttribute('type')).toBe('text')
+    await user.type(field, password)
+    await user.click(screen.getByRole('button', { name: 'Войти' }))
+
+    await screen.findByRole('heading', { name: 'Торговый терминал' })
+    expect(fetch).toHaveBeenCalledTimes(4)
+})
+
+it('shows safe login errors and the server correlation ID', async () => {
+    const { fetch, user } = setup('/login')
+    fetch
+        .mockResolvedValueOnce(denied())
+        .mockResolvedValueOnce(
+            new Response('private', { status: 503, headers: { 'X-Correlation-Id': 'trace-42' } }),
+        )
+
+    await user.type(await screen.findByLabelText('Электронная почта'), 'user@example.org')
+    await user.type(screen.getByLabelText('Пароль'), 'test')
+    await user.click(screen.getByRole('button', { name: 'Войти' }))
+    await screen.findByText(/Неверная почта или пароль/)
+
+    await user.click(screen.getByRole('button', { name: 'Войти' }))
+    await screen.findByText(/trace-42/)
+    expect(document.body.textContent).not.toContain('private')
+})
+
+it('keeps diagnostics available when session restoration fails', async () => {
+    const { user } = setup('/server', undefined, new Response(null, { status: 503 }))
+
+    await screen.findByRole('heading', { name: 'Подключение к серверу' })
+    expect(screen.getByRole('link', { name: /health/ })).toBeDefined()
+    expect(screen.getByRole('link', { name: /ready/ })).toBeDefined()
+
+    await user.click(screen.getByRole('link', { name: 'Биржа — главная' }))
+    await screen.findByRole('heading', { name: 'Не удалось восстановить сессию' })
+})
+
+it('explains a rejected profile after login and permits a second attempt', async () => {
+    const { fetch, user } = setup('/login')
+    fetch
+        .mockResolvedValueOnce(tokens())
+        .mockResolvedValueOnce(denied())
+        .mockResolvedValueOnce(tokens())
+        .mockResolvedValueOnce(profile(0))
+
+    await user.type(await screen.findByLabelText('Электронная почта'), 'user@example.org')
+    await user.type(screen.getByLabelText('Пароль'), 'test')
+    await user.click(screen.getByRole('button', { name: 'Войти' }))
+
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('Сервер не подтвердил сессию')
+    expect(location.pathname).toBe('/login')
+    expect(fetch).toHaveBeenCalledTimes(3)
+
+    await user.click(screen.getByRole('button', { name: 'Войти' }))
+    await screen.findByRole('heading', { name: 'Торговый терминал' })
+})
+
+it('reports failed logout on diagnostics and retries logout instead of refresh', async () => {
+    const { fetch, user } = setup('/server', 0)
+    fetch
+        .mockResolvedValueOnce(new Response(null, { status: 503 }))
+        .mockResolvedValueOnce(new Response(null, { status: 204 }))
+
+    await screen.findByText('Тест')
+    await user.click(screen.getByRole('button', { name: 'Меню пользователя' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Выйти' }))
+
+    await screen.findByRole('heading', { name: 'Сервер не подтвердил выход' })
+    await user.click(screen.getByRole('button', { name: 'Повторить выход' }))
+
+    await screen.findByRole('heading', { name: 'Подключение к серверу' })
+    expect(location.pathname).toBe('/server')
+    expect(fetch).toHaveBeenCalledTimes(4)
+    for (const [url] of fetch.mock.calls.slice(2)) {
+        expect(String(url)).toMatch(/\/auth\/logout$/)
+    }
+})
+
+it('blocks switching to registration until profile verification completes', async () => {
+    const { fetch, user } = setup('/login')
+    const { pending, finish } = deferredResponse()
+    fetch.mockResolvedValueOnce(tokens()).mockReturnValueOnce(pending)
+
+    await user.type(await screen.findByLabelText('Электронная почта'), 'test@example.org')
+    await user.type(screen.getByLabelText('Пароль'), 'test')
+    await user.click(screen.getByRole('button', { name: 'Войти' }))
+
+    expect(fetch).toHaveBeenCalledTimes(3)
+    expect(screen.getByText('Биржа').closest('a')).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Зарегистрироваться' })).toBeNull()
+    await user.click(screen.getByText('Зарегистрироваться'))
+    expect(location.pathname).toBe('/login')
+
+    finish(denied())
+    await screen.findByRole('alert')
+    await user.click(screen.getByRole('link', { name: 'Зарегистрироваться' }))
+    await screen.findByRole('heading', { name: 'Регистрация' })
+})
+
+it('blocks switching to login during registration and redirects after success', async () => {
+    const { fetch, user } = setup('/register')
+    const { pending, finish } = deferredResponse()
+    fetch.mockReturnValueOnce(pending)
+
+    await user.type(await screen.findByLabelText('Имя'), 'Тест')
+    await user.type(screen.getByLabelText('Электронная почта'), 'test@example.org')
+    await user.type(screen.getByLabelText('Пароль'), 'long test password')
+    await user.type(screen.getByLabelText('Повторите пароль'), 'long test password')
+    await user.click(screen.getByRole('button', { name: 'Создать аккаунт' }))
+
+    expect(screen.getByText('Биржа').closest('a')).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Войти' })).toBeNull()
+    await user.click(screen.getByText('Войти'))
+    expect(location.pathname).toBe('/register')
+
+    finish(Response.json({ id: '1' }, { status: 201 }))
+    await screen.findByRole('heading', { name: 'Вход' })
+    expect(screen.getByDisplayValue('test@example.org')).toBeDefined()
+})
