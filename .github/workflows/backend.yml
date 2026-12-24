@@ -88,6 +88,14 @@ jobs:
           ./backend/test.sh --coverage
           cat backend/build/coverage/coverage.md >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Save withdrawal and reservation snapshots
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: withdrawal-races
+          path: backend/build/coverage/withdrawal-races.csv
+          if-no-files-found: error
+
       - uses: actions/upload-artifact@v7
         with:
           name: backend-coverage
