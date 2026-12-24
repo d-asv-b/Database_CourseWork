@@ -65,7 +65,8 @@ namespace {
                     INSERT INTO fund_transfers (id, account_id, direction, amount, request_key)
                     VALUES (1, 1, 'DEPOSIT', 25, 'deposit'),
                            (2, 1, 'WITHDRAW', 500, 'reserved'),
-                           (3, 1, 'DEPOSIT', 1, 'overflow');
+                           (3, 1, 'DEPOSIT', 1, 'overflow'),
+                           (4, 1, 'WITHDRAW', 398, 'withdraw');
                     INSERT INTO trades (id, market_id, buy_order_id, sell_order_id, price, quantity)
                     VALUES (1, 1, 1, 2, 30000, 0.01)
                 )sql");
@@ -293,5 +294,114 @@ TEST_CASE(
                (SELECT balance FROM accounts WHERE id = 5) = 300 AND
                (SELECT remaining_amount = 301 AND status = 'ACTIVE' FROM reservations WHERE id = 1) AND
                (SELECT remaining_amount = 0 AND status = 'CONSUMED' FROM reservations WHERE id = 2)
+    )sql"));
+}
+
+TEST_CASE("Ledger withdraws the entire available balance", "[integration][postgres]") {
+    Fixture fixture;
+    const auto result = fixture.run([](Transaction& tx) {
+        const std::array entries{
+            Entry{buyerQuote, amount("-398")},
+            Entry{systemQuote, amount("398")}
+        };
+        return LedgerService::post(tx, FundTransferId{4}, entries);
+    });
+
+    REQUIRE(result);
+    REQUIRE(*result);
+    CHECK(fixture.sqlCheck(R"sql(
+        SELECT (SELECT count(*) FROM ledger_transactions WHERE type = 'WITHDRAW' AND fund_transfer_id = 4) = 1 AND
+               (SELECT count(*) = 2 AND bool_and(balance_type = 'POSTED') AND
+                       bool_or(account_id = 1 AND amount = -398) AND
+                       bool_or(account_id = 3 AND amount = 398) FROM ledger_entries) AND
+               (SELECT balance FROM accounts WHERE id = 1) = 602 AND
+               (SELECT balance FROM accounts WHERE id = 3) = 5398 AND
+               (SELECT remaining_amount = 602 AND status = 'ACTIVE' FROM reservations WHERE id = 1)
+    )sql"));
+}
+
+TEST_CASE("Ledger releases the unused limit after a full fill", "[integration][postgres]") {
+    Fixture fixture;
+    {
+        pqxx::work tx(fixture.schema.admin);
+        tx.exec(R"sql(
+            UPDATE orders SET quantity = 0.01 WHERE id = 1;
+            UPDATE reservations SET amount = 301, remaining_amount = 301 WHERE id = 1
+        )sql");
+        tx.commit();
+    }
+
+    const auto result = fixture.run([](Transaction& tx) {
+        auto uses = settlement();
+        uses[1].remaining = amount("0");
+        return LedgerService::post(tx, TradeId{1}, tradeEntries(), uses);
+    });
+
+    REQUIRE(result);
+    REQUIRE(*result);
+    CHECK(fixture.sqlCheck(R"sql(
+        SELECT (SELECT remaining_amount = 0 AND status = 'RELEASED' FROM reservations WHERE id = 1) AND
+               (SELECT remaining_amount = 0 AND status = 'CONSUMED' FROM reservations WHERE id = 2) AND
+               (SELECT balance FROM accounts WHERE id = 1) = 700 AND
+               (SELECT count(*) FROM ledger_entries) = 4 AND
+               (SELECT amount FROM ledger_entries WHERE account_id = 1) = -300
+    )sql"));
+}
+
+TEST_CASE("Ledger rejects split trade entries with correct totals", "[integration][postgres]") {
+    Fixture fixture;
+    const auto result = fixture.run([](Transaction& tx) {
+        const auto trade = tradeEntries();
+        const std::array entries{
+            Entry{sellerQuote, amount("500")},
+            Entry{sellerQuote, amount("-200")},
+            trade[1],
+            trade[2],
+            trade[3]
+        };
+        return LedgerService::post(tx, TradeId{1}, entries, settlement());
+    });
+
+    REQUIRE(result);
+    REQUIRE_FALSE(*result);
+    CHECK(result->error() == PostingError::InvalidSource);
+    CHECK(fixture.sqlCheck(R"sql(
+        SELECT NOT EXISTS (SELECT FROM ledger_transactions) AND
+               NOT EXISTS (SELECT FROM ledger_entries) AND
+               (SELECT bool_and(remaining_amount = amount AND status = 'ACTIVE') FROM reservations) AND
+               (SELECT balance FROM accounts WHERE id = 5) = 0
+    )sql"));
+}
+
+TEST_CASE(
+    "Ledger rejects another order's reservation on the same account",
+    "[integration][postgres]"
+) {
+    Fixture fixture;
+    {
+        pqxx::work tx(fixture.schema.admin);
+        tx.exec(R"sql(
+            INSERT INTO orders (id, user_id, market_id, side, order_type, quantity, price, matching_pending)
+            VALUES (3, 1, 1, 'BUY', 'LIMIT', 0.01, 30100, false);
+            INSERT INTO reservations (id, account_id, order_id, amount, remaining_amount)
+            VALUES (3, 1, 3, 301, 301)
+        )sql");
+        tx.commit();
+    }
+
+    const auto result = fixture.run([](Transaction& tx) {
+        auto uses = settlement();
+        uses[1] = ReservationUse{ReservationId{3}, buyerQuote, amount("300"), amount("0")};
+        return LedgerService::post(tx, TradeId{1}, tradeEntries(), uses);
+    });
+
+    REQUIRE(result);
+    REQUIRE_FALSE(*result);
+    CHECK(result->error() == PostingError::InvalidReservation);
+    CHECK(fixture.sqlCheck(R"sql(
+        SELECT NOT EXISTS (SELECT FROM ledger_transactions) AND
+               NOT EXISTS (SELECT FROM ledger_entries) AND
+               (SELECT bool_and(remaining_amount = amount AND status = 'ACTIVE') FROM reservations) AND
+               (SELECT balance FROM accounts WHERE id = 1) = 1000
     )sql"));
 }

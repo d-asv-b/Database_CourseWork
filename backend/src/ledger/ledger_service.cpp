@@ -8,7 +8,6 @@
 #include <optional>
 #include <stdexcept>
 #include <utility>
-#include <vector>
 
 namespace exchange::ledger {
     namespace {
@@ -25,7 +24,13 @@ namespace exchange::ledger {
         };
 
         using Changes = std::map<AccountId, AccountChanges>;
-        using ReservationUpdates = std::map<ReservationId, ReservationUse>;
+
+        struct ReservationUpdate {
+                ReservationUse use;
+                ReservationStatus status = ReservationStatus::Active;
+        };
+
+        using ReservationUpdates = std::map<ReservationId, ReservationUpdate>;
 
         std::expected<LedgerTransactionType, PostingError> validateTransfer(
             Transaction& tx,
@@ -92,20 +97,18 @@ namespace exchange::ledger {
             return expected.empty();
         }
 
-        using ReservationStatuses = std::vector<ReservationStatus>;
-
-        std::expected<ReservationStatuses, PostingError> planReservations(
+        std::expected<void, PostingError> planReservations(
             Transaction& tx,
             const database::LedgerTrade& trade,
-            const ReservationUpdates& uses,
+            ReservationUpdates& updates,
             Changes& accounts
         ) {
-            if (uses.size() != 2) {
+            if (updates.size() != 2) {
                 return std::unexpected(PostingError::InvalidReservation);
             }
 
-            ReservationStatuses statuses;
-            for (const auto& [id, use] : uses) {
+            for (auto& [id, update] : updates) {
+                const auto& use = update.use;
                 auto& account = accounts.at(use.accountId);
                 const auto reservation = LedgerRepository::lockReservation(tx, id, use.accountId);
                 if (!reservation || reservation->status != ReservationStatus::Active) {
@@ -142,14 +145,10 @@ namespace exchange::ledger {
                 account.spent += use.spent.value().raw();
                 account.released += reduction;
 
-                if (use.remaining.value().isPositive()) {
-                    statuses.push_back(ReservationStatus::Active);
-                }
-                else if (use.spent == reservation->remaining) {
-                    statuses.push_back(ReservationStatus::Consumed);
-                }
-                else {
-                    statuses.push_back(ReservationStatus::Released);
+                if (use.remaining.value().isZero()) {
+                    update.status = use.spent == reservation->remaining
+                                        ? ReservationStatus::Consumed
+                                        : ReservationStatus::Released;
                 }
             }
 
@@ -160,7 +159,7 @@ namespace exchange::ledger {
                 }
             }
 
-            return statuses;
+            return {};
         }
 
         bool balanced(const Changes& accounts) {
@@ -212,9 +211,9 @@ namespace exchange::ledger {
             accounts[entry.accountId].delta += entry.amount.value().raw();
         }
 
-        ReservationUpdates uses;
+        ReservationUpdates updates;
         for (const auto& use : reservations) {
-            if (!accounts.contains(use.accountId) || !uses.emplace(use.id, use).second) {
+            if (!accounts.contains(use.accountId) || !updates.try_emplace(use.id, use).second) {
                 return std::unexpected(PostingError::InvalidReservation);
             }
         }
@@ -242,7 +241,6 @@ namespace exchange::ledger {
         }
 
         auto type = types::LedgerTransactionType::Trade;
-        ReservationStatuses statuses;
         if (const auto* tradeId = std::get_if<types::TradeId>(&source)) {
             const auto trade = LedgerRepository::trade(tx, *tradeId);
             if (!trade) {
@@ -250,7 +248,7 @@ namespace exchange::ledger {
             }
 
             try {
-                if (!validTrade(*trade, accounts)) {
+                if (entries.size() != 4 || !validTrade(*trade, accounts)) {
                     return std::unexpected(PostingError::InvalidSource);
                 }
             }
@@ -261,14 +259,13 @@ namespace exchange::ledger {
                 return std::unexpected(PostingError::BalanceOutOfRange);
             }
 
-            auto planned = planReservations(tx, *trade, uses, accounts);
+            const auto planned = planReservations(tx, *trade, updates, accounts);
             if (!planned) {
                 return std::unexpected(planned.error());
             }
-            statuses = std::move(*planned);
         }
         else {
-            if (!uses.empty()) {
+            if (!updates.empty()) {
                 return std::unexpected(PostingError::InvalidReservation);
             }
 
@@ -293,9 +290,8 @@ namespace exchange::ledger {
             return std::unexpected(PostingError::AlreadyPosted);
         }
 
-        std::size_t index = 0;
-        for (const auto& [id, use] : uses) {
-            LedgerRepository::saveReservation(tx, use, statuses[index++]);
+        for (const auto& [id, update] : updates) {
+            LedgerRepository::saveReservation(tx, update.use, update.status);
         }
 
         for (const auto& entry : entries) {
