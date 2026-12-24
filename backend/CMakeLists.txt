@@ -22,7 +22,7 @@ target_include_directories(exchange_database PUBLIC src)
 target_link_libraries(exchange_database PUBLIC libpqxx::pqxx spdlog::spdlog)
 
 add_library(exchange_market_queue src/oms/market_queue.cpp)
-target_link_libraries(exchange_market_queue PUBLIC exchange_database)
+target_link_libraries(exchange_market_queue PUBLIC exchange_database exchange_matching)
 
 add_library(exchange_domain
     src/domain/arithmetic.cpp

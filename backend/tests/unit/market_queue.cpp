@@ -187,3 +187,28 @@ TEST_CASE("Concurrent submissions never run two commands on the same market") {
         CHECK(result.get() == Status::OK);
     }
 }
+
+TEST_CASE("Market queue keeps initialized books isolated between markets") {
+    oms::MarketQueue queue(4, 5s);
+    auto acquire = [&](MarketId market) {
+        Result result;
+        oms::MarketQueue::BookSlot slot;
+        queue.submitWithBook(
+            market,
+            [&](auto book, database::Completion finish) {
+                slot = book;
+                if (!book->has_value()) {
+                    book->emplace();
+                }
+                finish(Status::OK);
+            },
+            result.done()
+        );
+        REQUIRE(result.get() == Status::OK);
+        return slot;
+    };
+
+    const auto first = acquire(MarketId{1});
+    CHECK(acquire(MarketId{2}) != first);
+    CHECK(acquire(MarketId{1}) == first);
+}

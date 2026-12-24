@@ -38,9 +38,11 @@ namespace exchange::server {
         std::expected<oms::PlaceOrder, std::string_view> parseOrder(const Json::Value& json) {
             constexpr auto invalid =
                 "Expected market_id, side, order_type, quantity and optional price or max_quote_amount.";
+
             if (!json.isObject()) {
                 return std::unexpected(invalid);
             }
+
             constexpr std::array<std::string_view, 6> allowedFields{
                 "market_id",
                 "side",
@@ -49,6 +51,7 @@ namespace exchange::server {
                 "price",
                 "max_quote_amount"
             };
+
             for (const auto& field : json.getMemberNames()) {
                 if (std::ranges::find(allowedFields, field) == allowedFields.end()) {
                     return std::unexpected(invalid);
@@ -102,6 +105,7 @@ namespace exchange::server {
             if (order) {
                 return http::json_response(orderJson(*order), k201Created);
             }
+
             switch (order.error()) {
                 case oms::PlacementError::MarketNotFound:
                     return http::error(
@@ -143,6 +147,7 @@ namespace exchange::server {
             if (!command) {
                 return;
             }
+
             command->userId = owner;
             http::dispatch(
                 request,
@@ -169,6 +174,7 @@ namespace exchange::server {
                 callback(missingOrder(request));
                 return;
             }
+
             http::dispatch(
                 request,
                 std::move(callback),
@@ -191,6 +197,53 @@ namespace exchange::server {
             );
         }
 
+        using HistoryPage = std::optional<std::vector<oms::Order>>;
+
+        std::optional<OrderId> parseHistoryCursor(const HttpRequestPtr& request) {
+            if (!request->parameters().contains("before")) {
+                return std::nullopt;
+            }
+
+            return positiveId<OrderId>(request->getParameter("before"));
+        }
+
+        HistoryPage loadOrderHistory(
+            database::Transaction& tx,
+            UserId owner,
+            std::optional<OrderId> before
+        ) {
+            const database::OrderRepository orders;
+            std::optional<database::OrderHistoryCursor> cursor;
+            if (before) {
+                const auto order = orders.find(tx, *before);
+                if (!order || order->userId != owner) {
+                    return std::nullopt;
+                }
+
+                cursor = database::OrderHistoryCursor{order->createdAt, order->id};
+            }
+
+            return orders.history(tx, owner, pageSize + 1, cursor);
+        }
+
+        HttpResponsePtr renderOrderHistory(const HttpRequestPtr& request, const HistoryPage& page) {
+            if (!page) {
+                return missingOrder(request);
+            }
+
+            const auto count = std::min(page->size(), std::size_t{pageSize});
+            Json::Value items(Json::arrayValue);
+            for (std::size_t i = 0; i < count; ++i) {
+                items.append(orderJson((*page)[i]));
+            }
+
+            Json::Value body;
+            body["items"] = std::move(items);
+            body["next_before"] =
+                count < page->size() ? toJson((*page)[count - 1].id) : Json::Value(Json::nullValue);
+            return http::json_response(body, k200OK);
+        }
+
         void getHistory(
             database::Database& db,
             const HttpRequestPtr& request,
@@ -198,16 +251,12 @@ namespace exchange::server {
             http::Callback callback
         ) {
             std::optional<OrderId> before;
-            if (request->parameters().contains("before")) {
-                try {
-                    before = positiveId<OrderId>(request->getParameter("before"));
-                }
-                catch (const std::invalid_argument&) {
-                    callback(
-                        http::error(request, k400BadRequest, "INVALID_CURSOR", "Invalid before.")
-                    );
-                    return;
-                }
+            try {
+                before = parseHistoryCursor(request);
+            }
+            catch (const std::invalid_argument&) {
+                callback(http::error(request, k400BadRequest, "INVALID_CURSOR", "Invalid before."));
+                return;
             }
 
             http::dispatch(
@@ -215,37 +264,13 @@ namespace exchange::server {
                 std::move(callback),
                 [&db, owner, before](auto done) {
                     db.query(
-                        [owner, before](database::Transaction& tx)
-                            -> std::optional<std::vector<oms::Order>> {
-                            const database::OrderRepository orders;
-                            std::optional<database::OrderHistoryCursor> cursor;
-                            if (before) {
-                                const auto order = orders.find(tx, *before);
-                                if (!order || order->userId != owner) {
-                                    return std::nullopt;
-                                }
-                                cursor = database::OrderHistoryCursor{order->createdAt, order->id};
-                            }
-                            return orders.history(tx, owner, pageSize + 1, cursor);
+                        [owner, before](database::Transaction& tx) {
+                            return loadOrderHistory(tx, owner, before);
                         },
                         std::move(done)
                     );
                 },
-                [request](const std::optional<std::vector<oms::Order>>& page) {
-                    if (!page) {
-                        return missingOrder(request);
-                    }
-                    const auto count = std::min(page->size(), std::size_t{pageSize});
-                    Json::Value items(Json::arrayValue);
-                    for (std::size_t i = 0; i < count; ++i) {
-                        items.append(orderJson((*page)[i]));
-                    }
-                    Json::Value body;
-                    body["items"] = std::move(items);
-                    body["next_before"] = count < page->size() ? toJson((*page)[count - 1].id)
-                                                               : Json::Value(Json::nullValue);
-                    return http::json_response(body, k200OK);
-                }
+                [request](const HistoryPage& page) { return renderOrderHistory(request, page); }
             );
         }
     }
@@ -267,6 +292,7 @@ namespace exchange::server {
                 ) { postOrder(db, queue, request, auth.userId, std::move(callback)); }
             )
         );
+
         http::register_route(
             path,
             Get,
@@ -279,6 +305,7 @@ namespace exchange::server {
                 ) { getHistory(db, request, auth.userId, std::move(callback)); }
             )
         );
+
         drogon::app().registerHandler(
             "/api/v1/orders/{1}",
             [&db,

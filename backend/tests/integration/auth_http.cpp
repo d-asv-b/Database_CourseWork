@@ -567,17 +567,26 @@ namespace {
     ) {
         using namespace drogon;
         constexpr auto path = "/api/v1/orders";
+
         {
+            constexpr auto insertAssets = R"sql(
+                INSERT INTO assets VALUES
+                    (900, 'TXB', 'Trade Base', 8),
+                    (901, 'TXQ', 'Trade Quote', 6)
+            )sql";
+            constexpr auto insertMarket = R"sql(
+                INSERT INTO markets VALUES (900, 900, 901, 0.01, 0.001, 0.005, 'ACTIVE')
+            )sql";
+            constexpr auto insertAccounts = R"sql(
+                INSERT INTO accounts (user_id, asset_id, account_type, balance) VALUES
+                    ($1, 901, 'USER', 10),
+                    ($2, 900, 'USER', 0.035)
+            )sql";
+
             pqxx::work tx(schema.admin);
-            tx.exec(
-                "INSERT INTO assets VALUES (900,'TXB','Trade Base',8),(901,'TXQ','Trade Quote',6)"
-            );
-            tx.exec("INSERT INTO markets VALUES (900,900,901,0.01,0.001,0.005,'ACTIVE')");
-            tx.exec(
-                "INSERT INTO accounts(user_id,asset_id,account_type,balance) VALUES "
-                "($1,901,'USER',10),($2,900,'USER',0.035)",
-                pqxx::params{buyerId, sellerId}
-            );
+            tx.exec(insertAssets);
+            tx.exec(insertMarket);
+            tx.exec(insertAccounts, pqxx::params{buyerId, sellerId});
             tx.commit();
         }
 
@@ -586,11 +595,13 @@ namespace {
             REQUIRE(response->statusCode() == expected);
             return jsonBody(response);
         };
+
         auto get = [&](std::string_view token, const std::string& id) {
             return send(client, Get, std::string(path) + "/" + id, {.access = token});
         };
 
         CHECK(send(client, Get, path)->statusCode() == k401Unauthorized);
+
         const auto initial = send(client, Get, path, {.access = buyer.access});
         REQUIRE(initial->statusCode() == k200OK);
         const auto previous = jsonBody(initial)["items"];
@@ -601,6 +612,7 @@ namespace {
             k422UnprocessableEntity
         );
         CHECK(invalid["code"].asString() == "INVALID_ORDER");
+
         const auto empty = post(
             buyer.access,
             R"({"market_id":"900","side":"BUY","order_type":"MARKET","quantity":"0.02","max_quote_amount":"2"})",
@@ -631,6 +643,7 @@ namespace {
             k201Created
         );
         CHECK(limit["status"].asString() == "FILLED");
+
         const auto partial = get(seller.access, askId);
         REQUIRE(partial->statusCode() == k200OK);
         CHECK(jsonBody(partial)["status"].asString() == "PARTIALLY_FILLED");
@@ -643,6 +656,7 @@ namespace {
         );
         CHECK(market["status"].asString() == "CANCELED");
         CHECK(market["filled_quantity"].asString() == "0.01");
+
         const auto filled = get(seller.access, askId);
         REQUIRE(filled->statusCode() == k200OK);
         CHECK(jsonBody(filled)["status"].asString() == "FILLED");
@@ -681,6 +695,7 @@ namespace {
         CHECK(
             jsonBody(get(seller.access, first["id"].asString()))["status"].asString() == "FILLED"
         );
+
         const auto maker = jsonBody(get(seller.access, second["id"].asString()));
         CHECK(maker["remaining_quantity"].asString() == "0.002");
 
@@ -691,6 +706,7 @@ namespace {
         );
         CHECK(bid["status"].asString() == "PARTIALLY_FILLED");
         CHECK_FALSE(bid["matching_pending"].asBool());
+
         const auto sold = post(
             buyer.access,
             R"({"market_id":"900","side":"SELL","order_type":"MARKET","quantity":"0.005"})",
@@ -708,23 +724,28 @@ namespace {
         CHECK(sale["filled_quantity"].asString() == "0.005");
         CHECK(jsonBody(get(buyer.access, bid["id"].asString()))["status"].asString() == "FILLED");
 
+        constexpr auto verifyTotals = R"sql(
+            SELECT
+                (SELECT COUNT(*) FROM trades WHERE market_id = 900) = 6,
+                (
+                    SELECT COUNT(*)
+                    FROM reservations AS r
+                    JOIN orders AS o ON o.id = r.order_id
+                    WHERE o.market_id = 900
+                ) = 10,
+                NOT EXISTS (
+                    SELECT FROM reservations AS r
+                    JOIN orders AS o ON o.id = r.order_id
+                    WHERE o.market_id = 900 AND r.status = 'ACTIVE'
+                ),
+                (SELECT balance FROM accounts WHERE user_id = $1 AND asset_id = 901) = 6.4,
+                (SELECT balance FROM accounts WHERE user_id = $2 AND asset_id = 901) = 3.6,
+                (SELECT balance FROM accounts WHERE user_id = $1 AND asset_id = 900) = 0.035,
+                (SELECT balance FROM accounts WHERE user_id = $2 AND asset_id = 900) = 0
+        )sql";
+
         pqxx::nontransaction check(schema.admin);
-        const auto totals = check.exec(
-            R"sql(
-            SELECT (SELECT count(*) FROM trades WHERE market_id = 900) = 6,
-                   (SELECT count(*) FROM reservations r JOIN orders o ON o.id = r.order_id
-                    WHERE o.market_id = 900) = 10,
-                   NOT EXISTS (
-                     SELECT FROM reservations r JOIN orders o ON o.id = r.order_id
-                     WHERE o.market_id = 900 AND r.status = 'ACTIVE'
-                   ),
-                   (SELECT balance FROM accounts WHERE user_id = $1 AND asset_id = 901) = 6.4,
-                   (SELECT balance FROM accounts WHERE user_id = $2 AND asset_id = 901) = 3.6,
-                   (SELECT balance FROM accounts WHERE user_id = $1 AND asset_id = 900) = 0.035,
-                   (SELECT balance FROM accounts WHERE user_id = $2 AND asset_id = 900) = 0
-        )sql",
-            pqxx::params{buyerId, sellerId}
-        );
+        const auto totals = check.exec(verifyTotals, pqxx::params{buyerId, sellerId});
         for (const auto& value : totals.one_row_ref()) {
             CHECK(value.as<bool>());
         }
