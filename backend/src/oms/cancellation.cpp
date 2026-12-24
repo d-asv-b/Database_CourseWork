@@ -46,10 +46,6 @@ namespace exchange::oms {
                     market,
                     [market, id, owner](Transaction& tx) -> Cancellation {
                         const OrderRepository orders;
-                        (void)orders.lockMarket(tx, market);
-                        if (orders.findPending(tx, market)) {
-                            return std::unexpected(CancelError::InvalidOrderState);
-                        }
                         auto canceled = orders.cancel(tx, market, id, owner);
                         if (canceled) {
                             releaseRemainder(tx, id);

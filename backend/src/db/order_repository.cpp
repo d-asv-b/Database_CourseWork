@@ -347,6 +347,10 @@ namespace exchange::database {
             return std::unexpected(oms::CancelError::InvalidOrderState);
         }
 
+        if (findPending(tx, marketId)) {
+            return std::unexpected(oms::CancelError::InvalidOrderState);
+        }
+
         return saveProgress(tx, id, order.afterCancel());
     }
 

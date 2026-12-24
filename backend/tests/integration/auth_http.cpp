@@ -782,9 +782,23 @@ namespace {
         CHECK(place(other, buy)["status"].asString() == "FILLED");
         const auto url = path(partial);
         CHECK(send(client, Delete, url)->statusCode() == k401Unauthorized);
+        // Имитируем незавершённое сопоставление, оставшееся после сбоя.
+        constexpr auto setPending = "UPDATE orders SET matching_pending = $2 WHERE id = $1";
+        const auto orderId = partial["id"].asString();
+        {
+            pqxx::nontransaction setup(schema.admin);
+            setup.exec(setPending, pqxx::params{orderId, true});
+        }
         const auto foreign = send(client, Delete, url, {.access = other.access});
         REQUIRE(foreign->statusCode() == k403Forbidden);
         CHECK(jsonBody(foreign)["code"].asString() == "NOT_OWNER");
+        const auto pending = send(client, Delete, url, {.access = owner.access});
+        REQUIRE(pending->statusCode() == k409Conflict);
+        CHECK(jsonBody(pending)["code"].asString() == "INVALID_ORDER_STATE");
+        {
+            pqxx::nontransaction setup(schema.admin);
+            setup.exec(setPending, pqxx::params{orderId, false});
+        }
         const auto canceled = send(client, Delete, url, {.access = owner.access});
         REQUIRE(canceled->statusCode() == k200OK);
         CHECK(jsonBody(canceled)["filled_quantity"].asString() == "0.005");

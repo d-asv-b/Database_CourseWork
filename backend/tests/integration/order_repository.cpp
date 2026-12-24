@@ -190,6 +190,14 @@ TEST_CASE(
     REQUIRE_FALSE(foreign);
     CHECK(foreign.error() == oms::CancelError::NotOwner);
 
+    const auto pending = cancel(seller);
+    REQUIRE_FALSE(pending);
+    CHECK(pending.error() == oms::CancelError::InvalidOrderState);
+
+    (void)fixture.run([&](Transaction& tx) {
+        return fixture.orders.rest(tx, activeMarket, order.id);
+    });
+
     const auto accepted = cancel(seller);
     REQUIRE(accepted);
     CHECK(accepted->progress.status == OrderStatus::Canceled);
