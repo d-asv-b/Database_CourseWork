@@ -1,8 +1,10 @@
 #include "generator.hpp"
 
 #include "domain/arithmetic.hpp"
+#include "domain/value.hpp"
 
 #include <algorithm>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <utility>
@@ -115,31 +117,38 @@ namespace exchange::simulation {
         return static_cast<std::size_t>(sample % bound);
     }
 
-    Intent Generator::next() {
+    Intent Generator::next(std::optional<types::Price> reference) {
         const auto& bot = _config.bots[choose(_config.bots.size())];
         const auto market = std::ranges::find(_config.markets, bot.market, &MarketConfig::market);
         if (market == _config.markets.end()) {
             throw std::logic_error("Simulation bot market is missing");
         }
+
+        auto settings = *market;
+        if (reference) {
+            settings.referencePrice = *reference;
+            validateMarket(settings);
+        }
+
         const bool buy = choose(wholeWeight) < bot.buyWeight;
         const bool cancel = choose(wholeWeight) < bot.cancelWeight;
-        const auto steps = choose(std::size_t{market->extraQuantitySteps} + 1);
-        const auto quantity = sizeAt(*market, static_cast<std::uint32_t>(steps));
+        const auto steps = choose(std::size_t{settings.extraQuantitySteps} + 1);
+        const auto quantity = sizeAt(settings, static_cast<std::uint32_t>(steps));
         const auto side = buy ? OrderSide::Buy : OrderSide::Sell;
 
         if (bot.strategy == Strategy::RandomTaker) {
             oms::PlaceOrder order{bot.user, bot.market, side, OrderType::Market, quantity, {}, {}};
             if (buy) {
-                order.maxQuoteAmount = notional(ceiling(*market), quantity);
+                order.maxQuoteAmount = notional(ceiling(settings), quantity);
             }
             return {std::move(order), cancel};
         }
 
         const auto ticks =
-            std::uint64_t{market->spreadTicks} + choose(std::size_t{market->jitterTicks} + 1);
-        const auto delta = offset(*market, ticks);
+            std::uint64_t{settings.spreadTicks} + choose(std::size_t{settings.jitterTicks} + 1);
+        const auto delta = offset(settings, ticks);
         const auto price =
-            buy ? market->referencePrice.value() - delta : market->referencePrice.value() + delta;
+            buy ? settings.referencePrice.value() - delta : settings.referencePrice.value() + delta;
         return {{bot.user, bot.market, side, OrderType::Limit, quantity, Price{price}, {}}, cancel};
     }
 }

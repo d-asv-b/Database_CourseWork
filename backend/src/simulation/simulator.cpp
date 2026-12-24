@@ -3,6 +3,7 @@
 #include "db/database.hpp"
 #include "db/domain_sql.hpp"
 #include "db/order_repository.hpp"
+#include "domain/value.hpp"
 #include "transfers/transfer_service.hpp"
 
 #include <algorithm>
@@ -10,6 +11,7 @@
 #include <future>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -133,11 +135,11 @@ namespace exchange::simulation {
         _prepared = true;
     }
 
-    StepResult Simulator::step() {
+    StepResult Simulator::step(std::optional<types::Price> reference) {
         if (!_prepared) {
             throw std::logic_error("Simulation must be prepared before generating activity");
         }
-        auto intent = _generator.next();
+        auto intent = _generator.next(reference);
         if (intent.tryCancel) {
             using Candidates = std::expected<std::vector<OrderId>, Status>;
             const auto candidates = awaitResult<Candidates>([&](auto done) {

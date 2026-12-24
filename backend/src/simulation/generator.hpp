@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <random>
 #include <string>
 #include <vector>
@@ -66,7 +67,7 @@ namespace exchange::simulation {
             const Config& config() const noexcept;
 
             [[nodiscard]]
-            Intent next();
+            Intent next(std::optional<types::Price> reference = std::nullopt);
 
             // Число выбирается равномерно, в том числе для массива кандидатов на отмену.
             [[nodiscard]]

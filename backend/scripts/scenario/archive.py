@@ -7,8 +7,11 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import uuid
+
+import reference
 
 HERE = Path(__file__).resolve().parent
 MIGRATE = HERE.parents[2] / "database" / "migrate.sh"
@@ -102,13 +105,18 @@ def restore(env, initial):
         raise ValueError("Restored snapshot or ledger baseline differs")
 
 
-def execute(env, runner, count, journal=None):
+def execute(env, runner, count, journal=None, prices=None):
     mode = "record" if journal is None else "replay"
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder) / "commands.json"
         if journal is not None:
             path.write_bytes(encode(journal))
-        subprocess.run([runner, mode, str(count), path], env=env, check=True)
+        args = [runner, mode, str(count), path]
+        if prices:
+            schedule = Path(folder) / "prices.json"
+            schedule.write_bytes(encode(prices))
+            args.append(schedule)
+        subprocess.run(args, env=env, check=True)
         commands = json.loads(path.read_bytes())
     results = json.loads(sql(env, (HERE / "results.sql").read_text()), parse_float=str)
     return commands, results
@@ -126,22 +134,41 @@ def publish(path, payload):
         os.link(staged, path)
 
 
-def record(path, runner, seed, count):
+def record(path, runner, seed, count, hours=None):
     if not 0 <= seed < 2**63 or not 1 <= count <= 10000:
         raise ValueError("Expected a nonnegative bigint seed and 1..10000 commands")
+    history = []
+    if hours is not None:
+        if hours not in (12, 24) or count % hours:
+            raise ValueError("Use an equal number of commands per hour")
+        try:
+            history = reference.fetch(hours)
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            print(f"Reference unavailable, using local settings: {error}", file=sys.stderr)
+
     with sandbox() as env:
         sql(env, (HERE / "venue.sql").read_text(), seed=seed)
         initial = snapshot(env)
         manifest = dict(VERSIONS, seed=seed, count=count, schema=schema(env))
-        commands, results = execute(env, runner, count)
-    publish(path, dict(manifest=manifest, snapshot=initial, commands=commands, results=results))
+        prices = [item["reference"] for item in history]
+        commands, results = execute(env, runner, count, prices=prices)
+    payload = dict(manifest=manifest, snapshot=initial, commands=commands, results=results)
+    if hours is not None:
+        payload["reference"] = dict(url=reference.URL, hours=hours, steps_per_hour=count // hours,
+                                    candles=history, fallback=not history)
+    publish(path, payload)
 
 
-def replay(path, runner):
+def load(path):
     archive = json.loads(path.read_bytes())
     payload = archive["payload"]
     if digest(payload) != archive["sha256"]:
         raise ValueError("Archive SHA-256 mismatch")
+    return payload
+
+
+def replay(path, runner):
+    payload = load(path)
     manifest = payload["manifest"]
     initial = payload["snapshot"]
     commands = payload["commands"]
@@ -164,16 +191,26 @@ def replay(path, runner):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--runner", type=Path, required=True)
+    parser.add_argument("--runner", type=Path)
     modes = parser.add_subparsers(dest="mode", required=True)
     create = modes.add_parser("record")
     create.add_argument("archive", type=Path)
     create.add_argument("--seed", type=int, default=789)
-    create.add_argument("--count", type=int, default=100)
+    create.add_argument("--count", type=int)
+    create.add_argument("--hours", type=int, choices=(12, 24))
+    modes.add_parser("report").add_argument("archive", type=Path)
     modes.add_parser("replay").add_argument("archive", type=Path)
     args = parser.parse_args()
+    if args.mode == "report":
+        print(json.dumps(reference.compare(load(args.archive)), indent=2))
+        return
+    if not args.runner:
+        parser.error("--runner is required for record and replay")
     if args.mode == "record":
-        record(args.archive, args.runner.resolve(), args.seed, args.count)
+        count = args.count
+        if count is None:
+            count = 20 * args.hours if args.hours else 100
+        record(args.archive, args.runner.resolve(), args.seed, count, args.hours)
     else:
         replay(args.archive, args.runner.resolve())
     print(f"{args.mode} OK: {args.archive}")
