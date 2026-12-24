@@ -24,7 +24,7 @@ namespace exchange::test {
                 tx.exec("CREATE SCHEMA " + config.schema);
                 tx.exec("SET search_path TO " + config.schema);
                 for (const auto* file :
-                     {"0002_identity.sql", "0004_trader_role.sql", "0006_admin_role.sql"}) {
+                     {"0002_identity.sql", "0004_trader_role.sql", "0007_admin_role.sql"}) {
                     std::ifstream stream(std::string(MIGRATIONS_DIR) + "/" + file);
                     REQUIRE(stream.is_open());
                     tx.exec(std::string(std::istreambuf_iterator<char>{stream}, {}));
