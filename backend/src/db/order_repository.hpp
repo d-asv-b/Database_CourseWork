@@ -110,6 +110,10 @@ namespace exchange::database {
                 const types::Quantity& amount
             ) const;
 
+            // Рынок заблокирован. При незавершённом matching требуется восстановление.
+            [[nodiscard]]
+            bool cancelResting(Transaction& tx, types::MarketId market) const;
+
             // Владелец берётся из аутентифицированного контекста.
             // Проверить результат до изменения резервов. CancelError не откатывает транзакцию.
             [[nodiscard]]

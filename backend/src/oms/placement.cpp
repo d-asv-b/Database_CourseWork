@@ -1,10 +1,9 @@
 #include "placement.hpp"
 
-#include "db/ledger_repository.hpp"
 #include "db/order_repository.hpp"
-#include "db/reservation_repository.hpp"
 #include "matching/order_book.hpp"
 #include "oms/admission.hpp"
+#include "oms/cancellation.hpp"
 #include "oms/market_queue.hpp"
 #include "oms/settlement.hpp"
 
@@ -102,12 +101,7 @@ namespace exchange::oms {
             }
 
             auto canceled = orders.cancelByOms(tx, order.marketId, order.id);
-            const auto reserve = ReservationRepository::readForOrder(tx, order.id);
-            if (!LedgerRepository::lockAccount(tx, reserve.account)) {
-                throw std::logic_error("Reservation account is missing");
-            }
-
-            (void)ReservationRepository::release(tx, ReservationRepository::lock(tx, order.id));
+            releaseRemainder(tx, order.id);
             return canceled;
         }
 

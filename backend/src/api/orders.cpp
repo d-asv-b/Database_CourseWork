@@ -5,6 +5,7 @@
 #include "api/http.hpp"
 #include "db/database.hpp"
 #include "db/order_repository.hpp"
+#include "oms/cancellation.hpp"
 #include "oms/placement.hpp"
 
 #include <algorithm>
@@ -159,8 +160,37 @@ namespace exchange::server {
             );
         }
 
-        void getOrder(
+        HttpResponsePtr renderCancellation(
+            const HttpRequestPtr& request,
+            const oms::Cancellation& result
+        ) {
+            if (result) {
+                return http::json_response(orderJson(*result), k200OK);
+            }
+            switch (result.error()) {
+                case oms::CancelError::NotFound:
+                    return missingOrder(request);
+                case oms::CancelError::NotOwner:
+                    return http::error(
+                        request,
+                        k403Forbidden,
+                        "NOT_OWNER",
+                        "Only the owner can cancel this order."
+                    );
+                case oms::CancelError::InvalidOrderState:
+                    return http::error(
+                        request,
+                        k409Conflict,
+                        "INVALID_ORDER_STATE",
+                        "Order cannot be canceled."
+                    );
+            }
+            return http::database_error(request, database::Status::Internal);
+        }
+
+        void handleOrder(
             database::Database& db,
+            oms::MarketQueue& queue,
             const HttpRequestPtr& request,
             UserId owner,
             std::string_view rawId,
@@ -172,6 +202,20 @@ namespace exchange::server {
             }
             catch (const std::invalid_argument&) {
                 callback(missingOrder(request));
+                return;
+            }
+
+            if (request->method() == Delete) {
+                http::dispatch(
+                    request,
+                    std::move(callback),
+                    [&db, &queue, owner, id = *id](auto done) {
+                        oms::cancelOrder(db, queue, id, owner, std::move(done));
+                    },
+                    [request](const oms::Cancellation& result) {
+                        return renderCancellation(request, result);
+                    }
+                );
                 return;
             }
 
@@ -309,18 +353,19 @@ namespace exchange::server {
         drogon::app().registerHandler(
             "/api/v1/orders/{1}",
             [&db,
+             &queue,
              &sessions](const HttpRequestPtr& request, http::Callback&& callback, std::string id) {
                 auto handler = requireAuthentication(
                     sessions,
-                    [&db, id = std::move(id)](
+                    [&db, &queue, id = std::move(id)](
                         const HttpRequestPtr& authorized,
                         const identity::AuthContext& auth,
                         http::Callback&& reply
-                    ) { getOrder(db, authorized, auth.userId, id, std::move(reply)); }
+                    ) { handleOrder(db, queue, authorized, auth.userId, id, std::move(reply)); }
                 );
                 handler(request, std::move(callback));
             },
-            {Get, Options, HttpOptionsMiddleware::classTypeName()}
+            {Get, Delete, Options, HttpOptionsMiddleware::classTypeName()}
         );
     }
 }

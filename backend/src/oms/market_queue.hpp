@@ -36,20 +36,51 @@ namespace exchange::oms {
             // Для команды из одной транзакции возвращаем значение после COMMIT.
             template <typename Query, typename Done>
             void query(database::Database& db, types::MarketId market, Query work, Done done) {
+                queryWithBook(
+                    db,
+                    market,
+                    std::move(work),
+                    [](BookSlot, const auto&) {},
+                    std::move(done)
+                );
+            }
+
+            // Применяем результат после COMMIT, пока следующая команда ещё не запущена.
+            template <typename Query, typename Apply, typename Done>
+            void queryWithBook(
+                database::Database& db,
+                types::MarketId market,
+                Query work,
+                Apply apply,
+                Done done
+            ) {
                 using Value = std::invoke_result_t<Query&, database::Transaction&>;
                 using Result = std::expected<Value, database::Status>;
                 auto value = std::make_shared<std::optional<Value>>();
-                submit(
+                submitWithBook(
                     market,
-                    [&db, work = std::move(work), value](database::Completion finish) mutable {
+                    [&db,
+                     work = std::move(work),
+                     apply = std::move(apply),
+                     value](BookSlot book, database::Completion finish) mutable {
                         db.query(
                             std::move(work),
-                            [value, finish = std::move(finish)](Result result) {
+                            [value, book, apply = std::move(apply), finish = std::move(finish)](
+                                Result result
+                            ) {
                                 if (!result) {
                                     finish(result.error());
                                 }
                                 else {
-                                    value->emplace(std::move(*result));
+                                    try {
+                                        apply(book, *result);
+                                        value->emplace(std::move(*result));
+                                    }
+                                    catch (...) {
+                                        book->reset();
+                                        finish(database::Status::CommitUnknown);
+                                        return;
+                                    }
                                     finish(database::Status::OK);
                                 }
                             }

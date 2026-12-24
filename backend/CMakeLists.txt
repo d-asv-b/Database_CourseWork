@@ -54,6 +54,7 @@ target_link_libraries(exchange_ledger PUBLIC exchange_conversions PRIVATE spdlog
 add_library(exchange_orders
     src/db/reservation_repository.cpp
     src/oms/admission.cpp
+    src/oms/cancellation.cpp
     src/db/order_repository.cpp
     src/oms/order.cpp
     src/oms/placement.cpp
@@ -74,7 +75,7 @@ add_library(exchange_catalog
     src/catalog/catalog_service.cpp
     src/db/catalog_repository.cpp
 )
-target_link_libraries(exchange_catalog PUBLIC exchange_conversions PRIVATE exchange_market_queue)
+target_link_libraries(exchange_catalog PUBLIC exchange_conversions PRIVATE exchange_market_queue exchange_orders)
 
 add_library(exchange_identity
     src/db/identity_repository.cpp
