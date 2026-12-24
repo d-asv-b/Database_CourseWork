@@ -1,0 +1,352 @@
+#include "oms/settlement.hpp"
+#include "matching/order_book.hpp"
+#include "order_fixture.hpp"
+
+#include <optional>
+#include <stdexcept>
+
+#include <catch2/catch_test_macros.hpp>
+
+using namespace exchange;
+using namespace exchange::types;
+using namespace exchange::test::orders;
+using database::Transaction;
+using oms::AdmissionService;
+using oms::SettlementService;
+
+namespace {
+    struct SimulatedFailure {};
+
+    struct SettlementOrders {
+            OrderId ask;
+            std::optional<OrderId> secondAsk;
+            OrderId bid;
+    };
+
+    void fundAccounts(Transaction& tx) {
+        static constexpr auto query = R"sql(
+            UPDATE accounts SET balance = CASE WHEN id = -1 THEN 1000 ELSE 0.02 END
+            WHERE id IN (-1, -2)
+        )sql";
+        tx.exec(query);
+    }
+
+    SettlementOrders setupSettlement(Fixture& fixture, bool partial, bool market = false) {
+        return fixture.run([&, partial, market](Transaction& tx) {
+            fundAccounts(tx);
+
+            auto ask = limit();
+            ask.price = price("30000");
+            ask.quantity = quantity(partial ? "0.01" : "0.02");
+            const auto first = AdmissionService::accept(tx, ask).value().order.id;
+            (void)fixture.orders.rest(tx, activeMarket, first);
+            std::optional<OrderId> second;
+            if (partial) {
+                ask.price = price("30100");
+                second = AdmissionService::accept(tx, ask).value().order.id;
+                (void)fixture.orders.rest(tx, activeMarket, *second);
+            }
+
+            oms::PlaceOrder bid{
+                buyer,
+                activeMarket,
+                OrderSide::Buy,
+                OrderType::Limit,
+                quantity(partial ? "0.025" : "0.02"),
+                price("30100"),
+                std::nullopt
+            };
+            if (market) {
+                bid.type = OrderType::Market;
+                bid.price.reset();
+                bid.maxQuoteAmount = budget("315");
+            }
+            return SettlementOrders{
+                first,
+                second,
+                AdmissionService::accept(tx, bid).value().order.id
+            };
+        });
+    }
+
+    matching::Fill fillAt(OrderId maker, OrderId taker, const char* rate, const char* volume) {
+        const auto executionPrice = price(rate);
+        const auto executionQuantity = quantity(volume);
+        return {
+            maker,
+            taker,
+            executionPrice,
+            executionQuantity,
+            notional(executionPrice, executionQuantity)
+        };
+    }
+
+    void checkBuyer(Fixture& fixture, OrderId bid, const char* balance, const char* reserved) {
+        CHECK(fixture.run([&](Transaction& tx) {
+            static constexpr auto query = R"sql(
+                SELECT a.balance = $2 AND r.remaining_amount = $3
+                FROM reservations r JOIN accounts a ON a.id = r.account_id
+                WHERE r.order_id = $1
+            )sql";
+            return tx.exec(query, pqxx::params{bid, budget(balance), budget(reserved)})
+                .one_row()[0]
+                .as<bool>();
+        }));
+    }
+
+    void checkLedger(Fixture& fixture, int tradeCount) {
+        CHECK(fixture.run([tradeCount](Transaction& tx) {
+            static constexpr auto query = R"sql(
+                SELECT (SELECT count(*) FROM trades) = $1::integer
+                    AND (SELECT count(*) FROM ledger_transactions WHERE type = 'TRADE') = $1
+                    AND (SELECT count(*) FROM ledger_entries) = 4 * $1
+                    AND NOT EXISTS (
+                        SELECT 1
+                        FROM ledger_entries e JOIN accounts a ON a.id = e.account_id
+                        GROUP BY e.transaction_id, a.asset_id
+                        HAVING SUM(e.amount) <> 0 OR COUNT(*) <> 2
+                    )
+                    AND NOT EXISTS (
+                        SELECT 1 FROM accounts a
+                        WHERE a.balance <> CASE
+                            WHEN a.user_id = -1 AND a.asset_id = -2 THEN 1000
+                            WHEN a.user_id = -2 AND a.asset_id = -1 THEN 0.02
+                            ELSE 0 END + COALESCE((
+                                SELECT SUM(e.amount) FROM ledger_entries e WHERE e.account_id = a.id
+                            ), 0)
+                    )
+            )sql";
+            return tx.exec(query, pqxx::params{tradeCount}).one_row()[0].as<bool>();
+        }));
+    }
+}
+
+TEST_CASE(
+    "Settlement releases LIMIT BUY price improvement with four balanced entries",
+    "[postgres]"
+) {
+    Fixture fixture;
+    const auto setup = setupSettlement(fixture, false);
+    checkBuyer(fixture, setup.bid, "1000", "602");
+    const auto fill = fillAt(setup.ask, setup.bid, "30000", "0.02");
+    const auto result = fixture.run([&](Transaction& tx) {
+        return SettlementService::settle(tx, activeMarket, fill);
+    });
+    CHECK(result.maker.id == setup.ask);
+    CHECK(result.taker.id == setup.bid);
+    CHECK(result.taker.progress.status == OrderStatus::Filled);
+    CHECK(result.maker.progress.status == OrderStatus::Filled);
+    checkBuyer(fixture, setup.bid, "400", "0");
+    checkLedger(fixture, 1);
+
+    CHECK_THROWS_AS(
+        fixture.run([&](Transaction& tx) {
+            return SettlementService::settle(tx, activeMarket, fill);
+        }),
+        std::domain_error
+    );
+    checkBuyer(fixture, setup.bid, "400", "0");
+    checkLedger(fixture, 1);
+}
+
+TEST_CASE("Partial settlement preserves the LIMIT BUY remainder at the limit price", "[postgres]") {
+    Fixture fixture;
+    const auto setup = setupSettlement(fixture, true);
+    checkBuyer(fixture, setup.bid, "1000", "752.5");
+    const auto execute = [&](OrderId ask, const char* rate) {
+        return fixture.run([&](Transaction& tx) {
+            return SettlementService::settle(
+                tx,
+                activeMarket,
+                fillAt(ask, setup.bid, rate, "0.01")
+            );
+        });
+    };
+    (void)execute(setup.ask, "30000");
+    checkBuyer(fixture, setup.bid, "700", "451.50");
+    REQUIRE(setup.secondAsk.has_value());
+    const auto second = execute(*setup.secondAsk, "30100");
+    CHECK(second.taker.remaining() == quantity("0.005"));
+    CHECK(second.taker.progress.status == OrderStatus::PartiallyFilled);
+    checkBuyer(fixture, setup.bid, "399", "150.50");
+    checkLedger(fixture, 2);
+}
+
+TEST_CASE(
+    "MARKET BUY closes its pending remainder when the budget cannot buy a step",
+    "[postgres]"
+) {
+    Fixture fixture;
+    const auto setup = setupSettlement(fixture, false, true);
+    const auto result = fixture.run([&](Transaction& tx) {
+        return SettlementService::settle(
+            tx,
+            activeMarket,
+            fillAt(setup.ask, setup.bid, "30000", "0.01")
+        );
+    });
+    CHECK(result.taker.progress.status == OrderStatus::Canceled);
+    CHECK_FALSE(result.taker.progress.matchingPending);
+    CHECK(result.taker.remaining() == quantity("0.01"));
+    CHECK(result.maker.remaining() == quantity("0.01"));
+    checkBuyer(fixture, setup.bid, "700", "0");
+    checkLedger(fixture, 1);
+}
+
+TEST_CASE("A resting BUY settles at its own price against a SELL taker", "[postgres]") {
+    Fixture fixture;
+    const auto bid = fixture.run([&](Transaction& tx) {
+        fundAccounts(tx);
+        auto command = limit(buyer);
+        command.side = OrderSide::Buy;
+        command.price = price("30100");
+        command.quantity = quantity("0.02");
+
+        const auto id = acceptOrder(tx, command).id;
+        (void)fixture.orders.rest(tx, activeMarket, id);
+        return id;
+    });
+
+    auto sell = limit();
+    sell.price = price("30000");
+
+    SECTION("The maker retains collateral for the unfilled quantity") {
+        const auto ask = fixture.run([&](Transaction& tx) { return acceptOrder(tx, sell).id; });
+        const auto result = fixture.run([&](Transaction& tx) {
+            return SettlementService::settle(tx, activeMarket, fillAt(bid, ask, "30100", "0.01"));
+        });
+
+        CHECK(result.maker.id == bid);
+        CHECK(result.maker.progress.status == OrderStatus::PartiallyFilled);
+        CHECK_FALSE(result.maker.progress.matchingPending);
+        CHECK(result.maker.remaining() == quantity("0.01"));
+        CHECK(result.taker.id == ask);
+        CHECK(result.taker.progress.status == OrderStatus::Filled);
+        checkBuyer(fixture, bid, "699", "301");
+        checkLedger(fixture, 1);
+    }
+
+    SECTION("The maker price is below the SELL limit") {
+        sell.price = price("30200");
+        const auto ask = fixture.run([&](Transaction& tx) { return acceptOrder(tx, sell).id; });
+        CHECK_THROWS_AS(
+            fixture.run([&](Transaction& tx) {
+                return SettlementService::settle(
+                    tx,
+                    activeMarket,
+                    fillAt(bid, ask, "30100", "0.01")
+                );
+            }),
+            std::domain_error
+        );
+        checkBuyer(fixture, bid, "1000", "602");
+        checkLedger(fixture, 0);
+    }
+}
+
+TEST_CASE("Settlement rejects orders from the same owner", "[postgres]") {
+    Fixture fixture;
+    const auto fill = fixture.run([&](Transaction& tx) {
+        static constexpr auto query = R"sql(
+            INSERT INTO accounts (user_id, asset_id, account_type, balance)
+            VALUES (-2, -2, 'USER', 1)
+        )sql";
+        tx.exec(query);
+        const auto ask = acceptOrder(tx, limit()).id;
+        (void)fixture.orders.rest(tx, activeMarket, ask);
+
+        auto command = limit();
+        command.side = OrderSide::Buy;
+        const auto bid = acceptOrder(tx, command).id;
+        return fillAt(ask, bid, "10", "0.01");
+    });
+
+    CHECK_THROWS_AS(
+        fixture.run([&](Transaction& tx) {
+            return SettlementService::settle(tx, activeMarket, fill);
+        }),
+        std::domain_error
+    );
+    checkBuyer(fixture, fill.taker, "1", "0.1");
+    CHECK(fixture.run([](Transaction& tx) {
+        return tx.exec("SELECT NOT EXISTS (SELECT FROM trades)").one_row()[0].as<bool>();
+    }));
+}
+
+TEST_CASE(
+    "A settlement failure rolls back the trade, orders, reserves and balances",
+    "[postgres]"
+) {
+    Fixture fixture;
+    const auto setup = setupSettlement(fixture, false);
+    auto fill = fillAt(setup.ask, setup.bid, "30000", "0.02");
+    SECTION("Mismatched maker price") {
+        fill = fillAt(setup.ask, setup.bid, "30001", "0.02");
+        CHECK_THROWS_AS(
+            fixture.run([&](Transaction& tx) {
+                return SettlementService::settle(tx, activeMarket, fill);
+            }),
+            std::domain_error
+        );
+    }
+
+    SECTION("Execution amount does not equal price times quantity") {
+        fill.amount = budget("601");
+        CHECK_THROWS_AS(
+            fixture.run([&](Transaction& tx) {
+                return SettlementService::settle(tx, activeMarket, fill);
+            }),
+            std::invalid_argument
+        );
+    }
+
+    SECTION("Ledger rejects insufficient funds after trade insertion") {
+        bool tradeInserted = false;
+        CHECK_THROWS_AS(
+            fixture.run([&](Transaction& tx) {
+                // Имитируем расхождение баланса с уже созданным резервом.
+                tx.exec("UPDATE accounts SET balance = 599 WHERE id = -1");
+                try {
+                    return SettlementService::settle(tx, activeMarket, fill);
+                }
+                catch (const std::domain_error&) {
+                    tradeInserted =
+                        tx.exec("SELECT count(*) = 1 FROM trades").one_row()[0].as<bool>();
+                    throw;
+                }
+            }),
+            std::domain_error
+        );
+        CHECK(tradeInserted);
+    }
+
+    SECTION("Failure after writing the entire settlement") {
+        CHECK_THROWS_AS(
+            fixture.run([&](Transaction& tx) -> bool {
+                (void)SettlementService::settle(tx, activeMarket, fill);
+                throw SimulatedFailure{};
+            }),
+            SimulatedFailure
+        );
+    }
+
+    checkBuyer(fixture, setup.bid, "1000", "602");
+    checkLedger(fixture, 0);
+    CHECK(fixture.run([](Transaction& tx) {
+        return tx
+            .exec(
+                "SELECT count(*) = 2 AND bool_and(status = 'OPEN' AND filled_quantity = 0) FROM orders"
+            )
+            .one_row()[0]
+            .as<bool>();
+    }));
+    CHECK(fixture.run([](Transaction& tx) {
+        return tx
+            .exec(
+                "SELECT count(*) = 2 AND bool_and(status = 'ACTIVE' AND remaining_amount = amount) "
+                "FROM reservations"
+            )
+            .one_row()[0]
+            .as<bool>();
+    }));
+}
