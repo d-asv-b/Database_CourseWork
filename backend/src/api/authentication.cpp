@@ -110,9 +110,8 @@ namespace exchange::server {
                 http::dispatch(
                     request,
                     std::move(callback),
-                    [&login,
-                     input = std::move(*input),
-                     client = clientInfo(request)](auto done) mutable {
+                    [&login, input = std::move(*input), client = clientInfo(request)](auto done
+                    ) mutable {
                         login.login(std::move(input), std::move(client), std::move(done));
                     },
                     [secureCookie](const identity::SessionTokens& tokens) {

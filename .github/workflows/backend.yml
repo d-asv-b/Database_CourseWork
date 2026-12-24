@@ -42,9 +42,10 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y clang-format-18
+          set -o pipefail
           git diff -U0 "$BASE_SHA" HEAD -- backend/src backend/tests |
-            clang-format-diff-18 -p1 -binary clang-format-18 > "$RUNNER_TEMP/format.diff"
-          cat "$RUNNER_TEMP/format.diff"
+            clang-format-diff-18 -p1 -binary clang-format-18 |
+            tee "$RUNNER_TEMP/format.diff"
           test ! -s "$RUNNER_TEMP/format.diff"
 
       - name: Test SQL migrations
