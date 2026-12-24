@@ -8,6 +8,7 @@
 #include "oms/placement.hpp"
 
 #include <algorithm>
+#include <array>
 #include <expected>
 #include <optional>
 #include <stdexcept>
@@ -40,9 +41,16 @@ namespace exchange::server {
             if (!json.isObject()) {
                 return std::unexpected(invalid);
             }
+            constexpr std::array<std::string_view, 6> allowedFields{
+                "market_id",
+                "side",
+                "order_type",
+                "quantity",
+                "price",
+                "max_quote_amount"
+            };
             for (const auto& field : json.getMemberNames()) {
-                if (field != "market_id" && field != "side" && field != "order_type" &&
-                    field != "quantity" && field != "price" && field != "max_quote_amount") {
+                if (std::ranges::find(allowedFields, field) == allowedFields.end()) {
                     return std::unexpected(invalid);
                 }
             }

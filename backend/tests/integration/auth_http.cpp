@@ -575,7 +575,7 @@ namespace {
             tx.exec("INSERT INTO markets VALUES (900,900,901,0.01,0.001,0.005,'ACTIVE')");
             tx.exec(
                 "INSERT INTO accounts(user_id,asset_id,account_type,balance) VALUES "
-                "($1,901,'USER',10),($2,900,'USER',0.03)",
+                "($1,901,'USER',10),($2,900,'USER',0.035)",
                 pqxx::params{buyerId, sellerId}
             );
             tx.commit();
@@ -591,6 +591,16 @@ namespace {
         };
 
         CHECK(send(client, Get, path)->statusCode() == k401Unauthorized);
+        const auto initial = send(client, Get, path, {.access = buyer.access});
+        REQUIRE(initial->statusCode() == k200OK);
+        const auto previous = jsonBody(initial)["items"];
+
+        const auto invalid = post(
+            buyer.access,
+            R"({"market_id":"900","side":"BUY","order_type":"MARKET","quantity":"0.02"})",
+            k422UnprocessableEntity
+        );
+        CHECK(invalid["code"].asString() == "INVALID_ORDER");
         const auto empty = post(
             buyer.access,
             R"({"market_id":"900","side":"BUY","order_type":"MARKET","quantity":"0.02","max_quote_amount":"2"})",
@@ -639,22 +649,79 @@ namespace {
 
         const auto history = send(client, Get, path, {.access = buyer.access});
         REQUIRE(history->statusCode() == k200OK);
-        REQUIRE(jsonBody(history)["items"].size() == 3);
-        CHECK(jsonBody(history)["items"][0]["id"] == market["id"]);
+        const auto items = jsonBody(history)["items"];
+        REQUIRE(items.size() == previous.size() + 3);
+        CHECK(items[0] == market);
+        CHECK(items[1] == limit);
+        CHECK(items[2] == empty);
+        for (Json::ArrayIndex i = 0; i < previous.size(); ++i) {
+            CHECK(items[i + 3] == previous[i]);
+        }
         CHECK(jsonBody(history)["next_before"].isNull());
+
+        // На втором уровне бюджета хватает на три шага, остаток 0.01 освобождается.
+        const auto first = post(
+            seller.access,
+            R"({"market_id":"900","side":"SELL","order_type":"LIMIT","quantity":"0.005","price":"100"})",
+            k201Created
+        );
+        const auto second = post(
+            seller.access,
+            R"({"market_id":"900","side":"SELL","order_type":"LIMIT","quantity":"0.005","price":"110"})",
+            k201Created
+        );
+        const auto capped = post(
+            buyer.access,
+            R"({"market_id":"900","side":"BUY","order_type":"MARKET","quantity":"0.01","max_quote_amount":"0.84"})",
+            k201Created
+        );
+        CHECK(capped["status"].asString() == "CANCELED");
+        CHECK(capped["filled_quantity"].asString() == "0.008");
+        CHECK_FALSE(capped["matching_pending"].asBool());
+        CHECK(
+            jsonBody(get(seller.access, first["id"].asString()))["status"].asString() == "FILLED"
+        );
+        const auto maker = jsonBody(get(seller.access, second["id"].asString()));
+        CHECK(maker["remaining_quantity"].asString() == "0.002");
+
+        const auto bid = post(
+            buyer.access,
+            R"({"market_id":"900","side":"BUY","order_type":"LIMIT","quantity":"0.007","price":"110"})",
+            k201Created
+        );
+        CHECK(bid["status"].asString() == "PARTIALLY_FILLED");
+        CHECK_FALSE(bid["matching_pending"].asBool());
+        const auto sold = post(
+            buyer.access,
+            R"({"market_id":"900","side":"SELL","order_type":"MARKET","quantity":"0.005"})",
+            k201Created
+        );
+        CHECK(sold["status"].asString() == "CANCELED");
+        CHECK(sold["filled_quantity"].asString() == "0");
+
+        const auto sale = post(
+            seller.access,
+            R"({"market_id":"900","side":"SELL","order_type":"MARKET","quantity":"0.005"})",
+            k201Created
+        );
+        CHECK(sale["status"].asString() == "FILLED");
+        CHECK(sale["filled_quantity"].asString() == "0.005");
+        CHECK(jsonBody(get(buyer.access, bid["id"].asString()))["status"].asString() == "FILLED");
 
         pqxx::nontransaction check(schema.admin);
         const auto totals = check.exec(
             R"sql(
-            SELECT (SELECT count(*) FROM trades WHERE market_id = 900) = 2,
+            SELECT (SELECT count(*) FROM trades WHERE market_id = 900) = 6,
                    (SELECT count(*) FROM reservations r JOIN orders o ON o.id = r.order_id
-                    WHERE o.market_id = 900) = 4,
+                    WHERE o.market_id = 900) = 10,
                    NOT EXISTS (
                      SELECT FROM reservations r JOIN orders o ON o.id = r.order_id
                      WHERE o.market_id = 900 AND r.status = 'ACTIVE'
                    ),
-                   (SELECT balance FROM accounts WHERE user_id = $1 AND asset_id = 901) = 8,
-                   (SELECT balance FROM accounts WHERE user_id = $2 AND asset_id = 901) = 2
+                   (SELECT balance FROM accounts WHERE user_id = $1 AND asset_id = 901) = 6.4,
+                   (SELECT balance FROM accounts WHERE user_id = $2 AND asset_id = 901) = 3.6,
+                   (SELECT balance FROM accounts WHERE user_id = $1 AND asset_id = 900) = 0.035,
+                   (SELECT balance FROM accounts WHERE user_id = $2 AND asset_id = 900) = 0
         )sql",
             pqxx::params{buyerId, sellerId}
         );

@@ -37,8 +37,8 @@ namespace exchange::oms {
                 std::optional<Amount> budget;
         };
 
-        // Пустой результат означает, что предыдущая команда осталась незавершённой.
-        using Preparation = std::optional<std::expected<PreparedOrder, PlacementError>>;
+        struct PendingOrder {};
+        using Preparation = std::variant<PreparedOrder, PlacementError, PendingOrder>;
 
         Preparation prepare(Transaction& tx, const PlaceOrder& command) {
             const OrderRepository orders;
@@ -48,22 +48,22 @@ namespace exchange::oms {
                 validateOrderAdmission(command, market->status, market->rules);
             }
             catch (const std::out_of_range&) {
-                return std::unexpected(PlacementError::MarketNotFound);
+                return PlacementError::MarketNotFound;
             }
             catch (const std::logic_error&) {
-                return std::unexpected(PlacementError::InvalidOrder);
+                return PlacementError::InvalidOrder;
             }
             catch (const std::overflow_error&) {
-                return std::unexpected(PlacementError::InvalidOrder);
+                return PlacementError::InvalidOrder;
             }
 
             if (orders.findPending(tx, command.marketId)) {
-                return std::nullopt;
+                return PendingOrder{};
             }
 
             auto accepted = AdmissionService::accept(tx, command);
             if (!accepted) {
-                return std::unexpected(PlacementError::InsufficientFunds);
+                return PlacementError::InsufficientFunds;
             }
 
             PreparedOrder prepared{std::move(accepted->order), market->rules, {}, std::nullopt};
@@ -122,6 +122,24 @@ namespace exchange::oms {
                     }
                 }
 
+                matching::MarketOrder marketOrder() const {
+                    const auto& order = prepared.order;
+                    return {order.id, order.userId, order.side, order.remaining(), prepared.budget};
+                }
+
+                void applyCommitted(const matching::Fill& fill, Order taker) {
+                    if (prepared.order.type == OrderType::Limit) {
+                        auto limit = restingOrder(prepared.order);
+                        prepared.book.applyCommitted(limit, fill);
+                    }
+                    else {
+                        auto market = marketOrder();
+                        prepared.book.applyCommitted(market, fill, prepared.rules);
+                        prepared.budget = market.budget;
+                    }
+                    prepared.order = std::move(taker);
+                }
+
                 void step() {
                     const auto& order = prepared.order;
                     if (!order.progress.matchingPending) {
@@ -129,16 +147,10 @@ namespace exchange::oms {
                         return;
                     }
 
-                    matching::Decision decision = order.type == OrderType::Limit
-                                                      ? prepared.book.planLimit(restingOrder(order))
-                                                      : prepared.book.planMarket(
-                                                            {order.id,
-                                                             order.userId,
-                                                             order.side,
-                                                             order.remaining(),
-                                                             prepared.budget},
-                                                            prepared.rules
-                                                        );
+                    const auto decision =
+                        order.type == OrderType::Limit
+                            ? prepared.book.planLimit(restingOrder(order))
+                            : prepared.book.planMarket(marketOrder(), prepared.rules);
                     if (const auto* fill = std::get_if<matching::Fill>(&decision)) {
                         settle(*fill);
                         return;
@@ -171,15 +183,7 @@ namespace exchange::oms {
                             }
 
                             try {
-                                auto& state = self->prepared;
-                                state.book.cancel(fill.maker);
-                                if (settled->maker.isActive()) {
-                                    state.book.add(restingOrder(settled->maker));
-                                }
-                                if (state.budget) {
-                                    *state.budget -= fill.amount;
-                                }
-                                state.order = std::move(settled->taker);
+                                self->applyCommitted(fill, std::move(settled->taker));
                                 self->advance();
                             }
                             catch (...) {
@@ -208,12 +212,12 @@ namespace exchange::oms {
                             finish(prepared.error());
                             return;
                         }
-                        if (!*prepared) {
+                        if (std::holds_alternative<PendingOrder>(*prepared)) {
                             finish(Status::CommitUnknown);
                             return;
                         }
-                        if (!**prepared) {
-                            result->emplace(std::unexpected((**prepared).error()));
+                        if (const auto* error = std::get_if<PlacementError>(&*prepared)) {
+                            result->emplace(std::unexpected(*error));
                             finish(Status::OK);
                             return;
                         }
@@ -223,7 +227,7 @@ namespace exchange::oms {
                                 db,
                                 finish,
                                 result,
-                                std::move(***prepared)
+                                std::get<PreparedOrder>(std::move(*prepared))
                             );
                             execution->advance();
                         }
