@@ -70,6 +70,7 @@ namespace exchange::server::http {
                 "Content-Type",
                 "X-Correlation-Id",
                 "Authorization",
+                "Idempotency-Key",
                 "X-CSRF-Protection"
             };
             auto response = drogon::HttpResponse::newOptionsResponse(

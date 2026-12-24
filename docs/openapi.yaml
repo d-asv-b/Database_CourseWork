@@ -952,6 +952,101 @@ paths:
           $ref: '#/components/responses/DatabaseError'
         '500':
           $ref: '#/components/responses/DatabaseError'
+  /transfers:
+    post:
+      summary: Виртуальное пополнение или снятие
+      operationId: createTransfer
+      security:
+        - bearerAuth: []
+      description: >-
+        Ключ действует в пределах пользовательского счёта актива. После тайм-аута,
+        потери ответа или COMMIT_UNKNOWN повторите исходное тело с тем же ключом.
+        Ранее отклонённый перевод возвращает тот же отказ даже после изменения баланса.
+      parameters:
+        - in: header
+          name: Idempotency-Key
+          required: true
+          schema:
+            type: string
+            pattern: '^[A-Za-z0-9._:-]{1,64}$'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [asset_id, direction, amount]
+              properties:
+                asset_id:
+                  $ref: '#/components/schemas/BigInt'
+                direction:
+                  type: string
+                  enum: [DEPOSIT, WITHDRAW]
+                amount:
+                  $ref: '#/components/schemas/Decimal'
+      responses:
+        '201':
+          description: Проведённый перевод или его сохранённый результат
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Transfer'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/TransferError'
+        '404':
+          $ref: '#/components/responses/TransferError'
+        '409':
+          $ref: '#/components/responses/TransferError'
+        '415':
+          $ref: '#/components/responses/TransferError'
+        '422':
+          $ref: '#/components/responses/TransferError'
+        '500':
+          $ref: '#/components/responses/DatabaseError'
+        '503':
+          $ref: '#/components/responses/DatabaseError'
+        '504':
+          $ref: '#/components/responses/DatabaseError'
+    get:
+      summary: История переводов текущего пользователя
+      operationId: listTransfers
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: query
+          name: before
+          description: Курсор next_before из предыдущей страницы.
+          schema:
+            $ref: '#/components/schemas/BigInt'
+      responses:
+        '200':
+          description: До 100 завершённых или отклонённых переводов по убыванию ID
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_before]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Transfer'
+                  next_before:
+                    type: string
+                    nullable: true
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/TransferError'
+        '500':
+          $ref: '#/components/responses/DatabaseError'
+        '503':
+          $ref: '#/components/responses/DatabaseError'
+        '504':
+          $ref: '#/components/responses/DatabaseError'
 components:
   securitySchemes:
     bearerAuth:
@@ -962,6 +1057,33 @@ components:
       in: cookie
       name: refresh_token
   schemas:
+    Transfer:
+      type: object
+      required: [id, account_id, asset_id, direction, amount, request_key, status, created_at, completed_at]
+      properties:
+        id:
+          $ref: '#/components/schemas/BigInt'
+        account_id:
+          $ref: '#/components/schemas/BigInt'
+        asset_id:
+          $ref: '#/components/schemas/BigInt'
+        amount:
+          $ref: '#/components/schemas/Decimal'
+        direction:
+          type: string
+          enum: [DEPOSIT, WITHDRAW]
+        request_key:
+          type: string
+        status:
+          type: string
+          enum: [COMPLETED, REJECTED]
+        created_at:
+          $ref: '#/components/schemas/Timestamp'
+        completed_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: UTC для проведённого перевода, null для отклонённого.
     AssetDetails:
       type: object
       additionalProperties: false
@@ -1144,6 +1266,14 @@ components:
       schema:
         $ref: '#/components/schemas/CorrelationId'
   responses:
+    TransferError:
+      description: >-
+        Ошибка доступа, неизвестный актив, несовпадение тела для существующего ключа,
+        неподдерживаемый тип содержимого или отклонённый перевод.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
     DatabaseError:
       description: Внутренняя ошибка, недоступность БД или тайм-аут.
       headers:
