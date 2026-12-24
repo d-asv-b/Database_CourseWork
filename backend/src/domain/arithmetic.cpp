@@ -111,6 +111,13 @@ namespace exchange::types {
         }
     }
 
+    void MarketRules::validateFillQuantity(const Quantity& quantity) const {
+        if (!quantity.value().isPositive() ||
+            !quantity.value().isMultipleOf(_quantityStep.value())) {
+            throw std::invalid_argument("Fill quantity must be positive and on step");
+        }
+    }
+
     void MarketRules::validateBudget(const Amount& budget) const {
         if (
             !budget.value().isPositive() ||
