@@ -73,6 +73,8 @@ add_library(exchange_transfers
 target_link_libraries(exchange_transfers PUBLIC exchange_accounts exchange_ledger PRIVATE spdlog::spdlog)
 
 add_library(exchange_simulation
+    src/simulation/controller.cpp
+    src/db/simulation_repository.cpp
     src/simulation/generator.cpp
     src/simulation/simulator.cpp
 )
@@ -108,6 +110,7 @@ target_link_libraries(exchange_identity
 add_executable(exchange_backend
     src/api/accounts.cpp
     src/api/orders.cpp
+    src/api/simulation.cpp
     src/main.cpp
 
     src/app/app.cpp
@@ -136,7 +139,7 @@ add_executable(exchange_backend
 target_link_libraries(exchange_backend PRIVATE spdlog::spdlog)
 target_link_libraries(exchange_backend PRIVATE Drogon::Drogon)
 target_link_libraries(exchange_backend PRIVATE exchange_conversions)
-target_link_libraries(exchange_backend PRIVATE exchange_identity exchange_catalog exchange_accounts exchange_transfers exchange_orders exchange_market_queue)
+target_link_libraries(exchange_backend PRIVATE exchange_simulation exchange_identity exchange_catalog exchange_accounts exchange_transfers exchange_orders exchange_market_queue)
 
 include(CTest)
 if(BUILD_TESTING)
@@ -221,6 +224,7 @@ if(BUILD_TESTING)
     add_executable(identity_tests
         src/api/accounts.cpp
         src/api/orders.cpp
+        src/api/simulation.cpp
         tests/integration/accounts.cpp
         tests/unit/registration.cpp
         tests/unit/password_hasher.cpp
@@ -245,7 +249,7 @@ if(BUILD_TESTING)
         src/app/config.cpp
     )
     target_link_libraries(identity_tests PRIVATE
-        exchange_identity exchange_catalog exchange_accounts exchange_transfers exchange_orders exchange_market_queue Drogon::Drogon unofficial-sodium::sodium spdlog::spdlog Catch2::Catch2WithMain
+        exchange_simulation exchange_identity exchange_catalog exchange_accounts exchange_transfers exchange_orders exchange_market_queue Drogon::Drogon unofficial-sodium::sodium spdlog::spdlog Catch2::Catch2WithMain
     )
     target_compile_definitions(identity_tests PRIVATE
         MIGRATIONS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../database/migrations"

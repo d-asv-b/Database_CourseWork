@@ -6,6 +6,7 @@
 #include "api/market_data.hpp"
 #include "api/orders.hpp"
 #include "api/registration.hpp"
+#include "api/simulation.hpp"
 #include "api/transfers.hpp"
 #include "config.hpp"
 #include "oms/recovery.hpp"
@@ -22,6 +23,7 @@ namespace exchange::app {
           _writer(config.database),
           _db(config.database, config.execution.worker_threads, &_writer),
           _marketQueue(config.execution.market_queue_size, config.execution.market_queue_timeout),
+          _simulation(_db, _marketQueue),
           _demo(_db),
           _catalog(_db, _catalogRepository, _marketQueue),
           _identityRepository(_db),
@@ -41,6 +43,7 @@ namespace exchange::app {
     App::~App() {
         // Колбэк БД может запустить проверку пароля. После disconnect новые запросы
         // к БД получат отказ, пока сервисы ещё живы.
+        _simulation.shutdown();
         _marketQueue.stop();
         _marketQueue.waitIdle();
         _db.disconnect();
@@ -54,6 +57,7 @@ namespace exchange::app {
         spdlog::info("Database connection established.");
 
         oms::recoverMarkets(_db, _marketQueue);
+        _simulation.initialize();
 
         spdlog::info("Initializing API...");
         _api.initialize();
@@ -62,6 +66,7 @@ namespace exchange::app {
         server::registerIdentityRoute(_registration);
         server::registerAccountRoute(_db, _sessions);
         server::registerTransferRoutes(_db, _sessions);
+        server::registerSimulationRoutes(_simulation, _sessions);
         server::registerOrderRoutes(_db, _marketQueue, _sessions);
         server::registerAuthenticationRoutes(
             _authentication,

@@ -1,3 +1,4 @@
+#include "simulation/controller.hpp"
 #include "simulation/simulator.hpp"
 
 #include "db/database.hpp"
@@ -5,7 +6,11 @@
 #include "order_fixture.hpp"
 
 #include <chrono>
+#include <expected>
+#include <future>
+#include <memory>
 #include <stop_token>
+#include <thread>
 #include <utility>
 #include <variant>
 
@@ -142,4 +147,74 @@ TEST_CASE(
         return tx.exec(verify).one_row()[0].as<bool>();
     }));
     queue.stop();
+}
+
+TEST_CASE(
+    "Stopping drains the accepted bot order and restart requires explicit resume",
+    "[integration][postgres][simulation]"
+) {
+    Fixture fixture;
+    seedVenue(fixture);
+    fixture.run([](Transaction& tx) {
+        constexpr auto market =
+            "INSERT INTO simulation_markets (market_id, reference_price) VALUES (101, 100)";
+        constexpr auto bot = R"sql(
+            INSERT INTO simulation_bots (user_id, market_id, strategy, buy_weight)
+            VALUES (101, 101, 'MAKER', 0)
+        )sql";
+        constexpr auto account = R"sql(
+            INSERT INTO accounts (user_id, asset_id, account_type, balance)
+            VALUES (101, 101, 'USER', 1)
+        )sql";
+        constexpr auto interval = "UPDATE simulation_control SET interval_ms = 100";
+        tx.exec(market);
+        tx.exec(bot);
+        tx.exec(account);
+        tx.exec(interval);
+        return true;
+    });
+    const auto config = fixture.scopedConfig();
+    database::Database db(config, 2);
+    db.connect();
+    oms::MarketQueue queue(8, 5s);
+    const auto submit = [](Controller& controller, Command command) {
+        auto reply = std::make_shared<std::promise<std::expected<State, Error>>>();
+        auto future = reply->get_future();
+        controller.submit(command, [reply](auto result) { reply->set_value(result); });
+        return future;
+    };
+    const auto orders = [&] {
+        return fixture.run([](Transaction& tx) {
+            constexpr auto count = "SELECT COUNT(*) FROM orders WHERE user_id = 101";
+            return tx.exec(count).one_row()[0].as<int>();
+        });
+    };
+    {
+        Controller first(db, queue);
+        first.initialize();
+        REQUIRE(submit(first, Command::Start).get().value() == State::Running);
+        first.shutdown();
+    }
+    Controller restarted(db, queue);
+    restarted.initialize();
+    REQUIRE(submit(restarted, Command::State).get().value() == State::Paused);
+    const auto before = orders();
+    std::this_thread::sleep_for(250ms);
+    REQUIRE(orders() == before);
+
+    pqxx::connection connection(config.connection_string);
+    pqxx::work blocker(connection);
+    const auto lock = "SELECT id FROM " + blocker.quote_name(config.schema) +
+                      ".accounts WHERE user_id = 101 FOR UPDATE";
+    blocker.exec(lock).one_row();
+    REQUIRE(submit(restarted, Command::Resume).get().value() == State::Running);
+    constexpr auto pid = "SELECT pg_backend_pid()";
+    REQUIRE(fixture.waitsFor(blocker.exec(pid).one_row()[0].as<int>()));
+    auto stopped = submit(restarted, Command::Stop);
+    CHECK(stopped.wait_for(50ms) == std::future_status::timeout);
+    blocker.commit();
+    REQUIRE(stopped.get().value() == State::Stopped);
+    CHECK(orders() == before + 1);
+    std::this_thread::sleep_for(250ms);
+    CHECK(orders() == before + 1);
 }

@@ -14,6 +14,7 @@
 #include "config.hpp"
 #include "db/writer_lease.hpp"
 #include "oms/market_queue.hpp"
+#include "simulation/controller.hpp"
 
 #include <memory>
 
@@ -24,6 +25,7 @@ namespace exchange::app {
             database::WriterLease _writer;
             database::Database _db;
             oms::MarketQueue _marketQueue;
+            simulation::Controller _simulation;
             database::DemoRepository _demo;
             database::CatalogRepository _catalogRepository;
             catalog::CatalogService _catalog;
