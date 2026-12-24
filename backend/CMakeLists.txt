@@ -71,6 +71,15 @@ add_library(exchange_transfers
 )
 target_link_libraries(exchange_transfers PUBLIC exchange_accounts exchange_ledger PRIVATE spdlog::spdlog)
 
+add_library(exchange_simulation
+    src/simulation/generator.cpp
+    src/simulation/simulator.cpp
+)
+target_link_libraries(exchange_simulation
+    PUBLIC exchange_orders
+    PRIVATE exchange_database exchange_market_queue exchange_transfers spdlog::spdlog
+)
+
 add_library(exchange_catalog
     src/catalog/catalog_service.cpp
     src/db/catalog_repository.cpp
@@ -179,6 +188,19 @@ if(BUILD_TESTING)
         MIGRATIONS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../database/migrations"
     )
     catch_discover_tests(transfer_tests ADD_TAGS_AS_LABELS PROPERTIES TIMEOUT 30)
+
+    add_executable(simulation_tests
+        tests/unit/simulation.cpp
+        tests/integration/simulation.cpp
+        src/app/config.cpp
+    )
+    target_link_libraries(simulation_tests PRIVATE
+        exchange_simulation exchange_database exchange_market_queue Catch2::Catch2WithMain
+    )
+    target_compile_definitions(simulation_tests PRIVATE
+        MIGRATIONS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../database/migrations"
+    )
+    catch_discover_tests(simulation_tests ADD_TAGS_AS_LABELS PROPERTIES TIMEOUT 30)
 
     add_executable(order_repository_tests
         tests/integration/order_repository.cpp
