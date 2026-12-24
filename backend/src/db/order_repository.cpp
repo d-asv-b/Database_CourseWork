@@ -288,17 +288,22 @@ namespace exchange::database {
         return saveProgress(tx, id, lockOrder(tx, marketId, id).afterRest());
     }
 
-    oms::Order OrderRepository::cancel(
+    std::expected<oms::Order, oms::CancelError> OrderRepository::cancel(
         Transaction& tx,
         types::MarketId marketId,
         types::OrderId id,
         types::UserId owner
     ) const {
         (void)lockMarket(tx, marketId);
+
         const auto order = lockOrder(tx, marketId, id);
         if (owner != order.userId) {
-            throw std::domain_error("Order belongs to another user");
+            return std::unexpected(oms::CancelError::NotOwner);
         }
+        if (!order.isActive()) {
+            return std::unexpected(oms::CancelError::InvalidOrderState);
+        }
+
         return saveProgress(tx, id, order.afterCancel());
     }
 

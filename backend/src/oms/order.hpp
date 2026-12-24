@@ -25,6 +25,8 @@ namespace exchange::oms {
         const types::MarketRules& rules
     );
 
+    enum class CancelError { NotOwner, InvalidOrderState };
+
     struct OrderProgress {
             types::OrderStatus status;
             types::Quantity filledQuantity;

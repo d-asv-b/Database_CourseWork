@@ -133,6 +133,24 @@ namespace {
                 }
             }
 
+            // Проверяем результат, который получает вызывающий код после завершения транзакции.
+            template <typename Query> auto runResult(Query query) {
+                using Value = std::invoke_result_t<Query&, database::Transaction&>;
+                using Result = std::expected<Value, database::Status>;
+                auto promise = std::make_shared<std::promise<Result>>();
+                auto future = promise->get_future();
+                _db.query(
+                    [schema = _schema,
+                     query = std::move(query)](database::Transaction& tx) mutable {
+                        tx.exec("SET LOCAL search_path TO " + schema);
+                        return query(tx);
+                    },
+                    [promise](Result result) { promise->set_value(std::move(result)); }
+                );
+                REQUIRE(future.wait_for(5s) == std::future_status::ready);
+                return future.get();
+            }
+
             template <typename Query> auto start(Query query) {
                 using Value = std::invoke_result_t<Query&, database::Transaction&>;
                 auto promise = std::make_shared<std::promise<Value>>();
@@ -255,12 +273,6 @@ TEST_CASE("Repository moves an order through matching, resting and terminal stat
         fixture.run([&](Transaction& tx) { return fixture.orders.create(tx, marketBuy()); }),
         pqxx::unique_violation
     );
-    CHECK_THROWS_AS(
-        fixture.run([&](Transaction& tx) {
-            return fixture.orders.cancel(tx, activeMarket, maker.id, buyer);
-        }),
-        std::domain_error
-    );
 
     const auto fill = [&](OrderId id, std::string_view amount) {
         return fixture.run([&](Transaction& tx) {
@@ -315,7 +327,7 @@ TEST_CASE("Repository moves an order through matching, resting and terminal stat
 
     const auto canceled = fixture.run([&](Transaction& tx) {
         (void)fixture.orders.applyFill(tx, activeMarket, taker.id, quantity("0.009"));
-        return fixture.orders.cancel(tx, activeMarket, taker.id, buyer);
+        return fixture.orders.cancelByOms(tx, activeMarket, taker.id);
     });
     CHECK(canceled.progress.status == OrderStatus::Canceled);
     CHECK(canceled.progress.filledQuantity == quantity("0.009"));
@@ -344,6 +356,41 @@ TEST_CASE("Repository moves an order through matching, resting and terminal stat
         CHECK(fetched->progress.filledQuantity == terminal.progress.filledQuantity);
         CHECK(fetched->updatedAt == terminal.updatedAt);
     }
+}
+
+TEST_CASE(
+    "Cancellation returns distinct owner and state errors through Database::query",
+    "[postgres]"
+) {
+    Fixture fixture;
+    using database::Transaction;
+    const auto order =
+        fixture.run([&](Transaction& tx) { return fixture.orders.create(tx, limit()); });
+
+    const auto cancel = [&](UserId owner) {
+        auto result = fixture.runResult([&, owner](Transaction& tx) {
+            return fixture.orders.cancel(tx, activeMarket, order.id, owner);
+        });
+        REQUIRE(result.has_value());
+        return std::move(*result);
+    };
+
+    const auto foreign = cancel(buyer);
+    REQUIRE_FALSE(foreign);
+    CHECK(foreign.error() == oms::CancelError::NotOwner);
+
+    const auto accepted = cancel(seller);
+    REQUIRE(accepted);
+    CHECK(accepted->progress.status == OrderStatus::Canceled);
+
+    const auto repeated = cancel(seller);
+    REQUIRE_FALSE(repeated);
+    CHECK(repeated.error() == oms::CancelError::InvalidOrderState);
+    const auto stored =
+        fixture.run([&](Transaction& tx) { return fixture.orders.find(tx, order.id); });
+    REQUIRE(stored);
+    CHECK(stored->progress.status == OrderStatus::Canceled);
+    CHECK(stored->updatedAt == accepted->updatedAt);
 }
 
 TEST_CASE("A complete MARKET SELL fill closes an OPEN order", "[postgres]") {

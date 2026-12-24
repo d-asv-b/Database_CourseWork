@@ -4,6 +4,7 @@
 
 #include <array>
 #include <cstdint>
+#include <expected>
 #include <optional>
 #include <vector>
 
@@ -79,8 +80,9 @@ namespace exchange::database {
             ) const;
 
             // Владелец берётся из аутентифицированного контекста.
+            // Проверить результат до изменения резервов. CancelError не откатывает транзакцию.
             [[nodiscard]]
-            oms::Order cancel(
+            std::expected<oms::Order, oms::CancelError> cancel(
                 Transaction& tx,
                 types::MarketId marketId,
                 types::OrderId id,
