@@ -117,6 +117,10 @@ namespace exchange::database {
         return read(tx.exec(query, pqxx::params{account, order, amount}));
     }
 
+    Reservation ReservationRepository::readForOrder(Transaction& tx, OrderId order) {
+        return read(tx.exec("SELECT * FROM reservations WHERE order_id = $1", pqxx::params{order}));
+    }
+
     Reservation ReservationRepository::lock(Transaction& tx, OrderId order) {
         static constexpr auto query = "SELECT * FROM reservations WHERE order_id = $1 FOR UPDATE";
         return read(tx.exec(query, pqxx::params{order}));

@@ -10,6 +10,7 @@
 
 namespace exchange::oms {
     class AdmissionService;
+    class SettlementService;
 }
 
 namespace exchange::database {
@@ -32,6 +33,29 @@ namespace exchange::database {
     class OrderRepository {
         private:
             friend class oms::AdmissionService;
+            friend class oms::SettlementService;
+
+            // Вызывающий код уже заблокировал рынок и проверил его статус.
+            static std::array<oms::Order, 2> lockActiveOrders(
+                Transaction& tx,
+                types::MarketId marketId,
+                types::OrderId first,
+                types::OrderId second
+            );
+            static oms::Order saveProgress(
+                Transaction& tx,
+                types::OrderId id,
+                const oms::OrderProgress& progress
+            );
+            static types::TradeId insertTrade(
+                Transaction& tx,
+                types::MarketId marketId,
+                types::OrderId buy,
+                types::OrderId sell,
+                const types::Price& price,
+                const types::Quantity& quantity
+            );
+
             // После lockMarket и проверки приёма в той же транзакции.
             oms::Order insertAccepted(Transaction& tx, const oms::PlaceOrder& command) const;
 

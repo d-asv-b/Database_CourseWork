@@ -43,6 +43,10 @@ namespace exchange::database {
             );
 
         public:
+            // OMS держит блокировку ордера. Ledger блокирует резерв после счетов.
+            [[nodiscard]]
+            static Reservation readForOrder(Transaction& tx, types::OrderId order);
+
             // OMS предварительно блокирует рынок, ордера и счета по возрастанию ID.
             [[nodiscard]]
             static Reservation lock(Transaction& tx, types::OrderId order);

@@ -85,55 +85,77 @@ namespace exchange::database {
             return readOrder(result.one_row_ref());
         }
 
-        oms::Order
-        saveProgress(Transaction& tx, types::OrderId id, const oms::OrderProgress& progress) {
-            const auto result = tx.exec(
-                R"sql(
-                    UPDATE orders
-                    SET
-                        status = $2,
-                        filled_quantity = $3,
-                        matching_pending = $4,
-                        updated_at = GREATEST(clock_timestamp(), created_at, updated_at)
-                    WHERE id = $1 AND status IN ('OPEN', 'PARTIALLY_FILLED')
-                    RETURNING *
-                )sql",
-                pqxx::params{id, progress.status, progress.filledQuantity, progress.matchingPending}
-            );
-            if (result.empty()) {
-                throw std::logic_error("Failed to update a locked active order");
-            }
-            return readOrder(result.one_row_ref());
-        }
-
-        std::array<oms::Order, 2> lockActiveOrders(
-            Transaction& tx,
-            types::MarketId marketId,
-            types::OrderId first,
-            types::OrderId second
-        ) {
-            if (first == second) {
-                throw std::invalid_argument("Matching requires two distinct orders");
-            }
-            const auto result = tx.exec(
-                "SELECT * FROM orders WHERE market_id = $1 AND id IN ($2, $3) ORDER BY id FOR UPDATE",
-                pqxx::params{marketId, first, second}
-            );
-            if (result.size() != 2) {
-                throw std::out_of_range("Both orders must belong to the market");
-            }
-            std::array orders{readOrder(result[0]), readOrder(result[1])};
-            if (!orders[0].isActive() || !orders[1].isActive()) {
-                throw std::domain_error("Matching requires two active orders");
-            }
-            return orders;
-        }
-
         void requireActiveMarket(const OrderMarket& market) {
             if (market.status != types::MarketStatus::Active) {
                 throw std::domain_error("Market is inactive");
             }
         }
+    }
+
+    oms::Order OrderRepository::saveProgress(
+        Transaction& tx,
+        types::OrderId id,
+        const oms::OrderProgress& progress
+    ) {
+        const auto result = tx.exec(
+            R"sql(
+                UPDATE orders
+                SET
+                    status = $2,
+                    filled_quantity = $3,
+                    matching_pending = $4,
+                    updated_at = GREATEST(clock_timestamp(), created_at, updated_at)
+                WHERE id = $1 AND status IN ('OPEN', 'PARTIALLY_FILLED')
+                RETURNING *
+            )sql",
+            pqxx::params{id, progress.status, progress.filledQuantity, progress.matchingPending}
+        );
+        if (result.empty()) {
+            throw std::logic_error("Failed to update a locked active order");
+        }
+        return readOrder(result.one_row_ref());
+    }
+
+    std::array<oms::Order, 2> OrderRepository::lockActiveOrders(
+        Transaction& tx,
+        types::MarketId marketId,
+        types::OrderId first,
+        types::OrderId second
+    ) {
+        if (first == second) {
+            throw std::invalid_argument("Matching requires two distinct orders");
+        }
+        const auto result = tx.exec(
+            "SELECT * FROM orders WHERE market_id = $1 AND id IN ($2, $3) ORDER BY id FOR UPDATE",
+            pqxx::params{marketId, first, second}
+        );
+        if (result.size() != 2) {
+            throw std::out_of_range("Both orders must belong to the market");
+        }
+        std::array orders{readOrder(result[0]), readOrder(result[1])};
+        if (!orders[0].isActive() || !orders[1].isActive()) {
+            throw std::domain_error("Matching requires two active orders");
+        }
+        return orders;
+    }
+
+    types::TradeId OrderRepository::insertTrade(
+        Transaction& tx,
+        types::MarketId marketId,
+        types::OrderId buy,
+        types::OrderId sell,
+        const types::Price& price,
+        const types::Quantity& quantity
+    ) {
+        const auto result = tx.exec(
+            R"sql(
+                INSERT INTO trades (market_id, buy_order_id, sell_order_id, price, quantity, executed_at)
+                VALUES ($1, $2, $3, $4, $5, clock_timestamp())
+                RETURNING id
+            )sql",
+            pqxx::params{marketId, buy, sell, price, quantity}
+        );
+        return result.one_row()[0].as<types::TradeId>();
     }
 
     OrderMarket OrderRepository::lockMarket(Transaction& tx, types::MarketId id) const {
