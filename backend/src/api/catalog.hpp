@@ -9,6 +9,8 @@ namespace exchange::identity {
 }
 
 namespace exchange::server {
-    void
-    registerCatalogRoutes(catalog::CatalogService& service, identity::SessionService& sessions);
+    void registerCatalogRoutes(
+        catalog::CatalogService& service,
+        identity::SessionService& sessions
+    );
 }

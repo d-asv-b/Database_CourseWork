@@ -62,8 +62,10 @@ namespace {
             std::string_view userId{};
     };
 
-    drogon::HttpResponsePtr
-    send(const drogon::HttpClientPtr& client, const drogon::HttpRequestPtr& request) {
+    drogon::HttpResponsePtr send(
+        const drogon::HttpClientPtr& client,
+        const drogon::HttpRequestPtr& request
+    ) {
         INFO(request->methodString() << " " << request->path());
         const auto [result, response] = client->sendRequest(request, 5);
         REQUIRE(result == drogon::ReqResult::Ok);

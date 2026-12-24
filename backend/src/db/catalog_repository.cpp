@@ -9,10 +9,7 @@ namespace exchange::database {
             return {
                 row["id"].as<types::AssetId>(),
                 row["symbol"].as<std::string>(),
-                {
-                    row["name"].as<std::string>(),
-                    row["decimals"].as<std::int16_t>()
-                }
+                {row["name"].as<std::string>(), row["decimals"].as<std::int16_t>()}
             };
         }
 
@@ -21,11 +18,9 @@ namespace exchange::database {
                 row["id"].as<types::MarketId>(),
                 row["base_asset_id"].as<types::AssetId>(),
                 row["quote_asset_id"].as<types::AssetId>(),
-                {
-                    row["tick_size"].as<types::Price>(),
-                    row["quantity_step"].as<types::Quantity>(),
-                    row["min_quantity"].as<types::Quantity>()
-                },
+                {row["tick_size"].as<types::Price>(),
+                 row["quantity_step"].as<types::Quantity>(),
+                 row["min_quantity"].as<types::Quantity>()},
                 row["status"].as<types::MarketStatus>()
             };
         }
@@ -42,8 +37,10 @@ namespace exchange::database {
         }
     }
 
-    std::vector<catalog::Asset>
-    CatalogRepository::listAssets(Transaction& tx, std::optional<types::AssetId> after) const {
+    std::vector<catalog::Asset> CatalogRepository::listAssets(
+        Transaction& tx,
+        std::optional<types::AssetId> after
+    ) const {
         return readRows(
             tx.exec(
                 "SELECT * FROM assets WHERE $1::bigint IS NULL OR id > $1 ORDER BY id LIMIT $2",
@@ -53,8 +50,10 @@ namespace exchange::database {
         );
     }
 
-    std::vector<catalog::Market>
-    CatalogRepository::listMarkets(Transaction& tx, std::optional<types::MarketId> after) const {
+    std::vector<catalog::Market> CatalogRepository::listMarkets(
+        Transaction& tx,
+        std::optional<types::MarketId> after
+    ) const {
         return readRows(
             tx.exec(
                 "SELECT * FROM markets WHERE $1::bigint IS NULL OR id > $1 ORDER BY id LIMIT $2",
@@ -78,8 +77,10 @@ namespace exchange::database {
         );
     }
 
-    std::optional<catalog::Asset>
-    CatalogRepository::lockAsset(Transaction& tx, types::AssetId id) const {
+    std::optional<catalog::Asset> CatalogRepository::lockAsset(
+        Transaction& tx,
+        types::AssetId id
+    ) const {
         const auto rows =
             tx.exec("SELECT * FROM assets WHERE id = $1 FOR UPDATE", pqxx::params{id});
         if (rows.empty()) {
@@ -90,27 +91,27 @@ namespace exchange::database {
     }
 
     bool CatalogRepository::assetInUse(Transaction& tx, types::AssetId id) const {
-        return tx
-            .exec(
-                R"sql(
+        const auto result = tx.exec(
+            R"sql(
                 SELECT EXISTS (SELECT 1 FROM accounts WHERE asset_id = $1) OR
                     EXISTS (SELECT 1 FROM markets WHERE base_asset_id = $1 OR quote_asset_id = $1)
             )sql",
-                pqxx::params{id}
-            )
-            .one_row_ref()[0]
-            .as<bool>();
+            pqxx::params{id}
+        );
+
+        return result.one_row_ref()[0].as<bool>();
     }
 
-    catalog::Asset
-    CatalogRepository::insertAsset(Transaction& tx, const catalog::NewAsset& input) const {
-        return readAsset(
-            tx.exec(
-                  "INSERT INTO assets (symbol, name, decimals) VALUES ($1, $2, $3) RETURNING *",
-                  pqxx::params{input.symbol, input.details.name, input.details.decimals}
-            )
-                .one_row_ref()
+    catalog::Asset CatalogRepository::insertAsset(
+        Transaction& tx,
+        const catalog::NewAsset& input
+    ) const {
+        const auto result = tx.exec(
+            "INSERT INTO assets (symbol, name, decimals) VALUES ($1, $2, $3) RETURNING *",
+            pqxx::params{input.symbol, input.details.name, input.details.decimals}
         );
+
+        return readAsset(result.one_row_ref());
     }
 
     catalog::Asset CatalogRepository::updateAsset(
@@ -118,16 +119,18 @@ namespace exchange::database {
         types::AssetId id,
         const catalog::AssetDetails& details
     ) const {
-        return readAsset(
-            tx.exec(
-                  "UPDATE assets SET name = $2, decimals = $3 WHERE id = $1 RETURNING *",
-                  pqxx::params{id, details.name, details.decimals}
-            ).one_row_ref()
+        const auto result = tx.exec(
+            "UPDATE assets SET name = $2, decimals = $3 WHERE id = $1 RETURNING *",
+            pqxx::params{id, details.name, details.decimals}
         );
+
+        return readAsset(result.one_row_ref());
     }
 
-    std::optional<catalog::Market>
-    CatalogRepository::lockMarket(Transaction& tx, types::MarketId id) const {
+    std::optional<catalog::Market> CatalogRepository::lockMarket(
+        Transaction& tx,
+        types::MarketId id
+    ) const {
         const auto rows =
             tx.exec("SELECT * FROM markets WHERE id = $1 FOR UPDATE", pqxx::params{id});
         if (rows.empty()) {
@@ -138,24 +141,25 @@ namespace exchange::database {
     }
 
     bool CatalogRepository::hasOpenOrders(Transaction& tx, types::MarketId id) const {
-        return tx
-            .exec(
-                R"sql(
+        const auto result = tx.exec(
+            R"sql(
                 SELECT EXISTS (
                     SELECT 1 FROM orders
                     WHERE market_id = $1 AND status IN ('OPEN', 'PARTIALLY_FILLED')
                 )
             )sql",
-                pqxx::params{id}
-            )
-            .one_row_ref()[0]
-            .as<bool>();
+            pqxx::params{id}
+        );
+
+        return result.one_row_ref()[0].as<bool>();
     }
 
-    catalog::Market
-    CatalogRepository::insertMarket(Transaction& tx, const catalog::NewMarket& input) const {
+    catalog::Market CatalogRepository::insertMarket(
+        Transaction& tx,
+        const catalog::NewMarket& input
+    ) const {
         const auto& [tickSize, quantityStep, minQuantity] = input.parameters;
-        return readMarket(tx.exec(
+        const auto result = tx.exec(
             R"sql(
                 INSERT INTO markets (
                     base_asset_id, quote_asset_id, tick_size, quantity_step, min_quantity, status
@@ -163,14 +167,10 @@ namespace exchange::database {
                 VALUES ($1, $2, $3, $4, $5, 'INACTIVE')
                 RETURNING *
             )sql",
-            pqxx::params{
-                input.baseAssetId,
-                input.quoteAssetId,
-                tickSize,
-                quantityStep,
-                minQuantity
-            }
-        ).one_row_ref());
+            pqxx::params{input.baseAssetId, input.quoteAssetId, tickSize, quantityStep, minQuantity}
+        );
+
+        return readMarket(result.one_row_ref());
     }
 
     catalog::Market CatalogRepository::updateParameters(
@@ -178,20 +178,17 @@ namespace exchange::database {
         types::MarketId id,
         const catalog::TradingParameters& parameters
     ) const {
-        return readMarket(tx.exec(
+        const auto result = tx.exec(
             R"sql(
                 UPDATE markets
                 SET tick_size = $2, quantity_step = $3, min_quantity = $4
                 WHERE id = $1
                 RETURNING *
             )sql",
-            pqxx::params{
-                id,
-                parameters.tickSize,
-                parameters.quantityStep,
-                parameters.minQuantity
-            }
-        ).one_row_ref());
+            pqxx::params{id, parameters.tickSize, parameters.quantityStep, parameters.minQuantity}
+        );
+
+        return readMarket(result.one_row_ref());
     }
 
     catalog::Market CatalogRepository::updateStatus(
@@ -199,9 +196,11 @@ namespace exchange::database {
         types::MarketId id,
         types::MarketStatus status
     ) const {
-        return readMarket(tx.exec(
+        const auto result = tx.exec(
             "UPDATE markets SET status = $2 WHERE id = $1 RETURNING *",
             pqxx::params{id, status}
-        ).one_row_ref());
+        );
+
+        return readMarket(result.one_row_ref());
     }
 }

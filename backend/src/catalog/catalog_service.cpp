@@ -78,7 +78,8 @@ namespace exchange::catalog {
     CatalogService::CatalogService(
         database::Database& db,
         const database::CatalogRepository& repository
-    ) : _db(db), _repository(repository) {}
+    )
+        : _db(db), _repository(repository) {}
 
     void CatalogService::listAssets(
         std::optional<types::AssetId> after,
@@ -120,8 +121,11 @@ namespace exchange::catalog {
         );
     }
 
-    void
-    CatalogService::updateAsset(types::AssetId id, AssetDetails details, Completion<Asset> done) {
+    void CatalogService::updateAsset(
+        types::AssetId id,
+        AssetDetails details,
+        Completion<Asset> done
+    ) {
         if (!validDetails(details)) {
             done(std::unexpected(Failure{Error::InvalidAsset}));
             return;

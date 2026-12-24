@@ -39,15 +39,22 @@ namespace exchange::catalog {
         public:
             CatalogService(database::Database& db, const database::CatalogRepository& repository);
 
-            void
-            listAssets(std::optional<types::AssetId> after, Completion<std::vector<Asset>> done);
-            void
-            listMarkets(std::optional<types::MarketId> after, Completion<std::vector<Market>> done);
+            void listAssets(
+                std::optional<types::AssetId> after,
+                Completion<std::vector<Asset>> done
+            );
+            void listMarkets(
+                std::optional<types::MarketId> after,
+                Completion<std::vector<Market>> done
+            );
             void createAsset(NewAsset input, Completion<Asset> done);
             void updateAsset(types::AssetId id, AssetDetails details, Completion<Asset> done);
             void createMarket(NewMarket input, Completion<Market> done);
-            void
-            updateMarket(types::MarketId id, TradingParameters parameters, Completion<Market> done);
+            void updateMarket(
+                types::MarketId id,
+                TradingParameters parameters,
+                Completion<Market> done
+            );
 
             // Пока очередь T04 не подключена, менять статус можно только без открытых ордеров.
             void setMarketStatus(

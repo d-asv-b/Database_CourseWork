@@ -10,14 +10,21 @@ namespace exchange::database {
 
     class CatalogRepository {
         public:
-            std::vector<catalog::Asset>
-            listAssets(Transaction& tx, std::optional<types::AssetId> after) const;
-            std::vector<catalog::Market>
-            listMarkets(Transaction& tx, std::optional<types::MarketId> after) const;
+            std::vector<catalog::Asset> listAssets(
+                Transaction& tx,
+                std::optional<types::AssetId> after
+            ) const;
+            std::vector<catalog::Market> listMarkets(
+                Transaction& tx,
+                std::optional<types::MarketId> after
+            ) const;
 
             // Блокировки активов берутся по ID и защищают точность до записи рынка.
-            std::vector<catalog::Asset>
-            lockMarketAssets(Transaction& tx, types::AssetId base, types::AssetId quote) const;
+            std::vector<catalog::Asset> lockMarketAssets(
+                Transaction& tx,
+                types::AssetId base,
+                types::AssetId quote
+            ) const;
             std::optional<catalog::Asset> lockAsset(Transaction& tx, types::AssetId id) const;
             bool assetInUse(Transaction& tx, types::AssetId id) const;
             catalog::Asset insertAsset(Transaction& tx, const catalog::NewAsset& input) const;
@@ -36,7 +43,10 @@ namespace exchange::database {
                 types::MarketId id,
                 const catalog::TradingParameters& parameters
             ) const;
-            catalog::Market
-            updateStatus(Transaction& tx, types::MarketId id, types::MarketStatus status) const;
+            catalog::Market updateStatus(
+                Transaction& tx,
+                types::MarketId id,
+                types::MarketStatus status
+            ) const;
     };
 }

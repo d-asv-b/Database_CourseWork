@@ -47,8 +47,9 @@ namespace exchange::server::dto {
         });
     }
 
-    std::expected<catalog::AssetDetails, std::string_view>
-    parseAssetDetails(const Json::Value& json) {
+    std::expected<catalog::AssetDetails, std::string_view> parseAssetDetails(
+        const Json::Value& json
+    ) {
         return parse(json, {"name", "decimals"}, assetDetails);
     }
 
@@ -66,13 +67,15 @@ namespace exchange::server::dto {
         );
     }
 
-    std::expected<catalog::TradingParameters, std::string_view>
-    parseParameters(const Json::Value& json) {
+    std::expected<catalog::TradingParameters, std::string_view> parseParameters(
+        const Json::Value& json
+    ) {
         return parse(json, {"tick_size", "quantity_step", "min_quantity"}, tradingParameters);
     }
 
-    std::expected<types::MarketStatus, std::string_view>
-    parseMarketStatus(const Json::Value& json) {
+    std::expected<types::MarketStatus, std::string_view> parseMarketStatus(
+        const Json::Value& json
+    ) {
         return parse(json, {"status"}, [](const Json::Value& body) {
             return fromJson<types::MarketStatus>(body["status"]);
         });

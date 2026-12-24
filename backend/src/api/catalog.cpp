@@ -18,8 +18,10 @@
 
 namespace exchange::server {
     namespace {
-        drogon::HttpResponsePtr
-        catalogError(const drogon::HttpRequestPtr& request, const catalog::Failure& failure) {
+        drogon::HttpResponsePtr catalogError(
+            const drogon::HttpRequestPtr& request,
+            const catalog::Failure& failure
+        ) {
             if (const auto* databaseError = std::get_if<database::Status>(&failure)) {
                 return http::database_error(request, *databaseError);
             }
@@ -287,8 +289,10 @@ namespace exchange::server {
         }
     }
 
-    void
-    registerCatalogRoutes(catalog::CatalogService& service, identity::SessionService& sessions) {
+    void registerCatalogRoutes(
+        catalog::CatalogService& service,
+        identity::SessionService& sessions
+    ) {
         using catalog::CatalogService;
         using identity::Permission;
         registerList(

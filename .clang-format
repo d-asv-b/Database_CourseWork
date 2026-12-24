@@ -38,6 +38,7 @@ AllowAllArgumentsOnNextLine: false
 AllowAllParametersOfDeclarationOnNextLine: false
 PackConstructorInitializers: NextLine
 BreakAfterAttributes: Always
+PenaltyReturnTypeOnItsOwnLine: 1000
 BreakStringLiterals: false
 
 # Сохраняем группы заголовков и авторскую разбивку комментариев.
