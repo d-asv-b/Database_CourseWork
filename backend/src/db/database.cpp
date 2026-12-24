@@ -5,7 +5,6 @@
 
 #include <chrono>
 #include <algorithm>
-#include <unordered_map>
 
 #include <spdlog/spdlog.h>
 
@@ -57,30 +56,6 @@ namespace exchange::database {
     }
 
     Database::~Database() { disconnect(); }
-
-    std::unique_ptr<pqxx::connection> openConnection(const app::DatabaseConfig& config) {
-        if (!config.connection_string.empty()) {
-            auto connection = std::make_unique<pqxx::connection>(config.connection_string);
-            pqxx::nontransaction setup(*connection);
-            setup.exec("SET statement_timeout = " + std::to_string(config.timeout.count()));
-            if (!config.schema.empty()) {
-                setup.exec("SET search_path TO " + setup.quote_name(config.schema));
-            }
-            return connection;
-        }
-
-        std::unordered_map<std::string, std::string> options{
-            {"host", config.host},
-            {"port", std::to_string(config.port)},
-            {"user", config.user},
-            {"password", config.password},
-            {"dbname", config.name},
-            {"connect_timeout", std::to_string(config.connect_timeout.count())},
-            {"options", "-c statement_timeout=" + std::to_string(config.timeout.count())}
-        };
-
-        return std::make_unique<pqxx::connection>(options);
-    }
 
     void Database::connect() {
         std::unique_lock lock(_mutex);
@@ -214,7 +189,8 @@ namespace exchange::database {
     void Database::check_ready(Completion done) {
         submit(
             [](Transaction& trx) {
-                trx.exec("SELECT 1;");
+                constexpr auto query = "SELECT 1";
+                trx.exec(query);
             },
             std::move(done)
         );

@@ -46,7 +46,17 @@ namespace exchange::oms {
                 std::function<void(Result)> done
             );
 
-            // Сверка одной сделки в ещё занимающей рынок команде.
+            // Обработка результата транзакции до освобождения рынка.
+            // При потере ответа на COMMIT сверяем сделку без повторного расчёта.
+            static void resolveCommit(
+                database::Database& db,
+                types::MarketId market,
+                matching::Fill fill,
+                Result result,
+                std::function<void(Result)> done
+            );
+
+        private:
             static std::optional<SettledTrade> confirmCommitted(
                 database::Transaction& tx,
                 types::MarketId market,

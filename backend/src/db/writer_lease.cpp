@@ -37,28 +37,27 @@ namespace exchange::database {
         if (_monitor.joinable()) {
             throw std::logic_error("Writer lease acquisition may only run once");
         }
+
         auto connection = openConnection(_config);
         {
             pqxx::work tx(*connection);
-            const auto held = tx.exec(
-                                    "SELECT pg_try_advisory_lock($1::int, $2::int)",
-                                    pqxx::params{exchangeKey, ownerKey}
-            )
-                                  .one_row_ref()[0]
-                                  .as<bool>();
+            constexpr auto acquireOwner = "SELECT pg_try_advisory_lock($1::int, $2::int)";
+            const auto result = tx.exec(acquireOwner, pqxx::params{exchangeKey, ownerKey});
+            const bool held = result.one_row_ref()[0].as<bool>();
             if (!held) {
                 throw std::runtime_error("Another backend holds the writer lease");
             }
-            // Ждём только транзакции, которые уже прошли проверку владения прежнего процесса.
-            tx.exec(
-                "SELECT pg_advisory_xact_lock($1::int, $2::int)",
-                pqxx::params{exchangeKey, fenceKey}
-            );
-            const auto identity = tx.exec(
-                                        "SELECT pid, EXTRACT(EPOCH FROM backend_start)::text "
-                                        "FROM pg_stat_activity WHERE pid = pg_backend_pid()"
-            )
-                                      .one_row();
+
+            // Ждём завершения транзакций, прошедших проверку прежнего владельца.
+            constexpr auto waitForWriters = "SELECT pg_advisory_xact_lock($1::int, $2::int)";
+            tx.exec(waitForWriters, pqxx::params{exchangeKey, fenceKey});
+
+            constexpr auto readIdentity = R"sql(
+                SELECT pid, EXTRACT(EPOCH FROM backend_start)::text
+                FROM pg_stat_activity
+                WHERE pid = pg_backend_pid()
+            )sql";
+            const auto identity = tx.exec(readIdentity).one_row();
             _pid = identity[0].as<int>();
             _backendStart = identity[1].as<std::string>();
             tx.commit();
@@ -66,38 +65,41 @@ namespace exchange::database {
 
         _active = true;
         try {
-            _monitor = std::jthread([this,
-                                     connection = std::move(connection)](std::stop_token stop) {
-                std::mutex mutex;
-                std::condition_variable_any wake;
-                std::unique_lock lock(mutex);
-                while (!stop.stop_requested() && active()) {
-                    wake.wait_for(lock, stop, std::chrono::milliseconds(250), [] { return false; });
-                    if (stop.stop_requested()) {
-                        return;
-                    }
-                    try {
-                        pqxx::nontransaction check(*connection);
-                        if (check
-                                .exec(
-                                    ownsLock,
-                                    pqxx::params{exchangeKey, ownerKey, _pid, _backendStart}
-                                )
-                                .one_row_ref()[0]
-                                .as<bool>()) {
-                            continue;
-                        }
-                    }
-                    catch (const pqxx::failure&) {
-                        // Ошибка проверки лишает процесс права отдавать новые задачи.
-                    }
-                    markLost();
-                }
-            });
+            auto run = [this, connection = std::move(connection)](std::stop_token stop) {
+                monitor(*connection, stop);
+            };
+            _monitor = std::jthread(std::move(run));
         }
         catch (...) {
             _active = false;
             throw;
+        }
+    }
+
+    void WriterLease::monitor(pqxx::connection& connection, std::stop_token stop) {
+        std::mutex mutex;
+        std::condition_variable_any wake;
+        std::unique_lock lock(mutex);
+
+        while (active()) {
+            wake.wait_for(lock, stop, std::chrono::milliseconds(250), [] { return false; });
+            if (stop.stop_requested()) {
+                return;
+            }
+
+            try {
+                pqxx::nontransaction check(connection);
+                const auto params = pqxx::params{exchangeKey, ownerKey, _pid, _backendStart};
+                const auto result = check.exec(ownsLock, params);
+                if (result.one_row_ref()[0].as<bool>()) {
+                    continue;
+                }
+            }
+            catch (const pqxx::failure&) {
+                // После ошибки проверки нельзя гарантировать владение блокировкой.
+            }
+
+            markLost();
         }
     }
 
@@ -117,17 +119,17 @@ namespace exchange::database {
         if (!active()) {
             return false;
         }
-        tx.exec(
-            "SELECT pg_advisory_xact_lock_shared($1::int, $2::int)",
-            pqxx::params{exchangeKey, fenceKey}
-        );
-        const bool held =
-            tx.exec(ownsLock, pqxx::params{exchangeKey, ownerKey, _pid, _backendStart})
-                .one_row_ref()[0]
-                .as<bool>();
+
+        constexpr auto lockShared = "SELECT pg_advisory_xact_lock_shared($1::int, $2::int)";
+        tx.exec(lockShared, pqxx::params{exchangeKey, fenceKey});
+
+        const auto params = pqxx::params{exchangeKey, ownerKey, _pid, _backendStart};
+        const auto result = tx.exec(ownsLock, params);
+        const bool held = result.one_row_ref()[0].as<bool>();
         if (!held) {
             markLost();
         }
+
         return held && active();
     }
 }

@@ -51,6 +51,51 @@ namespace exchange::oms {
 
             State(std::size_t limit, Clock::duration time) : capacity(limit), timeout(time) {}
 
+            Status enqueue(MarketId market, Start& start, Completion& done) {
+                std::lock_guard lock(mutex);
+                const auto existing = markets.find(market);
+                const bool paused = existing != markets.end() && existing->second.paused;
+                if (stopped || paused) {
+                    return Status::Unavailable;
+                }
+
+                if (outstanding >= capacity) {
+                    return Status::Overloaded;
+                }
+
+                auto& lane = markets[market];
+                const bool firstWaiting = lane.waiting.empty();
+                lane.waiting.push_back({std::move(start), std::move(done), Clock::now() + timeout});
+                ++outstanding;
+
+                if (firstWaiting) {
+                    if (!lane.running) {
+                        ready.push_back(market);
+                    }
+
+                    // Даже у занятого рынка появилась первая команда со сроком ожидания.
+                    wake.notify_one();
+                }
+
+                return Status::OK;
+            }
+
+            // Внутри одного рынка сроки возрастают в порядке постановки команд.
+            Lane* nextBlocked() {
+                Lane* next = nullptr;
+                for (auto& [market, lane] : markets) {
+                    if (!lane.running || lane.waiting.empty()) {
+                        continue;
+                    }
+
+                    if (!next || lane.waiting.front().deadline < next->waiting.front().deadline) {
+                        next = &lane;
+                    }
+                }
+
+                return next;
+            }
+
             void finish(MarketId market, Status status) {
                 std::deque<Job> rejected;
                 {
@@ -58,6 +103,7 @@ namespace exchange::oms {
                     auto lane = markets.find(market);
                     --outstanding;
                     lane->second.running = false;
+
                     if (status == Status::CommitUnknown) {
                         lane->second.paused = true;
                         rejected.swap(lane->second.waiting);
@@ -71,6 +117,7 @@ namespace exchange::oms {
                         markets.erase(lane);
                     }
                 }
+
                 for (const auto& job : rejected) {
                     notify(job.done, Status::Unavailable);
                 }
@@ -79,9 +126,30 @@ namespace exchange::oms {
             static void dispatch(const std::shared_ptr<State>& state) {
                 for (;;) {
                     std::unique_lock lock(state->mutex);
-                    state->wake.wait(lock, [&] { return state->stopped || !state->ready.empty(); });
                     if (state->stopped) {
                         return;
+                    }
+
+                    auto* blocked = state->nextBlocked();
+                    if (blocked && blocked->waiting.front().deadline <= Clock::now()) {
+                        auto expired = std::move(blocked->waiting.front());
+                        blocked->waiting.pop_front();
+                        --state->outstanding;
+                        lock.unlock();
+
+                        notify(expired.done, Status::Timeout);
+                        continue;
+                    }
+
+                    if (state->ready.empty()) {
+                        if (blocked) {
+                            const auto deadline = blocked->waiting.front().deadline;
+                            state->wake.wait_until(lock, deadline);
+                        }
+                        else {
+                            state->wake.wait(lock);
+                        }
+                        continue;
                     }
 
                     const auto market = state->ready.front();
@@ -105,6 +173,7 @@ namespace exchange::oms {
                         finish(Status::Timeout);
                         continue;
                     }
+
                     try {
                         job.start(finish);
                     }
@@ -118,9 +187,11 @@ namespace exchange::oms {
 
     MarketQueue::MarketQueue(std::size_t capacity, std::chrono::milliseconds waitTimeout)
         : _state(std::make_shared<State>(capacity, waitTimeout)) {
-        if (!capacity || waitTimeout <= std::chrono::milliseconds::zero()) {
+        const bool invalidTimeout = waitTimeout <= std::chrono::milliseconds::zero();
+        if (!capacity || invalidTimeout) {
             throw std::invalid_argument("Invalid market queue limits");
         }
+
         _dispatcher = std::jthread([state = _state] { State::dispatch(state); });
     }
 
@@ -129,29 +200,10 @@ namespace exchange::oms {
     }
 
     void MarketQueue::submit(MarketId market, Start start, Completion done) {
-        auto rejection = Status::Unavailable;
-        {
-            std::lock_guard lock(_state->mutex);
-            const auto existing = _state->markets.find(market);
-            const bool paused = existing != _state->markets.end() && existing->second.paused;
-            if (!_state->stopped && !paused) {
-                if (_state->outstanding < _state->capacity) {
-                    auto& lane = _state->markets[market];
-                    const bool idle = !lane.running && lane.waiting.empty();
-                    lane.waiting.push_back(
-                        {std::move(start), std::move(done), Clock::now() + _state->timeout}
-                    );
-                    ++_state->outstanding;
-                    if (idle) {
-                        _state->ready.push_back(market);
-                        _state->wake.notify_one();
-                    }
-                    return;
-                }
-                rejection = Status::Overloaded;
-            }
+        const auto status = _state->enqueue(market, start, done);
+        if (status != Status::OK) {
+            notify(done, status);
         }
-        notify(done, rejection);
     }
 
     void MarketQueue::stop() {
@@ -161,6 +213,7 @@ namespace exchange::oms {
             if (_state->stopped) {
                 return;
             }
+
             _state->stopped = true;
             _state->ready.clear();
             for (auto& [market, lane] : _state->markets) {
@@ -168,8 +221,10 @@ namespace exchange::oms {
                 rejected[market].swap(lane.waiting);
             }
         }
+
         _state->wake.notify_all();
         _dispatcher.join();
+
         for (const auto& [market, jobs] : rejected) {
             for (const auto& job : jobs) {
                 notify(job.done, Status::Unavailable);

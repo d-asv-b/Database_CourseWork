@@ -274,7 +274,8 @@ TEST_CASE("Settlement rejects orders from the same owner", "[postgres]") {
     );
     checkBuyer(fixture, fill.taker, "1", "0.1");
     CHECK(fixture.run([](Transaction& tx) {
-        return tx.exec("SELECT NOT EXISTS (SELECT FROM trades)").one_row()[0].as<bool>();
+        constexpr auto query = "SELECT NOT EXISTS (SELECT FROM trades)";
+        return tx.exec(query).one_row()[0].as<bool>();
     }));
 }
 
@@ -310,13 +311,15 @@ TEST_CASE(
         CHECK_THROWS_AS(
             fixture.run([&](Transaction& tx) {
                 // Имитируем расхождение баланса с уже созданным резервом.
-                tx.exec("UPDATE accounts SET balance = 599 WHERE id = -1");
+                constexpr auto updateBalance = "UPDATE accounts SET balance = 599 WHERE id = -1";
+                tx.exec(updateBalance);
+
                 try {
                     return SettlementService::settle(tx, activeMarket, fill);
                 }
                 catch (const std::domain_error&) {
-                    tradeInserted =
-                        tx.exec("SELECT count(*) = 1 FROM trades").one_row()[0].as<bool>();
+                    constexpr auto query = "SELECT count(*) = 1 FROM trades";
+                    tradeInserted = tx.exec(query).one_row()[0].as<bool>();
                     throw;
                 }
             }),
@@ -338,21 +341,18 @@ TEST_CASE(
     checkBuyer(fixture, setup.bid, "1000", "602");
     checkLedger(fixture, 0);
     CHECK(fixture.run([](Transaction& tx) {
-        return tx
-            .exec(
-                "SELECT count(*) = 2 AND bool_and(status = 'OPEN' AND filled_quantity = 0) FROM orders"
-            )
-            .one_row()[0]
-            .as<bool>();
+        constexpr auto query = R"sql(
+            SELECT count(*) = 2 AND bool_and(status = 'OPEN' AND filled_quantity = 0)
+            FROM orders
+        )sql";
+        return tx.exec(query).one_row()[0].as<bool>();
     }));
     CHECK(fixture.run([](Transaction& tx) {
-        return tx
-            .exec(
-                "SELECT count(*) = 2 AND bool_and(status = 'ACTIVE' AND remaining_amount = amount) "
-                "FROM reservations"
-            )
-            .one_row()[0]
-            .as<bool>();
+        constexpr auto query = R"sql(
+            SELECT count(*) = 2 AND bool_and(status = 'ACTIVE' AND remaining_amount = amount)
+            FROM reservations
+        )sql";
+        return tx.exec(query).one_row()[0].as<bool>();
     }));
 }
 
@@ -429,7 +429,8 @@ TEST_CASE("One market command owns admission and two separately committed fills"
         [](Transaction& tx) {
             const database::OrderRepository orders;
             (void)orders.lockMarket(tx, activeMarket);
-            return tx.exec("SELECT count(*) FROM trades").one_row_ref()[0].as<int>();
+            constexpr auto query = "SELECT count(*) FROM trades";
+            return tx.exec(query).one_row_ref()[0].as<int>();
         },
         [after](auto result) { after->set_value(std::move(result)); }
     );
@@ -457,30 +458,58 @@ TEST_CASE("One market command owns admission and two separately committed fills"
         REQUIRE(pending.wait_for(5s) == std::future_status::ready);
         return pending.get();
     };
+
+    // Подменяем только ответ о фиксации. Сверка читает фактические записи PostgreSQL.
+    const auto lostReply = [&](matching::Fill fill) {
+        auto result = std::make_shared<std::promise<SettlementService::Result>>();
+        auto pending = result->get_future();
+        SettlementService::resolveCommit(
+            db,
+            activeMarket,
+            fill,
+            std::unexpected(Status::CommitUnknown),
+            [result](auto value) { result->set_value(std::move(value)); }
+        );
+        REQUIRE(pending.wait_for(5s) == std::future_status::ready);
+        return pending.get();
+    };
+
     const auto taker = command.accepted->order.id;
     const auto first = fillAt(makers[0].id, taker, "30000", "0.01");
-    REQUIRE(runFill(first));
+    const auto second = fillAt(makers[1].id, taker, "30100", "0.01");
+    const auto settled = runFill(first);
+    REQUIRE(settled);
     CHECK(afterResult.wait_for(0ms) == std::future_status::timeout);
-    checkLedger(fixture, 1);
-    const auto observed = fixture.run([&](Transaction& tx) {
-        return SettlementService::confirmCommitted(tx, activeMarket, first);
-    });
-    REQUIRE(observed);
-    CHECK(observed->taker.progress.status == OrderStatus::PartiallyFilled);
-    const auto absent = fixture.run([&](Transaction& tx) {
-        return SettlementService::confirmCommitted(
-            tx,
-            activeMarket,
-            fillAt(makers[1].id, taker, "30100", "0.01")
-        );
-    });
-    CHECK_FALSE(absent);
 
-    REQUIRE(runFill(fillAt(makers[1].id, taker, "30100", "0.01")));
-    command.finish(Status::OK);
-    REQUIRE(finishedResult.wait_for(5s) == std::future_status::ready);
-    CHECK(finishedResult.get() == Status::OK);
-    REQUIRE(afterResult.wait_for(5s) == std::future_status::ready);
-    CHECK(afterResult.get() == 2);
-    checkLedger(fixture, 2);
+    const auto observed = lostReply(first);
+    REQUIRE(observed);
+    CHECK(observed->tradeId == settled->tradeId);
+    CHECK(observed->taker.progress.status == OrderStatus::PartiallyFilled);
+    checkLedger(fixture, 1);
+
+    SECTION("An unconfirmed second fill pauses the market without retrying") {
+        const auto absent = lostReply(second);
+        REQUIRE_FALSE(absent);
+        REQUIRE(absent.error() == Status::CommitUnknown);
+        command.finish(absent.error());
+
+        REQUIRE(finishedResult.wait_for(5s) == std::future_status::ready);
+        CHECK(finishedResult.get() == Status::CommitUnknown);
+        REQUIRE(afterResult.wait_for(5s) == std::future_status::ready);
+        const auto blocked = afterResult.get();
+        REQUIRE_FALSE(blocked);
+        CHECK(blocked.error() == Status::Unavailable);
+        checkLedger(fixture, 1);
+        return;
+    }
+
+    SECTION("A confirmed first fill allows the second fill") {
+        REQUIRE(runFill(second));
+        command.finish(Status::OK);
+        REQUIRE(finishedResult.wait_for(5s) == std::future_status::ready);
+        CHECK(finishedResult.get() == Status::OK);
+        REQUIRE(afterResult.wait_for(5s) == std::future_status::ready);
+        CHECK(afterResult.get() == 2);
+        checkLedger(fixture, 2);
+    }
 }

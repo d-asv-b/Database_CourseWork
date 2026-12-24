@@ -1,8 +1,11 @@
 #include "oms/market_queue.hpp"
 
+#include <atomic>
+#include <barrier>
 #include <chrono>
 #include <future>
 #include <memory>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -115,7 +118,7 @@ TEST_CASE("Uncertain commits pause only the affected market") {
 }
 
 TEST_CASE("Market queue expires waiting work before starting it") {
-    oms::MarketQueue queue(4, 250ms);
+    oms::MarketQueue queue(2, 250ms);
     constexpr MarketId market{1};
     std::promise<database::Completion> started;
     auto starter = started.get_future();
@@ -129,7 +132,58 @@ TEST_CASE("Market queue expires waiting work before starting it") {
     REQUIRE(starter.wait_for(3s) == std::future_status::ready);
     const auto finish = starter.get();
     queue.submit(market, [](database::Completion done) { done(Status::OK); }, expired.done());
-    CHECK(expired.future.wait_for(500ms) == std::future_status::timeout);
-    finish(Status::OK);
     CHECK(expired.get() == Status::Timeout);
+
+    // Освободившееся место доступно другому рынку до завершения первой команды.
+    Result other;
+    queue.submit(MarketId{2}, [](database::Completion done) { done(Status::OK); }, other.done());
+    CHECK(other.get() == Status::OK);
+
+    finish(Status::OK);
+    CHECK(first.get() == Status::OK);
+}
+
+TEST_CASE("Concurrent submissions never run two commands on the same market") {
+    constexpr int count = 8;
+    std::barrier start(count);
+    std::atomic<int> running{};
+    std::atomic<bool> overlap{};
+    std::vector<Result> results(count);
+    oms::MarketQueue queue(count, 5s);
+    std::vector<std::jthread> producers;
+
+    for (auto& result : results) {
+        producers.emplace_back([&] {
+            auto started = std::make_shared<std::promise<database::Completion>>();
+            auto completion = started->get_future();
+
+            start.arrive_and_wait();
+            queue.submit(
+                MarketId{1},
+                [&, started](database::Completion finish) {
+                    if (++running != 1) {
+                        overlap = true;
+                    }
+                    started->set_value(std::move(finish));
+                },
+                result.done()
+            );
+
+            if (completion.wait_for(3s) == std::future_status::ready) {
+                auto finish = completion.get();
+                --running;
+                finish(Status::OK);
+            }
+        });
+    }
+
+    for (auto& producer : producers) {
+        producer.join();
+    }
+
+    CHECK_FALSE(overlap.load());
+    CHECK(running.load() == 0);
+    for (auto& result : results) {
+        CHECK(result.get() == Status::OK);
+    }
 }

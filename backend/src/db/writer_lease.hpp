@@ -3,8 +3,11 @@
 #include "app/config.hpp"
 
 #include <atomic>
+#include <stop_token>
 #include <string>
 #include <thread>
+
+#include <pqxx/connection>
 
 namespace exchange::database {
     class Transaction;
@@ -17,6 +20,7 @@ namespace exchange::database {
             std::atomic<bool> _active{false};
             std::jthread _monitor;
 
+            void monitor(pqxx::connection& connection, std::stop_token stop);
             void markLost();
 
         public:

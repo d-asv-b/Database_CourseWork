@@ -33,16 +33,18 @@ TEST_CASE(
 
     pqxx::connection observer(config.connection_string);
     pqxx::work inflight(observer);
-    inflight.exec("SELECT pg_advisory_xact_lock_shared(480005, 2)");
-    const auto terminated = inflight
-                                .exec(R"sql(
+    constexpr auto lockShared = "SELECT pg_advisory_xact_lock_shared(480005, 2)";
+    inflight.exec(lockShared);
+
+    constexpr auto terminateOwner = R"sql(
         SELECT pg_terminate_backend(pid)
         FROM pg_locks
         WHERE locktype = 'advisory' AND classid = 480005 AND objid = 1 AND objsubid = 2
-            AND granted AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
-    )sql")
-                                .one_row_ref()[0]
-                                .as<bool>();
+            AND granted
+            AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+    )sql";
+    const auto result = inflight.exec(terminateOwner);
+    const bool terminated = result.one_row_ref()[0].as<bool>();
     REQUIRE(terminated);
 
     auto acquired = std::async(std::launch::async, [&] { replacement.acquire(); });

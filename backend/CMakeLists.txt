@@ -17,7 +17,7 @@ find_package(libpqxx CONFIG REQUIRED)
 find_package(spdlog CONFIG REQUIRED)
 find_package(unofficial-sodium CONFIG REQUIRED)
 
-add_library(exchange_database src/db/database.cpp src/db/writer_lease.cpp)
+add_library(exchange_database src/db/connection.cpp src/db/database.cpp src/db/writer_lease.cpp)
 target_include_directories(exchange_database PUBLIC src)
 target_link_libraries(exchange_database PUBLIC libpqxx::pqxx spdlog::spdlog)
 
