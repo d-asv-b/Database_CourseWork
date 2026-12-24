@@ -18,6 +18,8 @@
 #include <pqxx/pqxx>
 
 namespace exchange::database {
+    class WriterLease;
+
     // В рамках одной задачи все репозитории работают с одной и той же транзакцией.
     class Transaction {
         private:
@@ -48,18 +50,22 @@ namespace exchange::database {
 
             app::DatabaseConfig _config;
             std::size_t _size;
+            WriterLease* _writer;
             std::mutex _mutex;
             std::condition_variable _wake;
             bool _running = false;
             std::deque<Job> _queue;
             std::vector<std::jthread> _workers;
 
-            Connection open() const;
             void serve(Connection lease);
             Status run(Connection& lease, Job& job);
 
         public:
-            Database(const app::DatabaseConfig& config, std::size_t workers);
+            Database(
+                const app::DatabaseConfig& config,
+                std::size_t workers,
+                WriterLease* writer = nullptr
+            );
             ~Database();
 
             void connect();

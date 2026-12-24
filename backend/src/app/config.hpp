@@ -43,6 +43,8 @@ namespace exchange::app {
 
     struct ExecutionConfig {
         std::size_t worker_threads = 8;
+        std::size_t market_queue_size = 128;
+        std::chrono::milliseconds market_queue_timeout{5000};
     };
 
     struct AuthConfig {

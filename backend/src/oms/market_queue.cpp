@@ -1,0 +1,234 @@
+#include "market_queue.hpp"
+
+#include <atomic>
+#include <condition_variable>
+#include <deque>
+#include <map>
+#include <mutex>
+#include <stdexcept>
+#include <utility>
+
+#include <spdlog/spdlog.h>
+
+namespace exchange::oms {
+    namespace {
+        using database::Completion;
+        using database::Status;
+        using Clock = std::chrono::steady_clock;
+        using types::MarketId;
+
+        struct Job {
+                MarketQueue::Start start;
+                Completion done;
+                Clock::time_point deadline;
+        };
+
+        void notify(const Completion& done, Status status) {
+            try {
+                done(status);
+            }
+            catch (...) {
+                spdlog::error("Market command completion callback failed");
+            }
+        }
+    }
+
+    struct MarketQueue::State {
+            struct Lane {
+                    std::deque<Job> waiting;
+                    bool running{};
+                    bool paused{};
+            };
+
+            std::mutex mutex;
+            std::condition_variable wake;
+            std::map<MarketId, Lane> markets;
+            std::deque<MarketId> ready;
+            std::size_t outstanding{};
+            const std::size_t capacity;
+            const Clock::duration timeout;
+            bool stopped{};
+
+            State(std::size_t limit, Clock::duration time) : capacity(limit), timeout(time) {}
+
+            Status enqueue(MarketId market, Start& start, Completion& done) {
+                std::lock_guard lock(mutex);
+                const auto existing = markets.find(market);
+                const bool paused = existing != markets.end() && existing->second.paused;
+                if (stopped || paused) {
+                    return Status::Unavailable;
+                }
+
+                if (outstanding >= capacity) {
+                    return Status::Overloaded;
+                }
+
+                auto& lane = markets[market];
+                const bool firstWaiting = lane.waiting.empty();
+                lane.waiting.push_back({std::move(start), std::move(done), Clock::now() + timeout});
+                ++outstanding;
+
+                if (firstWaiting) {
+                    if (!lane.running) {
+                        ready.push_back(market);
+                    }
+
+                    // Даже у занятого рынка появилась первая команда со сроком ожидания.
+                    wake.notify_one();
+                }
+
+                return Status::OK;
+            }
+
+            // Внутри одного рынка сроки возрастают в порядке постановки команд.
+            Lane* nextBlocked() {
+                Lane* next = nullptr;
+                for (auto& [market, lane] : markets) {
+                    if (!lane.running || lane.waiting.empty()) {
+                        continue;
+                    }
+
+                    if (!next || lane.waiting.front().deadline < next->waiting.front().deadline) {
+                        next = &lane;
+                    }
+                }
+
+                return next;
+            }
+
+            void finish(MarketId market, Status status) {
+                std::deque<Job> rejected;
+                {
+                    std::lock_guard lock(mutex);
+                    auto lane = markets.find(market);
+                    --outstanding;
+                    lane->second.running = false;
+
+                    if (status == Status::CommitUnknown) {
+                        lane->second.paused = true;
+                        rejected.swap(lane->second.waiting);
+                        outstanding -= rejected.size();
+                    }
+                    else if (!lane->second.waiting.empty() && !stopped) {
+                        ready.push_back(market);
+                        wake.notify_one();
+                    }
+                    else if (lane->second.waiting.empty()) {
+                        markets.erase(lane);
+                    }
+                }
+
+                for (const auto& job : rejected) {
+                    notify(job.done, Status::Unavailable);
+                }
+            }
+
+            static void dispatch(const std::shared_ptr<State>& state) {
+                for (;;) {
+                    std::unique_lock lock(state->mutex);
+                    if (state->stopped) {
+                        return;
+                    }
+
+                    auto* blocked = state->nextBlocked();
+                    if (blocked && blocked->waiting.front().deadline <= Clock::now()) {
+                        auto expired = std::move(blocked->waiting.front());
+                        blocked->waiting.pop_front();
+                        --state->outstanding;
+                        lock.unlock();
+
+                        notify(expired.done, Status::Timeout);
+                        continue;
+                    }
+
+                    if (state->ready.empty()) {
+                        if (blocked) {
+                            const auto deadline = blocked->waiting.front().deadline;
+                            state->wake.wait_until(lock, deadline);
+                        }
+                        else {
+                            state->wake.wait(lock);
+                        }
+                        continue;
+                    }
+
+                    const auto market = state->ready.front();
+                    state->ready.pop_front();
+                    auto& lane = state->markets.at(market);
+                    auto job = std::move(lane.waiting.front());
+                    lane.waiting.pop_front();
+                    lane.running = true;
+                    lock.unlock();
+
+                    auto completed = std::make_shared<std::atomic_flag>();
+                    const auto finish =
+                        [state, market, completed, done = std::move(job.done)](Status status) {
+                            if (!completed->test_and_set()) {
+                                notify(done, status);
+                                state->finish(market, status);
+                            }
+                        };
+
+                    if (Clock::now() >= job.deadline) {
+                        finish(Status::Timeout);
+                        continue;
+                    }
+
+                    try {
+                        job.start(finish);
+                    }
+                    catch (...) {
+                        // После исключения запуск мог уже изменить БД.
+                        finish(Status::CommitUnknown);
+                    }
+                }
+            }
+    };
+
+    MarketQueue::MarketQueue(std::size_t capacity, std::chrono::milliseconds waitTimeout)
+        : _state(std::make_shared<State>(capacity, waitTimeout)) {
+        const bool invalidTimeout = waitTimeout <= std::chrono::milliseconds::zero();
+        if (!capacity || invalidTimeout) {
+            throw std::invalid_argument("Invalid market queue limits");
+        }
+
+        _dispatcher = std::jthread([state = _state] { State::dispatch(state); });
+    }
+
+    MarketQueue::~MarketQueue() {
+        stop();
+    }
+
+    void MarketQueue::submit(MarketId market, Start start, Completion done) {
+        const auto status = _state->enqueue(market, start, done);
+        if (status != Status::OK) {
+            notify(done, status);
+        }
+    }
+
+    void MarketQueue::stop() {
+        std::map<MarketId, std::deque<Job>> rejected;
+        {
+            std::lock_guard lock(_state->mutex);
+            if (_state->stopped) {
+                return;
+            }
+
+            _state->stopped = true;
+            _state->ready.clear();
+            for (auto& [market, lane] : _state->markets) {
+                _state->outstanding -= lane.waiting.size();
+                rejected[market].swap(lane.waiting);
+            }
+        }
+
+        _state->wake.notify_all();
+        _dispatcher.join();
+
+        for (const auto& [market, jobs] : rejected) {
+            for (const auto& job : jobs) {
+                notify(job.done, Status::Unavailable);
+            }
+        }
+    }
+}

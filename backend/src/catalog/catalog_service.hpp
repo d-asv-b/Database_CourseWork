@@ -14,6 +14,10 @@ namespace exchange::database {
     class Database;
 }
 
+namespace exchange::oms {
+    class MarketQueue;
+}
+
 namespace exchange::catalog {
     enum class Error {
         InvalidAsset,
@@ -35,9 +39,14 @@ namespace exchange::catalog {
         private:
             database::Database& _db;
             const database::CatalogRepository& _repository;
+            oms::MarketQueue& _marketQueue;
 
         public:
-            CatalogService(database::Database& db, const database::CatalogRepository& repository);
+            CatalogService(
+                database::Database& db,
+                const database::CatalogRepository& repository,
+                oms::MarketQueue& marketQueue
+            );
 
             void listAssets(
                 std::optional<types::AssetId> after,
@@ -56,7 +65,7 @@ namespace exchange::catalog {
                 Completion<Market> done
             );
 
-            // Пока очередь T04 не подключена, менять статус можно только без открытых ордеров.
+            // До массовой отмены в T04 статус меняется только без открытых ордеров.
             void setMarketStatus(
                 types::MarketId id,
                 types::MarketStatus status,

@@ -1,6 +1,8 @@
 #include "settlement.hpp"
 
 #include "db/account_repository.hpp"
+#include "db/database.hpp"
+#include "db/domain_sql.hpp"
 #include "db/order_repository.hpp"
 #include "db/reservation_repository.hpp"
 #include "ledger/ledger_service.hpp"
@@ -177,5 +179,90 @@ namespace exchange::oms {
         }
 
         return {tradeId, std::move(settledSell), std::move(settledBuy)};
+    }
+
+    std::optional<SettledTrade> SettlementService::confirmCommitted(
+        database::Transaction& tx,
+        types::MarketId market,
+        const matching::Fill& fill
+    ) {
+        if (notional(fill.price, fill.quantity) != fill.amount) {
+            return std::nullopt;
+        }
+
+        constexpr auto query = R"sql(
+            SELECT t.id
+            FROM trades t
+            JOIN ledger_transactions l ON l.trade_id = t.id
+            WHERE t.market_id = $1 AND t.price = $4 AND t.quantity = $5 AND (
+                (t.buy_order_id = $2 AND t.sell_order_id = $3) OR
+                (t.buy_order_id = $3 AND t.sell_order_id = $2)
+            )
+        )sql";
+        const auto params = pqxx::params{market, fill.maker, fill.taker, fill.price, fill.quantity};
+        const auto rows = tx.exec(query, params);
+        if (rows.empty()) {
+            return std::nullopt;
+        }
+
+        const database::OrderRepository orders;
+        auto maker = orders.find(tx, fill.maker);
+        auto taker = orders.find(tx, fill.taker);
+        if (!maker || !taker) {
+            return std::nullopt;
+        }
+
+        const bool sameMarket = maker->marketId == market && taker->marketId == market;
+        if (!sameMarket) {
+            return std::nullopt;
+        }
+
+        return SettledTrade{
+            rows.one_row_ref()[0].as<types::TradeId>(),
+            std::move(*maker),
+            std::move(*taker)
+        };
+    }
+
+    void SettlementService::settleCommitted(
+        database::Database& db,
+        types::MarketId market,
+        matching::Fill fill,
+        std::function<void(Result)> done
+    ) {
+        db.query(
+            [market, fill](database::Transaction& tx) { return settle(tx, market, fill); },
+            [&db, market, fill, done = std::move(done)](Result result) mutable {
+                resolveCommit(db, market, fill, std::move(result), std::move(done));
+            }
+        );
+    }
+
+    void SettlementService::resolveCommit(
+        database::Database& db,
+        types::MarketId market,
+        matching::Fill fill,
+        Result result,
+        std::function<void(Result)> done
+    ) {
+        const bool uncertain = !result && result.error() == database::Status::CommitUnknown;
+        if (!uncertain) {
+            done(std::move(result));
+            return;
+        }
+
+        db.query(
+            [market, fill](database::Transaction& tx) {
+                return confirmCommitted(tx, market, fill);
+            },
+            [done = std::move(done)](auto confirmed) {
+                if (confirmed && *confirmed) {
+                    done(std::move(**confirmed));
+                }
+                else {
+                    done(std::unexpected(database::Status::CommitUnknown));
+                }
+            }
+        );
     }
 }

@@ -12,6 +12,8 @@
 #include "../identity/registration_service.hpp"
 #include "../identity/session_service.hpp"
 #include "config.hpp"
+#include "db/writer_lease.hpp"
+#include "oms/market_queue.hpp"
 
 #include <memory>
 
@@ -19,7 +21,9 @@ namespace exchange::app {
     class App {
         private:
             Config _config;
+            database::WriterLease _writer;
             database::Database _db;
+            oms::MarketQueue _marketQueue;
             database::DemoRepository _demo;
             database::CatalogRepository _catalogRepository;
             catalog::CatalogService _catalog;
