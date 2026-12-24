@@ -92,3 +92,22 @@ const echo = await api.request('POST', '/demo/echo', {
 только событие `login` или `logout`. Они переходят в гостевой режим без отзыва
 общей cookie. Чтобы восстановить текущий аккаунт, перезагрузите страницу.
 Проверка владельца работает и без поддержки `BroadcastChannel`.
+
+## Браузерные тесты
+
+В Dev Container после `npm ci` из `frontend/` при запущенном PostgreSQL:
+
+```sh
+npx --no-install playwright install --with-deps --only-shell chromium
+(cd ../backend && cmake --preset debug && cmake --build --preset debug --target exchange_backend)
+npm run test:e2e
+```
+
+Chromium нужен один раз на версию Playwright. После изменений backend пересоберите его.
+`tests/with_database.sh` в корне репозитория создаёт временную БД, применяет миграции
+и удаляет БД после тестов. Нужны права `CREATEDB` и параметры PostgreSQL из корневого
+`.env` или окружения. Playwright запускает отдельные Vite и API на `127.0.0.1`,
+порты `15173` и `18080` должны быть свободны. Не запускайте Playwright напрямую.
+
+Пока у терминала нет запросов к счетам, `tests/e2e/session.html` вызывает клиент
+сессии для проверки повтора запроса после `401`. Эта страница не входит в сборку.
