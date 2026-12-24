@@ -1,4 +1,4 @@
-## Покрытие строк backend — 77.2% (1032 из 1337)
+## Покрытие строк backend — 80.2% (1250 из 1559)
 
 | Файл в `backend/src` | Покрыто строк | Покрытие |
 |---|---:|---:|
@@ -18,12 +18,13 @@
 | `app/logging.cpp` | 0/12 | 0.0% |
 | `conversion/domain_text.cpp` | 76/78 | 97.4% |
 | `conversion/domain_text.hpp` | 16/16 | 100.0% |
-| `db/database.cpp` | 82/120 | 68.3% |
+| `db/database.cpp` | 86/120 | 71.7% |
 | `db/database.hpp` | 13/13 | 100.0% |
 | `db/demo_repository.cpp` | 0/15 | 0.0% |
 | `db/domain_sql.hpp` | 16/16 | 100.0% |
 | `db/identity_repository.cpp` | 26/26 | 100.0% |
-| `domain/arithmetic.cpp` | 76/76 | 100.0% |
+| `db/order_repository.cpp` | 150/158 | 94.9% |
+| `domain/arithmetic.cpp` | 81/81 | 100.0% |
 | `domain/decimal.cpp` | 99/99 | 100.0% |
 | `domain/decimal.hpp` | 4/4 | 100.0% |
 | `domain/enums.cpp` | 50/50 | 100.0% |
@@ -35,3 +36,4 @@
 | `main.cpp` | 0/13 | 0.0% |
 | `matching/order_book.cpp` | 90/100 | 90.0% |
 | `matching/order_book.hpp` | 6/6 | 100.0% |
+| `oms/order.cpp` | 59/59 | 100.0% |
