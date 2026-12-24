@@ -1,0 +1,30 @@
+#pragma once
+
+#include "db/status.hpp"
+#include "oms/order.hpp"
+
+#include <expected>
+#include <functional>
+
+namespace exchange::database {
+    class Database;
+}
+
+namespace exchange::oms {
+    class MarketQueue;
+
+    enum class PlacementError {
+        MarketNotFound,
+        InvalidOrder,
+        InsufficientFunds
+    };
+    using Placement = std::expected<Order, PlacementError>;
+    using PlacementResult = std::expected<Placement, database::Status>;
+
+    void placeOrder(
+        database::Database& db,
+        MarketQueue& queue,
+        PlaceOrder command,
+        std::function<void(PlacementResult)> done
+    );
+}

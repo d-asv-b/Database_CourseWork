@@ -56,11 +56,12 @@ add_library(exchange_orders
     src/oms/admission.cpp
     src/db/order_repository.cpp
     src/oms/order.cpp
+    src/oms/placement.cpp
     src/oms/settlement.cpp
 )
 target_link_libraries(exchange_orders
     PUBLIC exchange_conversions exchange_matching
-    PRIVATE exchange_accounts exchange_ledger exchange_database
+    PRIVATE exchange_accounts exchange_ledger exchange_database exchange_market_queue
 )
 
 add_library(exchange_transfers
@@ -95,6 +96,7 @@ target_link_libraries(exchange_identity
 
 add_executable(exchange_backend
     src/api/accounts.cpp
+    src/api/orders.cpp
     src/main.cpp
 
     src/app/app.cpp
@@ -121,7 +123,7 @@ add_executable(exchange_backend
 target_link_libraries(exchange_backend PRIVATE spdlog::spdlog)
 target_link_libraries(exchange_backend PRIVATE Drogon::Drogon)
 target_link_libraries(exchange_backend PRIVATE exchange_conversions)
-target_link_libraries(exchange_backend PRIVATE exchange_identity exchange_catalog exchange_accounts exchange_transfers exchange_market_queue)
+target_link_libraries(exchange_backend PRIVATE exchange_identity exchange_catalog exchange_accounts exchange_transfers exchange_orders exchange_market_queue)
 
 include(CTest)
 if(BUILD_TESTING)
@@ -192,6 +194,7 @@ if(BUILD_TESTING)
 
     add_executable(identity_tests
         src/api/accounts.cpp
+        src/api/orders.cpp
         tests/integration/accounts.cpp
         tests/unit/registration.cpp
         tests/unit/password_hasher.cpp
@@ -214,7 +217,7 @@ if(BUILD_TESTING)
         src/app/config.cpp
     )
     target_link_libraries(identity_tests PRIVATE
-        exchange_identity exchange_catalog exchange_accounts exchange_transfers exchange_market_queue Drogon::Drogon unofficial-sodium::sodium spdlog::spdlog Catch2::Catch2WithMain
+        exchange_identity exchange_catalog exchange_accounts exchange_transfers exchange_orders exchange_market_queue Drogon::Drogon unofficial-sodium::sodium spdlog::spdlog Catch2::Catch2WithMain
     )
     target_compile_definitions(identity_tests PRIVATE
         MIGRATIONS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../database/migrations"
