@@ -70,6 +70,7 @@ namespace exchange::catalog {
             catch (const std::invalid_argument&) {
                 return std::unexpected(Error::InvalidParameters);
             }
+
             return {};
         }
     }
@@ -77,8 +78,7 @@ namespace exchange::catalog {
     CatalogService::CatalogService(
         database::Database& db,
         const database::CatalogRepository& repository
-    )
-        : _db(db), _repository(repository) {}
+    ) : _db(db), _repository(repository) {}
 
     void CatalogService::listAssets(
         std::optional<types::AssetId> after,
@@ -111,6 +111,7 @@ namespace exchange::catalog {
             done(std::unexpected(Failure{Error::InvalidAsset}));
             return;
         }
+
         submit(
             _db,
             [this, input = std::move(input)](database::Transaction& tx)
@@ -133,9 +134,11 @@ namespace exchange::catalog {
                 if (!asset) {
                     return std::unexpected(Error::AssetNotFound);
                 }
+
                 if (asset->details.decimals != details.decimals && _repository.assetInUse(tx, id)) {
                     return std::unexpected(Error::AssetPrecisionInUse);
                 }
+
                 return _repository.updateAsset(tx, id, details);
             },
             std::move(done)
@@ -176,15 +179,19 @@ namespace exchange::catalog {
                 if (!market) {
                     return std::unexpected(Error::MarketNotFound);
                 }
+
                 if (market->parameters == parameters) {
                     return *market;
                 }
+
                 if (market->status == types::MarketStatus::Active) {
                     return std::unexpected(Error::MarketActive);
                 }
+
                 if (_repository.hasOpenOrders(tx, id)) {
                     return std::unexpected(Error::OpenOrders);
                 }
+
                 if (const auto valid = validateParameters(
                         _repository,
                         tx,
@@ -195,6 +202,7 @@ namespace exchange::catalog {
                     !valid) {
                     return std::unexpected(valid.error());
                 }
+
                 return _repository.updateParameters(tx, id, parameters);
             },
             std::move(done)
@@ -217,12 +225,15 @@ namespace exchange::catalog {
                 if (!market) {
                     return std::unexpected(Error::MarketNotFound);
                 }
+
                 if (market->status == status) {
                     return *market;
                 }
+
                 if (_repository.hasOpenOrders(tx, id)) {
                     return std::unexpected(Error::OpenOrders);
                 }
+
                 return _repository.updateStatus(tx, id, status);
             },
             std::move(done)

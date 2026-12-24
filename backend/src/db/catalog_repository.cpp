@@ -9,7 +9,10 @@ namespace exchange::database {
             return {
                 row["id"].as<types::AssetId>(),
                 row["symbol"].as<std::string>(),
-                {row["name"].as<std::string>(), row["decimals"].as<std::int16_t>()}
+                {
+                    row["name"].as<std::string>(),
+                    row["decimals"].as<std::int16_t>()
+                }
             };
         }
 
@@ -18,9 +21,11 @@ namespace exchange::database {
                 row["id"].as<types::MarketId>(),
                 row["base_asset_id"].as<types::AssetId>(),
                 row["quote_asset_id"].as<types::AssetId>(),
-                {row["tick_size"].as<types::Price>(),
-                 row["quantity_step"].as<types::Quantity>(),
-                 row["min_quantity"].as<types::Quantity>()},
+                {
+                    row["tick_size"].as<types::Price>(),
+                    row["quantity_step"].as<types::Quantity>(),
+                    row["min_quantity"].as<types::Quantity>()
+                },
                 row["status"].as<types::MarketStatus>()
             };
         }
@@ -32,6 +37,7 @@ namespace exchange::database {
             for (const auto row : rows) {
                 result.push_back(read(row));
             }
+
             return result;
         }
     }
@@ -79,6 +85,7 @@ namespace exchange::database {
         if (rows.empty()) {
             return std::nullopt;
         }
+
         return readAsset(rows.one_row_ref());
     }
 
@@ -115,8 +122,7 @@ namespace exchange::database {
             tx.exec(
                   "UPDATE assets SET name = $2, decimals = $3 WHERE id = $1 RETURNING *",
                   pqxx::params{id, details.name, details.decimals}
-            )
-                .one_row_ref()
+            ).one_row_ref()
         );
     }
 
@@ -127,6 +133,7 @@ namespace exchange::database {
         if (rows.empty()) {
             return std::nullopt;
         }
+
         return readMarket(rows.one_row_ref());
     }
 
@@ -149,22 +156,21 @@ namespace exchange::database {
     CatalogRepository::insertMarket(Transaction& tx, const catalog::NewMarket& input) const {
         const auto& [tickSize, quantityStep, minQuantity] = input.parameters;
         return readMarket(tx.exec(
-                                R"sql(
+            R"sql(
                 INSERT INTO markets (
                     base_asset_id, quote_asset_id, tick_size, quantity_step, min_quantity, status
                 )
                 VALUES ($1, $2, $3, $4, $5, 'INACTIVE')
                 RETURNING *
             )sql",
-                                pqxx::params{
-                                    input.baseAssetId,
-                                    input.quoteAssetId,
-                                    tickSize,
-                                    quantityStep,
-                                    minQuantity
-                                }
-        )
-                              .one_row_ref());
+            pqxx::params{
+                input.baseAssetId,
+                input.quoteAssetId,
+                tickSize,
+                quantityStep,
+                minQuantity
+            }
+        ).one_row_ref());
     }
 
     catalog::Market CatalogRepository::updateParameters(
@@ -173,20 +179,19 @@ namespace exchange::database {
         const catalog::TradingParameters& parameters
     ) const {
         return readMarket(tx.exec(
-                                R"sql(
+            R"sql(
                 UPDATE markets
                 SET tick_size = $2, quantity_step = $3, min_quantity = $4
                 WHERE id = $1
                 RETURNING *
             )sql",
-                                pqxx::params{
-                                    id,
-                                    parameters.tickSize,
-                                    parameters.quantityStep,
-                                    parameters.minQuantity
-                                }
-        )
-                              .one_row_ref());
+            pqxx::params{
+                id,
+                parameters.tickSize,
+                parameters.quantityStep,
+                parameters.minQuantity
+            }
+        ).one_row_ref());
     }
 
     catalog::Market CatalogRepository::updateStatus(
@@ -195,9 +200,8 @@ namespace exchange::database {
         types::MarketStatus status
     ) const {
         return readMarket(tx.exec(
-                                "UPDATE markets SET status = $2 WHERE id = $1 RETURNING *",
-                                pqxx::params{id, status}
-        )
-                              .one_row_ref());
+            "UPDATE markets SET status = $2 WHERE id = $1 RETURNING *",
+            pqxx::params{id, status}
+        ).one_row_ref());
     }
 }

@@ -103,12 +103,24 @@ namespace exchange::server {
         }
 
         template <typename Id, typename Item>
+        using ListMethod = void (catalog::CatalogService::*)(
+            std::optional<Id>,
+            catalog::Completion<std::vector<Item>>
+        );
+
+        template <typename Input, typename Item>
+        using CreateMethod = void (catalog::CatalogService::*)(Input, catalog::Completion<Item>);
+
+        template <typename Id, typename Input, typename Item>
+        using UpdateMethod =
+            void (catalog::CatalogService::*)(Id, Input, catalog::Completion<Item>);
+
+        template <typename Id, typename Item>
         void registerList(
             const char* path,
             identity::SessionService& sessions,
             catalog::CatalogService& service,
-            void (catalog::CatalogService::*
-                      list)(std::optional<Id>, catalog::Completion<std::vector<Item>>),
+            ListMethod<Id, Item> list,
             Json::Value (*render)(const Item&)
         ) {
             http::register_route(
@@ -195,7 +207,7 @@ namespace exchange::server {
             identity::Permission permission,
             identity::SessionService& sessions,
             catalog::CatalogService& service,
-            void (catalog::CatalogService::*create)(Input, catalog::Completion<Item>),
+            CreateMethod<Input, Item> create,
             std::expected<Input, std::string_view> (*parse)(const Json::Value&),
             Json::Value (*render)(const Item&)
         ) {
@@ -231,7 +243,7 @@ namespace exchange::server {
             identity::Permission permission,
             identity::SessionService& sessions,
             catalog::CatalogService& service,
-            void (catalog::CatalogService::*update)(Id, Input, catalog::Completion<Item>),
+            UpdateMethod<Id, Input, Item> update,
             std::expected<Input, std::string_view> (*parse)(const Json::Value&),
             Json::Value (*render)(const Item&)
         ) {
