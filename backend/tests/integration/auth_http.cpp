@@ -30,6 +30,7 @@
 #include <chrono>
 #include <cstddef>
 #include <exception>
+#include <future>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -337,11 +338,11 @@ namespace {
 
         {
             pqxx::work tx(schema.admin);
-            tx.exec(
-                "INSERT INTO orders (user_id, market_id, side, order_type, quantity, price, matching_pending) "
-                "VALUES ($1, $2, 'SELL', 'LIMIT', 0.002, 10, false)",
-                pqxx::params{traderId, id}
-            );
+            constexpr auto pendingOrder = R"sql(
+                INSERT INTO orders (user_id, market_id, side, order_type, quantity, price, matching_pending)
+                VALUES ($1, $2, 'SELL', 'LIMIT', 0.002, 10, true)
+            )sql";
+            tx.exec(pendingOrder, pqxx::params{traderId, id});
             tx.commit();
         }
         CHECK(
@@ -350,7 +351,8 @@ namespace {
         );
         {
             pqxx::work tx(schema.admin);
-            tx.exec("UPDATE markets SET status = 'INACTIVE' WHERE id = $1", pqxx::params{id});
+            constexpr auto stopMarket = "UPDATE markets SET status = 'INACTIVE' WHERE id = $1";
+            tx.exec(stopMarket, pqxx::params{id});
             tx.commit();
         }
         CHECK(
@@ -364,7 +366,10 @@ namespace {
         );
         {
             pqxx::work tx(schema.admin);
-            tx.exec("UPDATE orders SET status = 'CANCELED' WHERE market_id = $1", pqxx::params{id});
+            constexpr auto clearPending = R"sql(
+                UPDATE orders SET status = 'CANCELED', matching_pending = false WHERE market_id = $1
+            )sql";
+            tx.exec(clearPending, pqxx::params{id});
             tx.commit();
         }
         admin(
@@ -751,6 +756,150 @@ namespace {
         }
     }
 
+    void verifyCancellation(
+        const drogon::HttpClientPtr& client,
+        test::IdentitySchema& schema,
+        const IssuedTokens& owner,
+        const IssuedTokens& other
+    ) {
+        using namespace drogon;
+        constexpr auto orders = "/api/v1/orders";
+        constexpr auto status = "/api/v1/markets/900/status";
+        constexpr auto ask =
+            R"({"market_id":"900","side":"SELL","order_type":"LIMIT","quantity":"0.01","price":"100"})";
+        constexpr auto buy =
+            R"({"market_id":"900","side":"BUY","order_type":"MARKET","quantity":"0.005","max_quote_amount":"1"})";
+        auto place = [&](const IssuedTokens& trader, std::string_view body) {
+            const auto response =
+                send(client, Post, orders, {.body = body, .access = trader.access});
+            REQUIRE(response->statusCode() == k201Created);
+            return jsonBody(response);
+        };
+        auto path = [&](const Json::Value& order) {
+            return std::string(orders) + "/" + order["id"].asString();
+        };
+        const auto partial = place(owner, ask);
+        CHECK(place(other, buy)["status"].asString() == "FILLED");
+        const auto url = path(partial);
+        CHECK(send(client, Delete, url)->statusCode() == k401Unauthorized);
+        // Имитируем незавершённое сопоставление, оставшееся после сбоя.
+        constexpr auto setPending = "UPDATE orders SET matching_pending = $2 WHERE id = $1";
+        const auto orderId = partial["id"].asString();
+        {
+            pqxx::nontransaction setup(schema.admin);
+            setup.exec(setPending, pqxx::params{orderId, true});
+        }
+        const auto foreign = send(client, Delete, url, {.access = other.access});
+        REQUIRE(foreign->statusCode() == k403Forbidden);
+        CHECK(jsonBody(foreign)["code"].asString() == "NOT_OWNER");
+        const auto pending = send(client, Delete, url, {.access = owner.access});
+        REQUIRE(pending->statusCode() == k409Conflict);
+        CHECK(jsonBody(pending)["code"].asString() == "INVALID_ORDER_STATE");
+        {
+            pqxx::nontransaction setup(schema.admin);
+            setup.exec(setPending, pqxx::params{orderId, false});
+        }
+        const auto canceled = send(client, Delete, url, {.access = owner.access});
+        REQUIRE(canceled->statusCode() == k200OK);
+        CHECK(jsonBody(canceled)["filled_quantity"].asString() == "0.005");
+        CHECK(jsonBody(canceled)["status"].asString() == "CANCELED");
+        const auto repeated = send(client, Delete, url, {.access = owner.access});
+        REQUIRE(repeated->statusCode() == k409Conflict);
+        CHECK(jsonBody(repeated)["code"].asString() == "INVALID_ORDER_STATE");
+        CHECK(place(other, buy)["status"].asString() == "CANCELED");
+
+        constexpr auto verifyPartial = R"sql(
+            SELECT r.status = 'RELEASED' AND r.remaining_amount = 0 AND r.amount = 0.01,
+                a.balance = 0.03,
+                (SELECT COUNT(*) FROM trades AS t
+                    JOIN ledger_transactions AS l ON l.trade_id = t.id
+                    JOIN ledger_entries AS e ON e.transaction_id = l.id
+                    WHERE t.sell_order_id = r.order_id AND t.quantity = 0.005) = 4
+            FROM reservations AS r
+            JOIN accounts AS a ON a.id = r.account_id
+            WHERE r.order_id = $1
+        )sql";
+        pqxx::nontransaction check(schema.admin);
+        const auto row =
+            check.exec(verifyPartial, pqxx::params{partial["id"].asString()}).one_row();
+        CHECK(row[0].as<bool>());
+        CHECK(row[1].as<bool>());
+        CHECK(row[2].as<bool>());
+
+        const auto resting = place(owner, ask);
+        const auto second = place(owner, ask);
+        constexpr auto stop = R"({"status":"INACTIVE"})";
+        constexpr auto start = R"({"status":"ACTIVE"})";
+        auto setStatus = [&](std::string_view body) {
+            const auto response = send(client, Put, status, {.body = body, .access = other.access});
+            REQUIRE(response->statusCode() == k200OK);
+        };
+        setStatus(stop);
+        for (const auto& order : {resting, second}) {
+            const auto response = send(client, Get, path(order), {.access = owner.access});
+            CHECK(jsonBody(response)["status"].asString() == "CANCELED");
+        }
+        CHECK(
+            send(client, Post, orders, {.body = ask, .access = owner.access})->statusCode() ==
+            k422UnprocessableEntity
+        );
+        setStatus(start);
+        CHECK(place(other, buy)["status"].asString() == "CANCELED");
+
+        const auto port = drogon::app().getListeners().at(0).toPort();
+        const auto concurrent = HttpClient::newHttpClient(
+            "http://127.0.0.1:" + std::to_string(port),
+            client->getLoop()
+        );
+        auto submit = [&](std::string_view body, const IssuedTokens& trader) {
+            auto request = HttpRequest::newHttpRequest();
+            request->setMethod(Post);
+            request->setPath(orders);
+            request->setContentTypeCode(CT_APPLICATION_JSON);
+            request->setBody(std::string(body));
+            request->addHeader("Authorization", "Bearer " + trader.access);
+            return std::async(std::launch::async, [concurrent, request] {
+                return concurrent->sendRequest(request, 5);
+            });
+        };
+        constexpr auto smallAsk =
+            R"({"market_id":"900","side":"SELL","order_type":"LIMIT","quantity":"0.005","price":"100"})";
+        const auto racing = place(owner, smallAsk);
+        auto matching = submit(buy, other);
+        const auto cancel = send(client, Delete, path(racing), {.access = owner.access});
+        const auto [result, market] = matching.get();
+        REQUIRE(result == ReqResult::Ok);
+        REQUIRE(market->statusCode() == k201Created);
+        const bool filled = jsonBody(market)["status"].asString() == "FILLED";
+        CHECK(cancel->statusCode() == (filled ? k409Conflict : k200OK));
+        constexpr auto verifyRace = R"sql(
+            SELECT r.status, r.remaining_amount = 0,
+                (SELECT COUNT(*) FROM trades WHERE sell_order_id = r.order_id)
+            FROM reservations AS r WHERE order_id = $1
+        )sql";
+        const auto outcome =
+            check.exec(verifyRace, pqxx::params{racing["id"].asString()}).one_row();
+        CHECK(outcome[0].as<std::string>() == (filled ? "CONSUMED" : "RELEASED"));
+        CHECK(outcome[1].as<bool>());
+        CHECK(outcome[2].as<int>() == (filled ? 1 : 0));
+
+        auto admission = submit(smallAsk, owner);
+        setStatus(stop);
+        const auto [sent, response] = admission.get();
+        REQUIRE(sent == ReqResult::Ok);
+        const auto code = response->statusCode();
+        const bool acceptedOrStopped = code == k201Created || code == k422UnprocessableEntity;
+        REQUIRE(acceptedOrStopped);
+        constexpr auto verifyStopped = R"sql(
+            SELECT NOT EXISTS (
+                SELECT FROM orders AS o LEFT JOIN reservations AS r ON r.order_id = o.id
+                WHERE o.market_id = 900 AND
+                    (o.status IN ('OPEN','PARTIALLY_FILLED') OR r.status = 'ACTIVE')
+            )
+        )sql";
+        CHECK(check.exec(verifyStopped).one_row()[0].as<bool>());
+    }
+
     void verifyAuthFlow(
         const drogon::HttpClientPtr& client,
         test::IdentitySchema& schema,
@@ -848,6 +997,7 @@ namespace {
         verifyAccounts(client, schema, trader, admin, traderId, adminId);
         verifyTransfers(client, schema, trader, admin);
         verifyOrders(client, schema, trader, admin, traderId, adminId);
+        verifyCancellation(client, schema, trader, admin);
         CHECK(
             send(client, drogon::Get, "/api/v1/test/role", {.access = trader.access})
                 ->statusCode() == drogon::k403Forbidden

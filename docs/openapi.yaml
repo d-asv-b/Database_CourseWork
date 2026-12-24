@@ -908,11 +908,14 @@ paths:
           $ref: '#/components/responses/DatabaseError'
   /markets/{id}/status:
     put:
-      summary: Изменить статус рынка без открытых ордеров
+      summary: Изменить статус рынка
       operationId: setMarketStatus
       security:
         - bearerAuth: []
-      description: Требуется право ManageMarkets.
+      description: >-
+        Требуется право ManageMarkets. При деактивации все открытые остатки отменяются
+        и их резервы освобождаются в одной транзакции со сменой статуса.
+        Подтверждённые сделки сохраняются. Активация не восстанавливает отменённые заявки.
       parameters:
         - name: id
           in: path
@@ -1117,6 +1120,32 @@ paths:
         '401': {description: Требуется действующий access-токен}
         '404': {description: Заявка курсора не найдена}
   /orders/{id}:
+    delete:
+      operationId: cancelOrder
+      summary: Отменить открытый остаток собственной заявки
+      description: Уже исполненный объём и проводки сохраняются. Освобождается только остаток резерва.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/BigInt'
+      responses:
+        '200':
+          description: Отменённая заявка
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+        '401': {description: Требуется действующий access-токен}
+        '403': {description: NOT_OWNER}
+        '404': {description: ORDER_NOT_FOUND}
+        '409': {description: INVALID_ORDER_STATE}
+        '500': {$ref: '#/components/responses/DatabaseError'}
+        '503': {$ref: '#/components/responses/DatabaseError'}
+        '504': {$ref: '#/components/responses/DatabaseError'}
     get:
       operationId: getOrder
       summary: Получить собственную заявку

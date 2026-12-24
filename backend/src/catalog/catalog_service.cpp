@@ -3,6 +3,7 @@
 #include "conversion/utf8.hpp"
 #include "db/catalog_repository.hpp"
 #include "db/database.hpp"
+#include "db/order_repository.hpp"
 #include "domain/arithmetic.hpp"
 #include "oms/market_queue.hpp"
 
@@ -229,7 +230,7 @@ namespace exchange::catalog {
             done(std::unexpected(Failure{Error::InvalidStatus}));
             return;
         }
-        _marketQueue.query(
+        _marketQueue.queryWithBook(
             _db,
             id,
             [this, id, status](database::Transaction& tx) -> std::expected<Market, Error> {
@@ -242,11 +243,21 @@ namespace exchange::catalog {
                     return *market;
                 }
 
-                if (_repository.hasOpenOrders(tx, id)) {
+                if (status == types::MarketStatus::Active && _repository.hasOpenOrders(tx, id)) {
+                    return std::unexpected(Error::OpenOrders);
+                }
+
+                if (status == types::MarketStatus::Inactive &&
+                    !database::OrderRepository{}.cancelResting(tx, id)) {
                     return std::unexpected(Error::OpenOrders);
                 }
 
                 return _repository.updateStatus(tx, id, status);
+            },
+            [](oms::MarketQueue::BookSlot book, const std::expected<Market, Error>& result) {
+                if (result && result->status == types::MarketStatus::Inactive) {
+                    book->reset();
+                }
             },
             complete(std::move(done))
         );

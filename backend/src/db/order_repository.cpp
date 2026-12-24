@@ -347,7 +347,55 @@ namespace exchange::database {
             return std::unexpected(oms::CancelError::InvalidOrderState);
         }
 
+        if (findPending(tx, marketId)) {
+            return std::unexpected(oms::CancelError::InvalidOrderState);
+        }
+
         return saveProgress(tx, id, order.afterCancel());
+    }
+
+    bool OrderRepository::cancelResting(Transaction& tx, types::MarketId market) const {
+        if (findPending(tx, market)) {
+            return false;
+        }
+
+        constexpr auto lockOrders = R"sql(
+            SELECT id FROM orders
+            WHERE market_id = $1 AND status IN ('OPEN', 'PARTIALLY_FILLED')
+            ORDER BY id FOR UPDATE
+        )sql";
+        const auto count = tx.exec(lockOrders, pqxx::params{market}).size();
+        if (!count) {
+            return true;
+        }
+
+        constexpr auto lockAccounts = R"sql(
+            SELECT a.id FROM accounts AS a
+            JOIN reservations AS r ON r.account_id = a.id
+            JOIN orders AS o ON o.id = r.order_id
+            WHERE o.market_id = $1 AND o.status IN ('OPEN', 'PARTIALLY_FILLED')
+            ORDER BY a.id FOR UPDATE OF a
+        )sql";
+        tx.exec(lockAccounts, pqxx::params{market});
+
+        constexpr auto release = R"sql(
+            UPDATE reservations AS r
+            SET remaining_amount = 0, status = 'RELEASED'
+            FROM orders AS o
+            WHERE o.market_id = $1 AND o.status IN ('OPEN', 'PARTIALLY_FILLED')
+                AND r.order_id = o.id AND r.status = 'ACTIVE'
+        )sql";
+        constexpr auto cancel = R"sql(
+            UPDATE orders
+            SET status = 'CANCELED', updated_at = GREATEST(clock_timestamp(), created_at, updated_at)
+            WHERE market_id = $1 AND status IN ('OPEN', 'PARTIALLY_FILLED')
+        )sql";
+        const auto released = tx.exec(release, pqxx::params{market}).affected_rows();
+        const auto canceled = tx.exec(cancel, pqxx::params{market}).affected_rows();
+        if (released != count || canceled != count) {
+            throw std::logic_error("Market cancellation requires one active reserve per order");
+        }
+        return true;
     }
 
     oms::Order OrderRepository::cancelByOms(

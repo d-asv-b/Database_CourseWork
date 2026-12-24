@@ -65,7 +65,6 @@ namespace exchange::catalog {
                 Completion<Market> done
             );
 
-            // До массовой отмены в T04 статус меняется только без открытых ордеров.
             void setMarketStatus(
                 types::MarketId id,
                 types::MarketStatus status,
