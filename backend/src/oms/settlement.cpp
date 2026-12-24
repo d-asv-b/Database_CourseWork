@@ -17,15 +17,20 @@ namespace exchange::oms {
         using namespace types;
 
         void validatePair(const Order& maker, const Order& taker, const matching::Fill& fill) {
-            if (maker.type != OrderType::Limit || maker.progress.matchingPending ||
-                !taker.progress.matchingPending || maker.side == taker.side ||
-                maker.userId == taker.userId) {
+            const bool validMaker =
+                maker.type == OrderType::Limit && !maker.progress.matchingPending;
+            const bool validTaker = taker.progress.matchingPending;
+            const bool oppositeSides = maker.side != taker.side;
+            const bool differentOwners = maker.userId != taker.userId;
+
+            if (!validMaker || !validTaker || !oppositeSides || !differentOwners) {
                 throw std::domain_error("Invalid maker and taker pair");
             }
 
             if (maker.price != fill.price) {
                 throw std::domain_error("Execution price must equal the maker price");
             }
+
             if (taker.price) {
                 const bool crosses = taker.side == OrderSide::Buy ? fill.price <= *taker.price
                                                                   : fill.price >= *taker.price;
@@ -44,23 +49,27 @@ namespace exchange::oms {
         ) {
             const Amount zero{Decimal{}};
             const auto quantityLeft = buy.quantity - progress.filledQuantity;
+
             if (buy.type == OrderType::Limit) {
                 return notional(*buy.price, quantityLeft);
             }
 
             const auto budgetLeft = reserve.remaining - fill.amount;
+
             if (quantityLeft.value().isZero()) {
                 return zero;
             }
 
             // Если даже по текущей цене шаг недоступен, следующий ASK дешевле не будет.
-            if (rules.marketBuyQuantity(budgetLeft, fill.price, quantityLeft, quantityLeft)
-                    .value()
-                    .isZero()) {
+            const auto affordableQuantity =
+                rules.marketBuyQuantity(budgetLeft, fill.price, quantityLeft, quantityLeft);
+
+            if (affordableQuantity.value().isZero()) {
                 progress.status = OrderStatus::Canceled;
                 progress.matchingPending = false;
                 return zero;
             }
+
             return budgetLeft;
         }
 
@@ -77,6 +86,7 @@ namespace exchange::oms {
                 const auto quote = AccountRepository::getOrCreate(tx, seller, market.quoteAssetId);
                 return {base, quote};
             }
+
             const auto quote = AccountRepository::getOrCreate(tx, seller, market.quoteAssetId);
             const auto base = AccountRepository::getOrCreate(tx, buyer, market.baseAssetId);
             return {base, quote};
@@ -97,6 +107,7 @@ namespace exchange::oms {
         const auto [first, second] = orders.lockActiveOrders(tx, marketId, fill.maker, fill.taker);
         const auto& maker = first.id == fill.maker ? first : second;
         const auto& taker = first.id == fill.taker ? first : second;
+
         validatePair(maker, taker, fill);
         market.rules.validatePrice(fill.price);
         if (notional(fill.price, fill.quantity) != fill.amount) {
@@ -111,6 +122,7 @@ namespace exchange::oms {
         using database::ReservationRepository;
         const auto buyReserve = ReservationRepository::readForOrder(tx, buy.id);
         const auto sellReserve = ReservationRepository::readForOrder(tx, sell.id);
+
         auto expectedQuantity = std::min(buy.remaining(), sell.remaining());
         if (buy.type == OrderType::Market) {
             expectedQuantity = market.rules.marketBuyQuantity(
@@ -120,6 +132,7 @@ namespace exchange::oms {
                 sell.remaining()
             );
         }
+
         if (fill.quantity != expectedQuantity) {
             throw std::domain_error("Execution quantity no longer matches the order pair");
         }
@@ -133,12 +146,14 @@ namespace exchange::oms {
 
         const auto tradeId =
             orders.insertTrade(tx, marketId, buy.id, sell.id, fill.price, fill.quantity);
+
         const std::array entries{
             ledger::Entry{buyerBase, baseAmount},
             ledger::Entry{sellReserve.account, types::Amount{-baseAmount.value()}},
             ledger::Entry{buyReserve.account, types::Amount{-fill.amount.value()}},
             ledger::Entry{sellerQuote, fill.amount}
         };
+
         const std::array reserves{
             ledger::ReservationUse{buyReserve.id, buyReserve.account, fill.amount, buyReserveLeft},
             ledger::ReservationUse{sellReserve.id, sellReserve.account, baseAmount, sellReserveLeft}
@@ -156,9 +171,11 @@ namespace exchange::oms {
         // Обе строки уже заблокированы; возвращаем версии для обновления стакана после COMMIT.
         auto settledBuy = orders.saveProgress(tx, buy.id, buyProgress);
         auto settledSell = orders.saveProgress(tx, sell.id, sellProgress);
+
         if (maker.side == OrderSide::Buy) {
             return {tradeId, std::move(settledBuy), std::move(settledSell)};
         }
+
         return {tradeId, std::move(settledSell), std::move(settledBuy)};
     }
 }

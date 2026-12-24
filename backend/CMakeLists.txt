@@ -148,6 +148,7 @@ if(BUILD_TESTING)
 
     add_executable(order_repository_tests
         tests/integration/order_repository.cpp
+        tests/integration/settlement.cpp
         src/db/database.cpp
         src/app/config.cpp
     )

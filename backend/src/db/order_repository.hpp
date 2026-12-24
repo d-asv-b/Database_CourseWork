@@ -122,7 +122,10 @@ namespace exchange::database {
 
             // Только для завершения IOC и остановки рынка в OMS.
             [[nodiscard]]
-            oms::Order
-            cancelByOms(Transaction& tx, types::MarketId marketId, types::OrderId id) const;
+            oms::Order cancelByOms(
+                Transaction& tx,
+                types::MarketId marketId,
+                types::OrderId id
+            ) const;
     };
 }
