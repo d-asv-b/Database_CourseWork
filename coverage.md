@@ -1,4 +1,4 @@
-## Покрытие строк backend — 83.8% (2519 из 3006)
+## Покрытие строк backend — 83.6% (2696 из 3225)
 
 | Файл в `backend/src` | Покрыто строк | Покрытие |
 |---|---:|---:|
@@ -14,11 +14,13 @@
 | `api/dto/echo.cpp` | 14/18 | 77.8% |
 | `api/dto/login.cpp` | 9/9 | 100.0% |
 | `api/dto/registration.cpp` | 11/11 | 100.0% |
+| `api/dto/transfer.cpp` | 21/30 | 70.0% |
 | `api/http.cpp` | 119/155 | 76.8% |
 | `api/http.hpp` | 22/24 | 91.7% |
 | `api/registration.cpp` | 42/43 | 97.7% |
 | `api/registration_error.cpp` | 11/11 | 100.0% |
-| `app/app.cpp` | 0/39 | 0.0% |
+| `api/transfers.cpp` | 61/82 | 74.4% |
+| `app/app.cpp` | 0/40 | 0.0% |
 | `app/config.cpp` | 16/131 | 12.2% |
 | `app/config.hpp` | 5/5 | 100.0% |
 | `app/logging.cpp` | 0/12 | 0.0% |
@@ -38,6 +40,7 @@
 | `db/order_repository.cpp` | 151/158 | 95.6% |
 | `db/reservation_repository.cpp` | 53/54 | 98.1% |
 | `db/session_repository.cpp` | 71/74 | 95.9% |
+| `db/transfer_repository.cpp` | 46/48 | 95.8% |
 | `domain/arithmetic.cpp` | 81/81 | 100.0% |
 | `domain/decimal.cpp` | 99/99 | 100.0% |
 | `domain/decimal.hpp` | 4/4 | 100.0% |
@@ -61,3 +64,4 @@
 | `oms/admission.cpp` | 19/19 | 100.0% |
 | `oms/order.cpp` | 59/59 | 100.0% |
 | `oms/settlement.cpp` | 81/88 | 92.0% |
+| `transfers/transfer_service.cpp` | 49/58 | 84.5% |
