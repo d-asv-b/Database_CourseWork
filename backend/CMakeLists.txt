@@ -43,6 +43,12 @@ add_library(exchange_orders
 )
 target_link_libraries(exchange_orders PUBLIC exchange_conversions)
 
+add_library(exchange_ledger
+    src/db/ledger_repository.cpp
+    src/ledger/ledger_service.cpp
+)
+target_link_libraries(exchange_ledger PUBLIC exchange_conversions PRIVATE spdlog::spdlog)
+
 add_library(exchange_catalog
     src/catalog/catalog_service.cpp
     src/db/catalog_repository.cpp
@@ -120,6 +126,19 @@ if(BUILD_TESTING)
             LABELS integration
             TIMEOUT 30
     )
+
+    add_executable(ledger_tests
+        tests/integration/ledger.cpp
+        src/db/database.cpp
+        src/app/config.cpp
+    )
+    target_link_libraries(ledger_tests PRIVATE
+        exchange_ledger spdlog::spdlog Catch2::Catch2WithMain
+    )
+    target_compile_definitions(ledger_tests PRIVATE
+        MIGRATIONS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../database/migrations"
+    )
+    catch_discover_tests(ledger_tests ADD_TAGS_AS_LABELS PROPERTIES TIMEOUT 30)
 
     add_executable(order_repository_tests
         tests/integration/order_repository.cpp
