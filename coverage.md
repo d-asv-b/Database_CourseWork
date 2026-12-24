@@ -1,4 +1,4 @@
-## Покрытие строк backend — 84.1% (3446 из 4099)
+## Покрытие строк backend — 83.8% (3735 из 4458)
 
 | Файл в `backend/src` | Покрыто строк | Покрытие |
 |---|---:|---:|
@@ -22,7 +22,7 @@
 | `api/registration.cpp` | 42/43 | 97.7% |
 | `api/registration_error.cpp` | 11/11 | 100.0% |
 | `api/transfers.cpp` | 61/82 | 74.4% |
-| `app/app.cpp` | 0/46 | 0.0% |
+| `app/app.cpp` | 0/48 | 0.0% |
 | `app/config.cpp` | 16/135 | 11.9% |
 | `app/config.hpp` | 5/5 | 100.0% |
 | `app/logging.cpp` | 0/12 | 0.0% |
@@ -68,9 +68,12 @@
 | `matching/order_book.hpp` | 6/6 | 100.0% |
 | `oms/admission.cpp` | 34/40 | 85.0% |
 | `oms/cancellation.cpp` | 23/29 | 79.3% |
-| `oms/market_queue.cpp` | 133/149 | 89.3% |
+| `oms/market_queue.cpp` | 163/178 | 91.6% |
 | `oms/market_queue.hpp` | 23/28 | 82.1% |
 | `oms/order.cpp` | 59/59 | 100.0% |
-| `oms/placement.cpp` | 123/149 | 82.6% |
-| `oms/settlement.cpp` | 124/129 | 96.1% |
+| `oms/placement.cpp` | 175/249 | 70.3% |
+| `oms/recovery.cpp` | 34/37 | 91.9% |
+| `oms/settlement.cpp` | 125/130 | 96.2% |
+| `simulation/generator.cpp` | 79/84 | 94.0% |
+| `simulation/simulator.cpp` | 93/106 | 87.7% |
 | `transfers/transfer_service.cpp` | 49/58 | 84.5% |
