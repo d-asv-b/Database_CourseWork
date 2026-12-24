@@ -27,22 +27,39 @@ namespace exchange::database {
             const Amount& left,
             ReservationStatus status
         ) {
-            return read(tx.exec(
-                R"sql(
-                UPDATE reservations SET remaining_amount = $1, status = $2
+            static constexpr auto query = R"sql(
+                UPDATE reservations
+                SET remaining_amount = $1, status = $2
                 WHERE id = $3 AND account_id = $4 AND order_id = $5
                     AND status = 'ACTIVE' AND remaining_amount = $6
                 RETURNING *
-            )sql",
-                pqxx::params{
-                    left,
-                    status,
-                    locked.id,
-                    locked.account,
-                    locked.order,
-                    locked.remaining
-                }
-            ));
+            )sql";
+
+            const pqxx::params params{
+                left,
+                status,
+                locked.id,
+                locked.account,
+                locked.order,
+                locked.remaining,
+            };
+            return read(tx.exec(query, params));
+        }
+
+        ReservationStatus determineReservationStatus(
+            const Amount& remaining,
+            const Amount& spent,
+            const Amount& left
+        ) {
+            if (left.value().isPositive()) {
+                return ReservationStatus::Active;
+            }
+
+            if (spent == remaining) {
+                return ReservationStatus::Consumed;
+            }
+
+            return ReservationStatus::Released;
         }
     }
 
@@ -55,25 +72,28 @@ namespace exchange::database {
         if (!required.value().isPositive()) {
             throw std::invalid_argument("Reserve must be positive");
         }
-        const auto account = tx.exec(
-            "SELECT id FROM accounts WHERE user_id = $1 AND asset_id = $2 FOR UPDATE",
-            pqxx::params{owner, asset}
-        );
+
+        static constexpr auto lockQuery = R"sql(
+            SELECT id FROM accounts
+            WHERE user_id = $1 AND asset_id = $2
+            FOR UPDATE
+        )sql";
+        const auto account = tx.exec(lockQuery, pqxx::params{owner, asset});
         if (account.empty()) {
             return std::nullopt;
         }
-        const auto id = account.one_row()[0].as<AccountId>();
+
         // Новый снимок READ COMMITTED после ожидания конкурентного резерва.
-        const auto available = tx.exec(
-            R"sql(
-                SELECT balance - COALESCE((
-                    SELECT SUM(remaining_amount) FROM reservations
-                    WHERE account_id = $1 AND status = 'ACTIVE'
-                ), 0)
-                FROM accounts WHERE id = $1
-            )sql",
-            pqxx::params{id}
-        ).one_row()[0].as<Amount>();
+        static constexpr auto availableQuery = R"sql(
+            SELECT balance - COALESCE((
+                SELECT SUM(remaining_amount) FROM reservations
+                WHERE account_id = $1 AND status = 'ACTIVE'
+            ), 0)
+            FROM accounts WHERE id = $1
+        )sql";
+        const auto id = account.one_row()[0].as<AccountId>();
+        const auto result = tx.exec(availableQuery, pqxx::params{id});
+        const auto available = result.one_row()[0].as<Amount>();
 
         if (available < required) {
             return std::nullopt;
@@ -88,20 +108,18 @@ namespace exchange::database {
         OrderId order,
         const Amount& amount
     ) {
-        return read(tx.exec(
-            R"sql(
+        static constexpr auto query = R"sql(
             INSERT INTO reservations (account_id, order_id, amount, remaining_amount)
-            VALUES ($1, $2, $3, $3) RETURNING *
-        )sql",
-            pqxx::params{account, order, amount}
-        ));
+            VALUES ($1, $2, $3, $3)
+            RETURNING *
+        )sql";
+
+        return read(tx.exec(query, pqxx::params{account, order, amount}));
     }
 
     Reservation ReservationRepository::lock(Transaction& tx, OrderId order) {
-        return read(tx.exec(
-            "SELECT * FROM reservations WHERE order_id = $1 FOR UPDATE",
-            pqxx::params{order}
-        ));
+        static constexpr auto query = "SELECT * FROM reservations WHERE order_id = $1 FOR UPDATE";
+        return read(tx.exec(query, pqxx::params{order}));
     }
 
     Reservation ReservationRepository::consume(
@@ -110,14 +128,18 @@ namespace exchange::database {
         const Amount& spent,
         const Amount& left
     ) {
-        if (!spent.value().isPositive() || left.value().isNegative() || spent > locked.remaining ||
-            left > locked.remaining - spent) {
+        const bool invalidSpend = !spent.value().isPositive() || spent > locked.remaining;
+        if (invalidSpend) {
             throw std::invalid_argument("Invalid reservation consumption");
         }
+
+        const bool invalidRemainder = left.value().isNegative() || left > locked.remaining - spent;
+        if (invalidRemainder) {
+            throw std::invalid_argument("Invalid reservation consumption");
+        }
+
         // Разница между лимитом и ценой maker сразу возвращается в доступный остаток.
-        const auto status = left.value().isPositive()   ? ReservationStatus::Active
-                            : spent == locked.remaining ? ReservationStatus::Consumed
-                                                        : ReservationStatus::Released;
+        const auto status = determineReservationStatus(locked.remaining, spent, left);
         return update(tx, locked, left, status);
     }
 

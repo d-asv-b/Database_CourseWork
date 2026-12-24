@@ -6,6 +6,20 @@
 #include <utility>
 
 namespace exchange::oms {
+    namespace {
+        types::Amount calculateReservationAmount(const PlaceOrder& command) {
+            if (command.side == types::OrderSide::Sell) {
+                return types::Amount{command.quantity.value()};
+            }
+
+            if (command.type == types::OrderType::Limit) {
+                return types::notional(*command.price, command.quantity);
+            }
+
+            return *command.maxQuoteAmount;
+        }
+    }
+
     std::expected<AcceptedOrder, AdmissionError> AdmissionService::accept(
         database::Transaction& tx,
         const PlaceOrder& command
@@ -18,17 +32,10 @@ namespace exchange::oms {
 
         const bool sell = command.side == types::OrderSide::Sell;
         const auto asset = sell ? market.baseAssetId : market.quoteAssetId;
-        const auto amount = sell ? types::Amount{command.quantity.value()}
-                            : command.type == types::OrderType::Limit
-                                ? types::notional(*command.price, command.quantity)
-                                : *command.maxQuoteAmount;
+        const auto amount = calculateReservationAmount(command);
 
-        const auto account = ReservationRepository::lockFundedAccount(
-            tx,
-            command.userId,
-            asset,
-            amount
-        );
+        const auto account =
+            ReservationRepository::lockFundedAccount(tx, command.userId, asset, amount);
 
         if (!account) {
             return std::unexpected(AdmissionError::InsufficientFunds);
