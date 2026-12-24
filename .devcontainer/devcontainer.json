@@ -5,7 +5,8 @@
     "context": ".."
   },
   "appPort": [
-      "127.0.0.1:8080:8080"
+      "127.0.0.1:8080:8080",
+      "127.0.0.1:5173:5173"
   ],
   "features": {
     "ghcr.io/devcontainers/features/node:1": { "version": "24" }

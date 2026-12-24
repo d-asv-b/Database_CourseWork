@@ -1,0 +1,43 @@
+@import 'tailwindcss';
+@import 'tw-animate-css';
+
+@custom-variant dark (&:is(.dark *));
+
+@theme {
+  --color-background: #0d1118;
+  --color-foreground: #eef2fa;
+  --color-card: #161d28;
+  --color-card-foreground: var(--color-foreground);
+  --color-popover: var(--color-card);
+  --color-popover-foreground: var(--color-foreground);
+  --color-primary: #77b8ff;
+  --color-primary-foreground: #071729;
+  --color-muted: #202a39;
+  --color-muted-foreground: #a6b4c8;
+  --color-secondary: var(--color-muted);
+  --color-secondary-foreground: var(--color-foreground);
+  --color-accent: #28364a;
+  --color-accent-foreground: var(--color-foreground);
+  --color-border: #303c4d;
+  --color-input: #495870;
+  --color-ring: var(--color-primary);
+  --color-destructive: #ff727e;
+  --color-buy: #4ed6a0;
+  --color-sell: var(--color-destructive);
+  --color-success: var(--color-buy);
+  --color-warning: #f6c462;
+  --radius-md: 0.5rem;
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  body {
+    color-scheme: dark;
+    @apply bg-background font-sans text-foreground tabular-nums antialiased;
+  }
+  :focus-visible {
+    @apply outline-2 outline-offset-2 outline-ring;
+  }
+}

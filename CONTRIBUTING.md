@@ -1,4 +1,4 @@
-# Как вносить изменения в backend и базу данных
+# Как вносить изменения в проект
 
 Для C++23 в `backend/src` и `backend/tests` используем [`.clang-format`](.clang-format)
 в корне репозитория. Правила для SQL применяем к миграциям, коду C++ и тестам.
@@ -125,3 +125,17 @@ git diff --cached
 
 Если изменения затрагивают PostgreSQL, запустите `bash tests/migrations.sh`
 и `./backend/test.sh`. Подготовка базы и окружения описана в [README](README.md).
+
+## Frontend
+
+Выполняйте команды из `frontend/` внутри Dev Container с Node.js 24.
+Запуск и настройка API описаны в [frontend/README.md](frontend/README.md).
+При изменении зависимостей добавляйте в коммит и `package-lock.json`.
+
+- Используем строгий TypeScript. Компоненты называем в `PascalCase`, хуки — `useSomething`.
+- В `src/app` собираем приложение, в `pages` — страницы, в `features` — логику отдельных функций. Общие компоненты размещаем в `shared/ui`. Для импорта из `src` используем `@/`.
+- Цвета задаём через семантические классы Tailwind из `src/styles/globals.css`. Компоненты shadcn/ui добавляем по мере необходимости и проверяем изменения исходников.
+- В `VITE_*` не должно быть секретов. Не пишем пароли и токены в логи и Web Storage. Значения `BIGINT` и `Decimal` из API сохраняем строками, время передаём в UTC.
+
+Перед коммитом выполните `npm run format:check`, `npm run lint`, `npm run typecheck`
+и `npm run build`. Чтобы применить форматирование, используйте `npm run format`.
