@@ -11,7 +11,7 @@ import time
 
 HOUR = 3600000
 URL = "https://data-api.binance.vision/api/v3/klines?symbol=BTCUSDT&interval=1h&limit=25"
-REJECTIONS = {"REQUEST_CONFLICT", "INVALID_ORDER", "MARKET_NOT_FOUND", "INSUFFICIENT_FUNDS"}
+LEGACY_ACCEPTED = {"OPEN", "PARTIALLY_FILLED", "FILLED", "CANCELED"}
 
 
 def price(text):
@@ -58,7 +58,7 @@ def fetch(hours):
         except ValueError:
             previous = {}
         if isinstance(previous, dict) and previous.get("end") == end:
-            return candles(previous["rows"], end, hours)
+            return candles(previous.get("rows"), end, hours)
 
         cache.seek(0)
         cache.truncate()
@@ -89,7 +89,16 @@ def compare(payload):
     # более поздняя из двух заявок, в том числе при частичном исполнении.
     order_hours = {}
     for index, item in enumerate(commands):
-        if item["action"] == "place" and item["result"] not in REJECTIONS:
+        if item["action"] != "place":
+            continue
+        # В первых архивах X01 записан только статус или код отказа.
+        if "accepted" in item:
+            accepted = item["accepted"]
+        else:
+            accepted = item["result"] in LEGACY_ACCEPTED
+        if not isinstance(accepted, bool):
+            raise ValueError("Invalid placement acceptance flag")
+        if accepted:
             order_hours[len(order_hours) + 1] = index // steps
     if len(order_hours) != len(payload["results"]["orders"]):
         raise ValueError("Order history does not match the journal")

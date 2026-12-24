@@ -27,6 +27,17 @@ class ReferenceTest(unittest.TestCase):
             self.assertEqual(day[-1]["start_ms"], 23 * reference.HOUR)
             self.assertEqual(day[0]["reference"], "101")
 
+    def test_current_cache_without_rows(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(Path, "home", return_value=Path(folder)):
+            cache = Path(folder) / ".cache" / "exchange-scenario" / "btc-hourly.json"
+            cache.parent.mkdir(parents=True)
+            cache.write_text(json.dumps({"end": 24 * reference.HOUR}))
+            with patch("reference.time.time", return_value=24 * 3600 + 1), patch(
+                "reference.subprocess.check_output", side_effect=AssertionError("Unexpected network")
+            ):
+                with self.assertRaises(ValueError):
+                    reference.fetch(12)
+
     def test_invalid_history(self):
         end = 24 * reference.HOUR
         with self.assertRaises(ValueError):
@@ -40,8 +51,9 @@ class ReferenceTest(unittest.TestCase):
     def test_last_execution_and_missing_hours(self):
         history = reference.candles(series(), 12 * reference.HOUR, 12)
         accepted = {"action": "place", "result": "OPEN"}
-        commands = [accepted, {"action": "place", "result": "INSUFFICIENT_FUNDS"},
-                    {"action": "cancel"}, accepted] + [accepted] * 20
+        rejected = {"action": "place", "accepted": False, "result": "NEW_FAILURE"}
+        placed = {"action": "place", "accepted": True, "result": "NEW_STATUS"}
+        commands = [accepted, rejected, {"action": "cancel"}, accepted] + [placed] * 20
         results = {"orders": [None] * 22, "trades": [
             [1, 2, "101", "1"], [2, 1, "105", "1"], [3, 1, "97", "1"]]}
         report = reference.compare({

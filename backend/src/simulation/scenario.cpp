@@ -139,6 +139,7 @@ namespace {
             else {
                 const auto& placed = std::get<oms::PlacementResult>(step.outcome).value();
                 item = placement(step.intent.placement);
+                item["accepted"] = placed.has_value();
                 item["result"] = outcome(placed);
                 if (placed) {
                     positions.emplace(placed->id, index);
@@ -180,6 +181,14 @@ namespace {
                     result.set_value(std::move(value));
                 });
                 const auto placed = result.get_future().get().value();
+                if (item.isMember("accepted")) {
+                    const bool accepted = fromJson<bool>(item["accepted"]);
+                    if (accepted != placed.has_value()) {
+                        throw std::runtime_error(
+                            "Different placement acceptance at command " + std::to_string(index)
+                        );
+                    }
+                }
                 status = outcome(placed);
                 if (placed) {
                     orders.emplace(index, placed->id);

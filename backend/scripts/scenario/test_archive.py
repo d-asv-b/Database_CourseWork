@@ -13,6 +13,18 @@ import reference
 
 
 class ScenarioTest(unittest.TestCase):
+    def test_missing_cache_rows_keeps_matching(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(Path, "home", return_value=Path(folder)):
+            cache = Path(folder) / ".cache" / "exchange-scenario" / "btc-hourly.json"
+            cache.parent.mkdir(parents=True)
+            cache.write_text(json.dumps({"end": 24 * reference.HOUR}))
+            path = Path(folder) / "local.json"
+            with patch("reference.time.time", return_value=24 * 3600 + 1):
+                archive.record(path, RUNNER, 789, 120, 12)
+            payload = archive.load(path)
+            self.assertTrue(payload["reference"]["fallback"])
+            self.assertTrue(payload["results"]["trades"])
+
     def test_external_reference(self):
         history = [{"start_ms": i * reference.HOUR, "open": str(40000 + i * 10),
                     "reference": str(40000 + i * 10), "close": "40200"} for i in range(12)]
@@ -24,6 +36,8 @@ class ScenarioTest(unittest.TestCase):
             self.assertEqual(payload["reference"]["candles"], history)
             checked = set()
             for item in payload["commands"]:
+                if item["action"] == "place":
+                    self.assertIsInstance(item["accepted"], bool)
                 if item.get("type") == "LIMIT":
                     hour = item["index"] // 20
                     offset = abs(int(item["price"]) - int(history[hour]["reference"]))
