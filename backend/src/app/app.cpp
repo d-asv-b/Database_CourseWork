@@ -1,5 +1,6 @@
 #include "app.hpp"
 
+#include "api/accounts.hpp"
 #include "api/authentication.hpp"
 #include "api/registration.hpp"
 #include "config.hpp"
@@ -44,6 +45,7 @@ namespace exchange::app {
         spdlog::info("Initializing API...");
         _api.initialize();
         server::registerIdentityRoute(_registration);
+        server::registerAccountRoute(_db, _sessions);
         server::registerAuthenticationRoutes(
             _authentication,
             _sessions,

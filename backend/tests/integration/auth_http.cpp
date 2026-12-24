@@ -1,6 +1,7 @@
 #include "identity_schema.hpp"
 #include "test_database.hpp"
 
+#include "api/accounts.hpp"
 #include "api/authentication.hpp"
 #include "api/authorization.hpp"
 #include "api/http.hpp"
@@ -229,6 +230,48 @@ namespace {
         CHECK(denied->getHeader("access-control-allow-credentials").empty());
     }
 
+    void verifyAccounts(
+        const drogon::HttpClientPtr& client,
+        test::IdentitySchema& schema,
+        const IssuedTokens& trader,
+        const IssuedTokens& admin,
+        const std::string& traderId,
+        const std::string& adminId
+    ) {
+        constexpr auto path = "/api/v1/accounts";
+        CHECK(send(client, drogon::Get, path)->statusCode() == drogon::k401Unauthorized);
+        const auto empty = send(client, drogon::Get, path, {.access = trader.access});
+        REQUIRE(jsonBody(empty).isArray());
+        CHECK(jsonBody(empty).empty());
+        {
+            pqxx::work tx(schema.admin);
+            tx.exec("INSERT INTO assets VALUES (1,'BTC','Bitcoin',8),(2,'USD','Dollar',2)");
+            tx.exec(
+                "INSERT INTO accounts(user_id,asset_id,account_type,balance) VALUES "
+                "($1,1,'USER',1.25),($2,1,'USER',7),(NULL,1,'SYSTEM',20)",
+                pqxx::params{traderId, adminId}
+            );
+            tx.commit();
+        }
+        auto get = [&](const std::string& access, const std::string& owner) {
+            auto req = drogon::HttpRequest::newHttpRequest();
+            req->setMethod(drogon::Get);
+            req->setPath(path);
+            req->setParameter("user_id", owner);
+            req->addHeader("Authorization", "Bearer " + access);
+            return send(client, req);
+        };
+        const auto own = send(client, drogon::Get, path, {.access = trader.access});
+        REQUIRE(own->statusCode() == drogon::k200OK);
+        REQUIRE(jsonBody(own).size() == 1);
+        CHECK(jsonBody(own)[0]["available"].asString() == "1.25");
+        CHECK(get(trader.access, adminId)->statusCode() == drogon::k403Forbidden);
+        CHECK(get(trader.access, "bad")->statusCode() == drogon::k400BadRequest);
+        const auto allowed = get(admin.access, traderId);
+        REQUIRE(allowed->statusCode() == drogon::k200OK);
+        CHECK(jsonBody(allowed) == jsonBody(own));
+    }
+
     void verifyAuthFlow(
         const drogon::HttpClientPtr& client,
         test::IdentitySchema& schema,
@@ -322,6 +365,7 @@ namespace {
             issuedTokens(send(client, drogon::Post, loginPath, {.csrf = "1", .body = adminLogin}));
 
         verifyStoredTokens(schema, trader);
+        verifyAccounts(client, schema, trader, admin, traderId, adminId);
         CHECK(
             send(client, drogon::Get, "/api/v1/test/role", {.access = trader.access})
                 ->statusCode() == drogon::k403Forbidden
@@ -461,7 +505,7 @@ TEST_CASE(
     "[integration][postgres]"
 ) {
     const auto config = test::databaseConfig();
-    test::IdentitySchema schema(config);
+    test::IdentitySchema schema(config, true);
     database::Database db(schema.config, 1);
     db.connect();
 
@@ -488,6 +532,7 @@ TEST_CASE(
         serverConfig,
         authConfig.secure_cookie
     );
+    server::registerAccountRoute(db, sessions);
     registerTestRoutes(sessions);
 
     std::jthread worker;
