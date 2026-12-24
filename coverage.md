@@ -1,4 +1,4 @@
-## Покрытие строк backend — 84.8% (4447 из 5243)
+## Покрытие строк backend — 84.9% (4476 из 5275)
 
 | Файл в `backend/src` | Покрыто строк | Покрытие |
 |---|---:|---:|
@@ -45,7 +45,7 @@
 | `db/identity_repository.cpp` | 43/43 | 100.0% |
 | `db/ledger_repository.cpp` | 95/102 | 93.1% |
 | `db/market_data_repository.cpp` | 53/55 | 96.4% |
-| `db/order_repository.cpp` | 182/191 | 95.3% |
+| `db/order_repository.cpp` | 183/191 | 95.8% |
 | `db/reservation_repository.cpp` | 53/54 | 98.1% |
 | `db/session_repository.cpp` | 71/74 | 95.9% |
 | `db/simulation_repository.cpp` | 33/35 | 94.3% |
@@ -80,7 +80,7 @@
 | `oms/recovery.cpp` | 40/49 | 81.6% |
 | `oms/settlement.cpp` | 130/135 | 96.3% |
 | `simulation/controller.cpp` | 115/143 | 80.4% |
-| `simulation/generator.cpp` | 79/84 | 94.0% |
-| `simulation/scenario.cpp` | 118/140 | 84.3% |
+| `simulation/generator.cpp` | 83/88 | 94.3% |
+| `simulation/scenario.cpp` | 142/168 | 84.5% |
 | `simulation/simulator.cpp` | 97/111 | 87.4% |
 | `transfers/transfer_service.cpp` | 49/58 | 84.5% |
