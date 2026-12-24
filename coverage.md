@@ -1,7 +1,8 @@
-## Покрытие строк backend — 80.4% (1722 из 2142)
+## Покрытие строк backend — 80.8% (1792 из 2217)
 
 | Файл в `backend/src` | Покрыто строк | Покрытие |
 |---|---:|---:|
+| `api/accounts.cpp` | 44/44 | 100.0% |
 | `api/api.cpp` | 0/72 | 0.0% |
 | `api/api.hpp` | 0/1 | 0.0% |
 | `api/authentication.cpp` | 96/100 | 96.0% |
@@ -15,12 +16,13 @@
 | `api/http.hpp` | 22/24 | 91.7% |
 | `api/registration.cpp` | 42/43 | 97.7% |
 | `api/registration_error.cpp` | 11/11 | 100.0% |
-| `app/app.cpp` | 0/36 | 0.0% |
+| `app/app.cpp` | 0/37 | 0.0% |
 | `app/config.cpp` | 16/131 | 12.2% |
 | `app/config.hpp` | 5/5 | 100.0% |
 | `app/logging.cpp` | 0/12 | 0.0% |
 | `conversion/domain_text.cpp` | 76/78 | 97.4% |
 | `conversion/domain_text.hpp` | 16/16 | 100.0% |
+| `db/account_repository.cpp` | 26/30 | 86.7% |
 | `db/database.cpp` | 92/128 | 71.9% |
 | `db/database.hpp` | 13/13 | 100.0% |
 | `db/demo_repository.cpp` | 0/15 | 0.0% |
