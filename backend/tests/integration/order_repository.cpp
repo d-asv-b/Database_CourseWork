@@ -2,6 +2,8 @@
 #include "app/config.hpp"
 #include "db/database.hpp"
 #include "db/domain_sql.hpp"
+#include "db/reservation_repository.hpp"
+#include "oms/admission.hpp"
 #include "test_database.hpp"
 
 #include <chrono>
@@ -14,6 +16,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <type_traits>
 #include <utility>
 
@@ -72,6 +75,10 @@ namespace {
         };
     }
 
+    oms::Order acceptOrder(database::Transaction& tx, const oms::PlaceOrder& command) {
+        return oms::AdmissionService::accept(tx, command).value().order;
+    }
+
     class Fixture {
         private:
             pqxx::connection _admin;
@@ -91,7 +98,10 @@ namespace {
                 tx.exec("CREATE SCHEMA " + _schema);
                 tx.exec("SET LOCAL search_path TO " + _schema);
                 for (const auto* file :
-                     {"0002_identity.sql", "0003_trading.sql", "0006_orders_market_history.sql"}) {
+                     {"0002_identity.sql",
+                      "0003_trading.sql",
+                      "0005_finance.sql",
+                      "0006_orders_market_history.sql"}) {
                     std::ifstream stream(std::string(MIGRATIONS_DIR) + "/" + file);
                     REQUIRE(stream.is_open());
                     tx.exec(std::string(std::istreambuf_iterator<char>{stream}, {}));
@@ -102,6 +112,8 @@ namespace {
                         (-2, 'seller@example.org', 'Seller', 'hash');
                     INSERT INTO assets (id, symbol, name, decimals)
                     VALUES (-1, 'BTC', 'Bitcoin', 8), (-2, 'USDT', 'Tether', 6);
+                    INSERT INTO accounts (id, user_id, asset_id, account_type, balance)
+                    VALUES (-1, -1, -2, 'USER', 0.15), (-2, -2, -1, 'USER', 0.01);
                     INSERT INTO markets (
                         id, base_asset_id, quote_asset_id, tick_size, quantity_step, min_quantity, status
                     )
@@ -110,6 +122,26 @@ namespace {
                 )sql")
                     .no_rows();
                 tx.commit();
+            }
+
+            bool waitsFor(int blocker) {
+                pqxx::nontransaction monitor(_admin);
+                const auto deadline = std::chrono::steady_clock::now() + 3s;
+                do {
+                    if (monitor
+                            .exec(
+                                "SELECT EXISTS (SELECT FROM pg_stat_activity "
+                                "WHERE $1 = ANY(pg_blocking_pids(pid)))",
+                                pqxx::params{blocker}
+                            )
+                            .one_row()[0]
+                            .as<bool>()) {
+                        return true;
+                    }
+                    std::this_thread::sleep_for(10ms);
+                }
+                while (std::chrono::steady_clock::now() < deadline);
+                return false;
             }
 
             ~Fixture() {
@@ -191,7 +223,7 @@ TEST_CASE("Order admission rejects invalid commands without storing an order", "
 
     auto command = limit();
     const auto create = [&] {
-        return fixture.run([&](Transaction& tx) { return fixture.orders.create(tx, command); });
+        return fixture.run([&](Transaction& tx) { return acceptOrder(tx, command); });
     };
 
     command.side = static_cast<OrderSide>(42);
@@ -248,8 +280,7 @@ TEST_CASE("Order admission rejects invalid commands without storing an order", "
 TEST_CASE("Repository moves an order through matching, resting and terminal states", "[postgres]") {
     Fixture fixture;
     using database::Transaction;
-    const auto maker =
-        fixture.run([&](Transaction& tx) { return fixture.orders.create(tx, limit()); });
+    const auto maker = fixture.run([&](Transaction& tx) { return acceptOrder(tx, limit()); });
     CHECK(maker.progress.status == OrderStatus::Open);
     CHECK(maker.progress.matchingPending);
     CHECK(maker.remaining() == maker.quantity);
@@ -261,7 +292,7 @@ TEST_CASE("Repository moves an order through matching, resting and terminal stat
                      [&](Transaction& tx) { return fixture.orders.listResting(tx, activeMarket); }
     ).empty());
     CHECK_THROWS_AS(
-        fixture.run([&](Transaction& tx) { return fixture.orders.create(tx, marketBuy()); }),
+        fixture.run([&](Transaction& tx) { return acceptOrder(tx, marketBuy()); }),
         pqxx::unique_violation
     );
 
@@ -293,8 +324,7 @@ TEST_CASE("Repository moves an order through matching, resting and terminal stat
         return fixture.orders.findPending(tx, activeMarket);
     }));
 
-    const auto taker =
-        fixture.run([&](Transaction& tx) { return fixture.orders.create(tx, marketBuy()); });
+    const auto taker = fixture.run([&](Transaction& tx) { return acceptOrder(tx, marketBuy()); });
     CHECK_FALSE(taker.price);
     CHECK_THROWS_AS(
         fixture.run([&](Transaction& tx) {
@@ -355,8 +385,7 @@ TEST_CASE(
 ) {
     Fixture fixture;
     using database::Transaction;
-    const auto order =
-        fixture.run([&](Transaction& tx) { return fixture.orders.create(tx, limit()); });
+    const auto order = fixture.run([&](Transaction& tx) { return acceptOrder(tx, limit()); });
 
     const auto cancel = [&](UserId owner) {
         auto result = fixture.runResult([&, owner](Transaction& tx) {
@@ -391,7 +420,7 @@ TEST_CASE("A complete MARKET SELL fill closes an OPEN order", "[postgres]") {
     auto buy = limit(buyer);
     buy.side = OrderSide::Buy;
     const auto maker = fixture.run([&](Transaction& tx) {
-        const auto accepted = fixture.orders.create(tx, buy);
+        const auto accepted = acceptOrder(tx, buy);
         return fixture.orders.rest(tx, activeMarket, accepted.id);
     });
     CHECK(maker.progress.status == OrderStatus::Open);
@@ -401,8 +430,7 @@ TEST_CASE("A complete MARKET SELL fill closes an OPEN order", "[postgres]") {
     sell.userId = seller;
     sell.side = OrderSide::Sell;
     sell.maxQuoteAmount.reset();
-    const auto taker =
-        fixture.run([&](Transaction& tx) { return fixture.orders.create(tx, sell); });
+    const auto taker = fixture.run([&](Transaction& tx) { return acceptOrder(tx, sell); });
     CHECK(taker.progress.status == OrderStatus::Open);
     CHECK_THROWS_AS(
         fixture.run([&](Transaction& tx) -> bool {
@@ -436,7 +464,8 @@ TEST_CASE("History cursor preserves equal timestamps and separates owners", "[po
     Fixture fixture;
     using database::Transaction;
     const auto older = fixture.run([&](Transaction& tx) {
-        const auto first = fixture.orders.create(tx, limit());
+        tx.exec("UPDATE accounts SET balance = 0.02 WHERE id = -2");
+        const auto first = acceptOrder(tx, limit());
         (void)fixture.orders.rest(tx, activeMarket, first.id);
         tx.exec(
             "UPDATE orders SET created_at = '2099-01-01 00:00:00+00' WHERE id = $1",
@@ -445,9 +474,9 @@ TEST_CASE("History cursor preserves equal timestamps and separates owners", "[po
         return fixture.orders.find(tx, first.id).value();
     });
     const auto newer = fixture.run([&](Transaction& tx) {
-        auto second = fixture.orders.create(tx, limit());
+        auto second = acceptOrder(tx, limit());
         (void)fixture.orders.cancelByOms(tx, activeMarket, second.id);
-        (void)fixture.orders.create(tx, marketBuy());
+        (void)acceptOrder(tx, marketBuy());
         return second;
     });
     CHECK(newer.createdAt == older.createdAt);
@@ -470,8 +499,7 @@ TEST_CASE("History cursor preserves equal timestamps and separates owners", "[po
 TEST_CASE("Concurrent fills validate the remainder after taking the market lock", "[postgres]") {
     Fixture fixture;
     using database::Transaction;
-    const auto id =
-        fixture.run([&](Transaction& tx) { return fixture.orders.create(tx, limit()).id; });
+    const auto id = fixture.run([&](Transaction& tx) { return acceptOrder(tx, limit()).id; });
     auto held = std::make_shared<std::promise<void>>();
     auto heldFuture = held->get_future();
     std::promise<void> release;
@@ -498,4 +526,215 @@ TEST_CASE("Concurrent fills validate the remainder after taking the market lock"
     const auto open = fixture.run([&](Transaction& tx) { return fixture.orders.findOpen(tx, id); });
     REQUIRE(open);
     CHECK(open->remaining() == quantity("0.004"));
+}
+
+namespace {
+    using database::ReservationRepository;
+    using database::Transaction;
+    using oms::AdmissionService;
+
+    void addSecondMarket(Fixture& fixture) {
+        fixture.run([](Transaction& tx) {
+            tx.exec(R"sql(
+                INSERT INTO assets VALUES (-3, 'ETH', 'Ether', 8);
+            )sql");
+            tx.exec(R"sql(
+                INSERT INTO markets VALUES (-3, -3, -2, 0.01, 0.001, 0.005, 'ACTIVE');
+            )sql");
+            return true;
+        });
+    }
+
+    void checkMoney(Fixture& fixture, int count) {
+        CHECK(fixture.run([count](Transaction& tx) {
+            static constexpr auto query = R"sql(
+                SELECT (SELECT count(*) FROM orders) = $1
+                    AND (SELECT count(*) FROM reservations) = $1
+                    AND (SELECT balance FROM accounts WHERE id = -1) = 0.15
+                    AND (SELECT balance FROM accounts WHERE id = -2) = 0.01
+                    AND NOT EXISTS (SELECT FROM ledger_entries)
+                    AND NOT EXISTS (SELECT FROM ledger_transactions)
+            )sql";
+            const auto result = tx.exec(query, pqxx::params{count});
+            return result.one_row()[0].as<bool>();
+        }));
+    }
+}
+
+TEST_CASE("Admission reserves the spending asset without posting money", "[postgres][reserve]") {
+    Fixture fixture;
+    auto command = limit();
+    auto expected = budget("0.01");
+    AccountId account{-2};
+    SECTION("LIMIT SELL exactly covers the account") {}
+    SECTION("MARKET SELL") {
+        command.type = OrderType::Market;
+        command.price.reset();
+    }
+    SECTION("LIMIT BUY reserves quantity times limit price") {
+        command.side = OrderSide::Buy;
+        command.userId = buyer;
+        expected = budget("0.1");
+        account = AccountId{-1};
+    }
+    SECTION("MARKET BUY reserves the entire budget") {
+        command = marketBuy();
+        command.maxQuoteAmount = budget("0.123456");
+        expected = *command.maxQuoteAmount;
+        account = AccountId{-1};
+    }
+    auto accepted =
+        fixture.run([&](Transaction& tx) { return AdmissionService::accept(tx, command); });
+    REQUIRE(accepted.has_value());
+    const auto& reserve = accepted->reservation;
+    CHECK(reserve.account == account);
+    CHECK(reserve.order == accepted->order.id);
+    CHECK(reserve.status == ReservationStatus::Active);
+    CHECK(reserve.amount == expected);
+    CHECK(reserve.remaining == expected);
+    checkMoney(fixture, 1);
+}
+
+TEST_CASE("Admission failure leaves neither order nor reservation", "[postgres][reserve]") {
+    Fixture fixture;
+    SECTION("Missing spending account") {
+        auto result =
+            fixture.run([](Transaction& tx) { return AdmissionService::accept(tx, limit(buyer)); });
+        REQUIRE_FALSE(result.has_value());
+        CHECK(result.error() == oms::AdmissionError::InsufficientFunds);
+    }
+    SECTION("Rollback after both inserts") {
+        auto result = fixture.runResult([](Transaction& tx) {
+            auto accepted = AdmissionService::accept(tx, marketBuy());
+            tx.exec("SELECT 1 / 0");
+            return accepted;
+        });
+        REQUIRE_FALSE(result.has_value());
+    }
+    checkMoney(fixture, 0);
+}
+
+TEST_CASE("Two markets contend for the same quote balance", "[postgres][reserve]") {
+    Fixture fixture;
+    addSecondMarket(fixture);
+    std::promise<void> release;
+    auto gate = release.get_future().share();
+    auto held = std::make_shared<std::promise<int>>();
+    auto ready = held->get_future();
+    auto first = fixture.start([held, gate](Transaction& tx) {
+        auto accepted = AdmissionService::accept(tx, marketBuy());
+        held->set_value(tx.exec("SELECT pg_backend_pid()").one_row()[0].as<int>());
+        if (gate.wait_for(5s) != std::future_status::ready) {
+            throw std::runtime_error("Admission test timed out");
+        }
+        return accepted;
+    });
+    REQUIRE(ready.wait_for(4s) == std::future_status::ready);
+    auto second = fixture.start([](Transaction& tx) {
+        auto command = marketBuy();
+        command.marketId = MarketId{-3};
+        return AdmissionService::accept(tx, command);
+    });
+    const auto waiting = fixture.waitsFor(ready.get());
+    release.set_value();
+    CHECK(waiting);
+    REQUIRE(first.get().has_value());
+    auto rejected = second.get();
+    REQUIRE_FALSE(rejected.has_value());
+    CHECK(rejected.error() == oms::AdmissionError::InsufficientFunds);
+    checkMoney(fixture, 1);
+}
+
+TEST_CASE("Reservation transitions preserve original amount", "[postgres][reserve]") {
+    Fixture fixture;
+    auto result = fixture.run([](Transaction& tx) {
+        auto accepted = AdmissionService::accept(tx, marketBuy()).value();
+        auto locked = ReservationRepository::lock(tx, accepted.order.id);
+        return ReservationRepository::consume(tx, locked, budget("0.04"), budget("0.06"));
+    });
+    CHECK(result.status == ReservationStatus::Active);
+    CHECK(result.amount == budget("0.1"));
+    CHECK(result.remaining == budget("0.06"));
+    SECTION("Release unused remainder") {
+        auto closed = fixture.run([&](Transaction& tx) {
+            return ReservationRepository::release(
+                tx,
+                ReservationRepository::lock(tx, result.order)
+            );
+        });
+        CHECK(closed.status == ReservationStatus::Released);
+        CHECK(closed.remaining == budget("0"));
+    }
+    SECTION("Repeated release fails even with a stale active reservation") {
+        fixture.run([&](Transaction& tx) {
+            return ReservationRepository::release(
+                tx,
+                ReservationRepository::lock(tx, result.order)
+            );
+        });
+        CHECK_THROWS_AS(
+            fixture.run([&](Transaction& tx) {
+                return ReservationRepository::release(tx, result);
+            }),
+            pqxx::unexpected_rows
+        );
+    }
+    SECTION("Consume last step") {
+        auto closed = fixture.run([&](Transaction& tx) {
+            return ReservationRepository::consume(
+                tx,
+                ReservationRepository::lock(tx, result.order),
+                budget("0.06"),
+                budget("0")
+            );
+        });
+        CHECK(closed.status == ReservationStatus::Consumed);
+    }
+    SECTION("Reject excessive spending") {
+        CHECK_THROWS_AS(
+            fixture.run([&](Transaction& tx) {
+                return ReservationRepository::consume(
+                    tx,
+                    ReservationRepository::lock(tx, result.order),
+                    budget("0.07"),
+                    budget("0")
+                );
+            }),
+            std::invalid_argument
+        );
+    }
+    checkMoney(fixture, 1);
+}
+
+TEST_CASE("Consumption releases unused budget and rejects invalid amounts", "[postgres][reserve]") {
+    Fixture fixture;
+    const auto order = fixture.run([](Transaction& tx) { return acceptOrder(tx, marketBuy()); });
+    const auto consume = [&](const Amount& spent, const Amount& left) {
+        return fixture.run([&](Transaction& tx) {
+            const auto locked = ReservationRepository::lock(tx, order.id);
+            return ReservationRepository::consume(tx, locked, spent, left);
+        });
+    };
+
+    SECTION("Partial fill frees the price difference") {
+        const auto active = consume(budget("0.04"), budget("0.05"));
+        CHECK(active.status == ReservationStatus::Active);
+        CHECK(active.remaining == budget("0.05"));
+        CHECK(active.amount == budget("0.1"));
+    }
+    SECTION("Final fill releases the unspent budget") {
+        const auto closed = consume(budget("0.08"), budget("0"));
+        CHECK(closed.status == ReservationStatus::Released);
+        CHECK(closed.remaining == budget("0"));
+    }
+    SECTION("Invalid consumption preserves the full reservation") {
+        CHECK_THROWS_AS(consume(budget("0.04"), budget("0.07")), std::invalid_argument);
+        CHECK_THROWS_AS(consume(budget("0"), budget("0.1")), std::invalid_argument);
+        CHECK_THROWS_AS(consume(budget("0.04"), budget("-0.01")), std::invalid_argument);
+        const auto unchanged =
+            fixture.run([&](Transaction& tx) { return ReservationRepository::lock(tx, order.id); });
+        CHECK(unchanged.status == ReservationStatus::Active);
+        CHECK(unchanged.remaining == budget("0.1"));
+    }
+    checkMoney(fixture, 1);
 }

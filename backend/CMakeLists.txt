@@ -36,6 +36,8 @@ add_library(exchange_matching src/matching/order_book.cpp)
 target_link_libraries(exchange_matching PUBLIC exchange_domain)
 
 add_library(exchange_orders
+    src/db/reservation_repository.cpp
+    src/oms/admission.cpp
     src/db/order_repository.cpp
     src/oms/order.cpp
 )
