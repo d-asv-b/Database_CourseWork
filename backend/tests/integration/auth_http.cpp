@@ -7,6 +7,7 @@
 #include "api/catalog.hpp"
 #include "api/http.hpp"
 #include "api/registration.hpp"
+#include "api/transfers.hpp"
 #include "app/config.hpp"
 #include "catalog/catalog_service.hpp"
 #include "conversion/domain_text.hpp"
@@ -61,6 +62,7 @@ namespace {
             std::string_view access{};
             std::string_view refresh{};
             std::string_view userId{};
+            std::string_view key{};
     };
 
     drogon::HttpResponsePtr send(
@@ -101,6 +103,9 @@ namespace {
         }
         if (!data.userId.empty()) {
             request->setParameter("id", std::string(data.userId));
+        }
+        if (!data.key.empty()) {
+            request->addHeader("Idempotency-Key", std::string(data.key));
         }
         return send(client, request);
     }
@@ -469,6 +474,81 @@ namespace {
         CHECK(jsonBody(allowed) == jsonBody(own));
     }
 
+    void verifyTransfers(
+        const drogon::HttpClientPtr& client,
+        test::IdentitySchema& schema,
+        const IssuedTokens& trader,
+        const IssuedTokens& admin
+    ) {
+        using namespace drogon;
+        constexpr auto path = "/api/v1/transfers";
+        auto preflight = HttpRequest::newHttpRequest();
+        preflight->setMethod(Options);
+        preflight->setPath(path);
+        preflight->addHeader("Origin", std::string(allowedOrigin));
+        preflight->addHeader("Access-Control-Request-Method", "POST");
+        preflight->addHeader(
+            "Access-Control-Request-Headers",
+            "idempotency-key, authorization, content-type"
+        );
+        CHECK(send(client, preflight)->statusCode() == k204NoContent);
+
+        const auto asset = [&] {
+            pqxx::read_transaction tx(schema.admin);
+            return tx.exec("SELECT id FROM assets WHERE symbol = 'USD'")
+                .one_row_ref()[0]
+                .as<std::string>();
+        }();
+        const auto body =
+            "{\"asset_id\":\"" + asset + "\",\"direction\":\"DEPOSIT\",\"amount\":\"5.00\"}";
+        CHECK(
+            send(client, Post, path, {.body = body, .key = "payment"})->statusCode() ==
+            k401Unauthorized
+        );
+        CHECK(
+            send(client, Post, path, {.body = body, .access = trader.access})->statusCode() ==
+            k400BadRequest
+        );
+        const auto deposit =
+            send(client, Post, path, {.body = body, .access = trader.access, .key = "payment"});
+        REQUIRE(deposit->statusCode() == k201Created);
+        const auto repeated =
+            send(client, Post, path, {.body = body, .access = trader.access, .key = "payment"});
+        REQUIRE(repeated->statusCode() == k201Created);
+        CHECK(jsonBody(deposit) == jsonBody(repeated));
+        CHECK(jsonBody(deposit)["status"].asString() == "COMPLETED");
+
+        const auto withdrawal =
+            "{\"asset_id\":\"" + asset + "\",\"direction\":\"WITHDRAW\",\"amount\":\"7\"}";
+        CHECK(
+            send(
+                client,
+                Post,
+                path,
+                {.body = withdrawal, .access = trader.access, .key = "payment"}
+            )
+                ->statusCode() == k409Conflict
+        );
+        CHECK(
+            send(
+                client,
+                Post,
+                path,
+                {.body = withdrawal, .access = trader.access, .key = "no-funds"}
+            )
+                ->statusCode() == k422UnprocessableEntity
+        );
+        const auto own = send(client, Get, path, {.access = trader.access});
+        REQUIRE(own->statusCode() == k200OK);
+        const auto& items = jsonBody(own)["items"];
+        REQUIRE(items.size() == 2);
+        CHECK(items[0]["status"].asString() == "REJECTED");
+        CHECK(items[1] == jsonBody(deposit));
+        const auto other = send(client, Get, path, {.access = admin.access});
+        REQUIRE(other->statusCode() == k200OK);
+        CHECK(jsonBody(other)["items"].empty());
+    }
+
     void verifyAuthFlow(
         const drogon::HttpClientPtr& client,
         test::IdentitySchema& schema,
@@ -564,6 +644,7 @@ namespace {
         verifyCatalog(client, schema, traderId, trader.access, admin.access);
         verifyStoredTokens(schema, trader);
         verifyAccounts(client, schema, trader, admin, traderId, adminId);
+        verifyTransfers(client, schema, trader, admin);
         CHECK(
             send(client, drogon::Get, "/api/v1/test/role", {.access = trader.access})
                 ->statusCode() == drogon::k403Forbidden
@@ -733,6 +814,7 @@ TEST_CASE(
         authConfig.secure_cookie
     );
     server::registerAccountRoute(db, sessions);
+    server::registerTransferRoutes(db, sessions);
     registerTestRoutes(sessions);
     server::registerCatalogRoutes(catalogService, sessions);
 

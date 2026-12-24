@@ -49,6 +49,15 @@ add_library(exchange_ledger
 )
 target_link_libraries(exchange_ledger PUBLIC exchange_conversions PRIVATE spdlog::spdlog)
 
+add_library(exchange_accounts src/db/account_repository.cpp)
+target_link_libraries(exchange_accounts PUBLIC exchange_conversions PRIVATE spdlog::spdlog)
+
+add_library(exchange_transfers
+    src/db/transfer_repository.cpp
+    src/transfers/transfer_service.cpp
+)
+target_link_libraries(exchange_transfers PUBLIC exchange_accounts exchange_ledger PRIVATE spdlog::spdlog)
+
 add_library(exchange_catalog
     src/catalog/catalog_service.cpp
     src/db/catalog_repository.cpp
@@ -75,7 +84,6 @@ target_link_libraries(exchange_identity
 
 add_executable(exchange_backend
     src/api/accounts.cpp
-    src/db/account_repository.cpp
     src/main.cpp
 
     src/app/app.cpp
@@ -93,6 +101,8 @@ add_executable(exchange_backend
     src/api/http.cpp
     src/api/registration.cpp
     src/api/registration_error.cpp
+    src/api/dto/transfer.cpp
+    src/api/transfers.cpp
 
     src/db/database.cpp
     src/db/demo_repository.cpp
@@ -101,7 +111,7 @@ add_executable(exchange_backend
 target_link_libraries(exchange_backend PRIVATE spdlog::spdlog)
 target_link_libraries(exchange_backend PRIVATE Drogon::Drogon)
 target_link_libraries(exchange_backend PRIVATE exchange_conversions)
-target_link_libraries(exchange_backend PRIVATE exchange_identity exchange_catalog)
+target_link_libraries(exchange_backend PRIVATE exchange_identity exchange_catalog exchange_transfers)
 
 include(CTest)
 if(BUILD_TESTING)
@@ -140,6 +150,19 @@ if(BUILD_TESTING)
     )
     catch_discover_tests(ledger_tests ADD_TAGS_AS_LABELS PROPERTIES TIMEOUT 30)
 
+    add_executable(transfer_tests
+        tests/integration/transfers.cpp
+        src/db/database.cpp
+        src/app/config.cpp
+    )
+    target_link_libraries(transfer_tests PRIVATE
+        exchange_transfers spdlog::spdlog Catch2::Catch2WithMain
+    )
+    target_compile_definitions(transfer_tests PRIVATE
+        MIGRATIONS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../database/migrations"
+    )
+    catch_discover_tests(transfer_tests ADD_TAGS_AS_LABELS PROPERTIES TIMEOUT 30)
+
     add_executable(order_repository_tests
         tests/integration/order_repository.cpp
         src/db/database.cpp
@@ -155,7 +178,6 @@ if(BUILD_TESTING)
 
     add_executable(identity_tests
         src/api/accounts.cpp
-        src/db/account_repository.cpp
         tests/integration/accounts.cpp
         tests/unit/registration.cpp
         tests/unit/password_hasher.cpp
@@ -173,11 +195,13 @@ if(BUILD_TESTING)
         src/api/http.cpp
         src/api/registration.cpp
         src/api/registration_error.cpp
+        src/api/dto/transfer.cpp
+        src/api/transfers.cpp
         src/db/database.cpp
         src/app/config.cpp
     )
     target_link_libraries(identity_tests PRIVATE
-        exchange_identity exchange_catalog Drogon::Drogon unofficial-sodium::sodium spdlog::spdlog Catch2::Catch2WithMain
+        exchange_identity exchange_catalog exchange_transfers Drogon::Drogon unofficial-sodium::sodium spdlog::spdlog Catch2::Catch2WithMain
     )
     target_compile_definitions(identity_tests PRIVATE
         MIGRATIONS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../database/migrations"
