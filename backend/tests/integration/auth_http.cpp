@@ -482,6 +482,7 @@ namespace {
     ) {
         using namespace drogon;
         constexpr auto path = "/api/v1/transfers";
+
         auto preflight = HttpRequest::newHttpRequest();
         preflight->setMethod(Options);
         preflight->setPath(path);
@@ -501,6 +502,7 @@ namespace {
         }();
         const auto body =
             "{\"asset_id\":\"" + asset + "\",\"direction\":\"DEPOSIT\",\"amount\":\"5.00\"}";
+
         CHECK(
             send(client, Post, path, {.body = body, .key = "payment"})->statusCode() ==
             k401Unauthorized
@@ -509,9 +511,11 @@ namespace {
             send(client, Post, path, {.body = body, .access = trader.access})->statusCode() ==
             k400BadRequest
         );
+
         const auto deposit =
             send(client, Post, path, {.body = body, .access = trader.access, .key = "payment"});
         REQUIRE(deposit->statusCode() == k201Created);
+
         const auto repeated =
             send(client, Post, path, {.body = body, .access = trader.access, .key = "payment"});
         REQUIRE(repeated->statusCode() == k201Created);
@@ -520,30 +524,31 @@ namespace {
 
         const auto withdrawal =
             "{\"asset_id\":\"" + asset + "\",\"direction\":\"WITHDRAW\",\"amount\":\"7\"}";
-        CHECK(
-            send(
-                client,
-                Post,
-                path,
-                {.body = withdrawal, .access = trader.access, .key = "payment"}
-            )
-                ->statusCode() == k409Conflict
+
+        const auto conflict = send(
+            client,
+            Post,
+            path,
+            {.body = withdrawal, .access = trader.access, .key = "payment"}
         );
-        CHECK(
-            send(
-                client,
-                Post,
-                path,
-                {.body = withdrawal, .access = trader.access, .key = "no-funds"}
-            )
-                ->statusCode() == k422UnprocessableEntity
+        CHECK(conflict->statusCode() == k409Conflict);
+
+        const auto rejected = send(
+            client,
+            Post,
+            path,
+            {.body = withdrawal, .access = trader.access, .key = "no-funds"}
         );
+        CHECK(rejected->statusCode() == k422UnprocessableEntity);
+
         const auto own = send(client, Get, path, {.access = trader.access});
         REQUIRE(own->statusCode() == k200OK);
+
         const auto& items = jsonBody(own)["items"];
         REQUIRE(items.size() == 2);
         CHECK(items[0]["status"].asString() == "REJECTED");
         CHECK(items[1] == jsonBody(deposit));
+
         const auto other = send(client, Get, path, {.access = admin.access});
         REQUIRE(other->statusCode() == k200OK);
         CHECK(jsonBody(other)["items"].empty());

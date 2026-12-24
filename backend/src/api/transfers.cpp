@@ -54,6 +54,7 @@ namespace exchange::server {
                 }
                 return http::database_error(request, database::Status::Internal);
             }
+
             if (result->status == types::TransferStatus::Rejected) {
                 return http::error(
                     request,
@@ -62,6 +63,7 @@ namespace exchange::server {
                     "The transfer cannot be posted against the account balances."
                 );
             }
+
             return http::json_response(dto::transferResponse(*result), k201Created);
         }
 
@@ -98,6 +100,7 @@ namespace exchange::server {
                 );
                 return;
             }
+
             auto command = http::parse_request(request, callback, dto::parseTransfer);
             if (!command) {
                 return;
@@ -122,14 +125,17 @@ namespace exchange::server {
 
         HttpResponsePtr renderHistory(const std::vector<transfers::Transfer>& rows) {
             const auto count = std::min(rows.size(), std::size_t{transfers::pageSize});
+
             Json::Value items(Json::arrayValue);
             for (std::size_t i = 0; i < count; ++i) {
                 items.append(dto::transferResponse(rows[i]));
             }
+
             Json::Value body;
             body["items"] = std::move(items);
             body["next_before"] =
                 count < rows.size() ? toJson(rows[count - 1].id) : Json::Value(Json::nullValue);
+
             return http::json_response(body, k200OK);
         }
 
@@ -188,6 +194,7 @@ namespace exchange::server {
                 ) { postTransfer(db, request, auth.userId, std::move(callback)); }
             )
         );
+
         http::register_route(
             path,
             drogon::Get,

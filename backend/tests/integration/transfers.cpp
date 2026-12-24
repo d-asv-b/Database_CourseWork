@@ -36,8 +36,9 @@ namespace {
         public:
             test::IdentitySchema schema{test::databaseConfig(), true};
             database::Database db{schema.config, 2};
-            using Result = std::
-                expected<std::expected<transfers::Transfer, transfers::Error>, database::Status>;
+
+            using TransferResult = std::expected<transfers::Transfer, transfers::Error>;
+            using Result = std::expected<TransferResult, database::Status>;
 
             Fixture() {
                 pqxx::work tx(schema.admin);
