@@ -17,6 +17,7 @@ export interface RequestOptions {
     path?: Record<string, string>
     query?: Record<string, string | undefined>
     signal?: AbortSignal
+    refreshOnUnauthorized?: boolean
     idempotencyKey?: string
 }
 
@@ -51,7 +52,8 @@ type IdempotencyOptions<Op> = Op extends {
     ? { idempotencyKey: Key }
     : { idempotencyKey?: never }
 
-type Options<Op> = { signal?: AbortSignal } & BodyOptions<Op> &
+type Options<Op> = Pick<RequestOptions, 'signal' | 'refreshOnUnauthorized'> &
+    BodyOptions<Op> &
     PathOptions<Op> &
     QueryOptions<Op> &
     IdempotencyOptions<Op>

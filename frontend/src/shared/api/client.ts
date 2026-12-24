@@ -8,6 +8,7 @@ type PublicEndpoint = Exclude<Endpoint, '/auth/refresh'>
 
 interface ClientOptions {
     accessToken?: string
+    verifyProfile?: (profile: unknown) => void
     onExpired?: () => void
 }
 
@@ -111,7 +112,19 @@ function prepareRequest(method: string, endpoint: Endpoint, options: RequestOpti
                 redirect: 'error',
                 signal,
             })
-            return await readResponse(response)
+            const data = await readResponse(response)
+
+            const invalidLogin = endpoint === '/auth/login' && !isAuthTokens(data)
+            if (invalidLogin) {
+                throw new ApiError(
+                    response.status,
+                    'INVALID_RESPONSE',
+                    'Сервер не вернул токен доступа.',
+                    response.headers.get('X-Correlation-Id') ?? '',
+                )
+            }
+
+            return data
         } catch (error) {
             checkAbort(signal)
             throw transportError(error)
@@ -120,7 +133,7 @@ function prepareRequest(method: string, endpoint: Endpoint, options: RequestOpti
 }
 
 // Один экземпляр на сессию: запросы прошлого пользователя нельзя повторять от имени нового.
-export function createApiClient({ accessToken, onExpired }: ClientOptions = {}) {
+export function createApiClient({ accessToken, onExpired, verifyProfile }: ClientOptions = {}) {
     // Запросы одного поколения разделяют результат ротации, даже если 401 пришёл после тайм-аута.
     let generation: { rotation?: Promise<void> } = {}
     let closed = false
@@ -148,6 +161,14 @@ export function createApiClient({ accessToken, onExpired }: ClientOptions = {}) 
 
             if (!isAuthTokens(tokens)) {
                 throw new ApiError(200, 'INVALID_RESPONSE', 'Сервер не вернул токен доступа.')
+            }
+
+            // Cookie общая для вкладок. Проверяем владельца до публикации нового токена.
+            if (!closed && accessToken && verifyProfile) {
+                const readProfile = prepareRequest('GET', '/auth/me', { signal })
+                const profile = await readProfile(tokens.access_token)
+                ensureOpen()
+                verifyProfile(profile)
             }
 
             if (!closed) {
@@ -212,7 +233,8 @@ export function createApiClient({ accessToken, onExpired }: ClientOptions = {}) 
             result = await send(original)
         } catch (error) {
             // Только явный отказ авторизации допускает повтор записи. Ответ мог прийти после чужого refresh.
-            const canRetry = isUnauthorized(error) && original && !closed
+            const allowRefresh = options.refreshOnUnauthorized !== false
+            const canRetry = allowRefresh && isUnauthorized(error) && original && !closed
             if (!canRetry) {
                 throw error
             }
