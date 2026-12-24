@@ -1,8 +1,9 @@
-## Покрытие строк backend — 83.8% (3992 из 4761)
+## Покрытие строк backend — 84.3% (4238 из 5030)
 
 | Файл в `backend/src` | Покрыто строк | Покрытие |
 |---|---:|---:|
 | `api/accounts.cpp` | 44/44 | 100.0% |
+| `api/analytics.cpp` | 69/69 | 100.0% |
 | `api/api.cpp` | 0/72 | 0.0% |
 | `api/api.hpp` | 0/1 | 0.0% |
 | `api/authentication.cpp` | 96/100 | 96.0% |
@@ -18,12 +19,12 @@
 | `api/http.cpp` | 119/155 | 76.8% |
 | `api/http.hpp` | 22/24 | 91.7% |
 | `api/market_data.cpp` | 178/193 | 92.2% |
-| `api/orders.cpp` | 143/177 | 80.8% |
+| `api/orders.cpp` | 156/190 | 82.1% |
 | `api/registration.cpp` | 42/43 | 97.7% |
 | `api/registration_error.cpp` | 11/11 | 100.0% |
 | `api/simulation.cpp` | 32/36 | 88.9% |
 | `api/transfers.cpp` | 61/82 | 74.4% |
-| `app/app.cpp` | 0/52 | 0.0% |
+| `app/app.cpp` | 0/53 | 0.0% |
 | `app/config.cpp` | 16/135 | 11.9% |
 | `app/config.hpp` | 5/5 | 100.0% |
 | `app/logging.cpp` | 0/12 | 0.0% |
@@ -33,6 +34,7 @@
 | `conversion/domain_text.hpp` | 16/16 | 100.0% |
 | `conversion/utf8.hpp` | 28/36 | 77.8% |
 | `db/account_repository.cpp` | 26/30 | 86.7% |
+| `db/analytics.cpp` | 19/20 | 95.0% |
 | `db/catalog_repository.cpp` | 87/90 | 96.7% |
 | `db/connection.cpp` | 12/22 | 54.5% |
 | `db/database.cpp` | 91/114 | 79.8% |
@@ -42,7 +44,7 @@
 | `db/identity_repository.cpp` | 43/43 | 100.0% |
 | `db/ledger_repository.cpp` | 95/102 | 93.1% |
 | `db/market_data_repository.cpp` | 53/55 | 96.4% |
-| `db/order_repository.cpp` | 167/176 | 94.9% |
+| `db/order_repository.cpp` | 183/191 | 95.8% |
 | `db/reservation_repository.cpp` | 53/54 | 98.1% |
 | `db/session_repository.cpp` | 71/74 | 95.9% |
 | `db/simulation_repository.cpp` | 33/35 | 94.3% |
@@ -73,10 +75,11 @@
 | `oms/market_queue.cpp` | 163/178 | 91.6% |
 | `oms/market_queue.hpp` | 23/28 | 82.1% |
 | `oms/order.cpp` | 59/59 | 100.0% |
-| `oms/placement.cpp` | 175/249 | 70.3% |
+| `oms/placement.cpp` | 186/260 | 71.5% |
 | `oms/recovery.cpp` | 34/37 | 91.9% |
 | `oms/settlement.cpp` | 125/130 | 96.2% |
 | `simulation/controller.cpp` | 115/143 | 80.4% |
 | `simulation/generator.cpp` | 79/84 | 94.0% |
+| `simulation/scenario.cpp` | 118/140 | 84.3% |
 | `simulation/simulator.cpp` | 97/111 | 87.4% |
 | `transfers/transfer_service.cpp` | 49/58 | 84.5% |
