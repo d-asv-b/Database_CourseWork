@@ -20,4 +20,5 @@ export default defineConfig([
         languageOptions: { globals: globals.node },
     },
     prettier,
+    { files: ['**/*.{js,jsx,ts,tsx}'], rules: { curly: ['error', 'all'] } },
 ])
