@@ -17,10 +17,10 @@ namespace exchange::database {
 
     struct ReportFilter {
             Report report;
-            std::optional<CandleRange> range;
-            std::optional<std::int64_t> market;
-            int limit;
-            int offset;
+            std::optional<CandleRange> range{};
+            std::optional<std::int64_t> market{};
+            int limit = 50;
+            int offset = 0;
     };
 
     pqxx::result readReport(Transaction& tx, const ReportFilter& filter);

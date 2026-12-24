@@ -92,7 +92,9 @@ namespace exchange::database {
     pqxx::result readReport(Transaction& tx, const ReportFilter& filter) {
         constexpr auto readOnly = "SET TRANSACTION READ ONLY";
         tx.exec(readOnly);
+
         pqxx::params params{filter.limit, filter.offset};
+
         if (filter.report == Report::Book) {
             params.append(filter.market);
             return tx.exec(book, params);
@@ -101,18 +103,22 @@ namespace exchange::database {
         if (!filter.range) {
             throw std::invalid_argument("Missing report range");
         }
+
         const auto& range = *filter.range;
         params.append(range.from);
         params.append(range.to);
         params.append(range.interval.count());
+
         if (filter.report == Report::Transfers) {
             return tx.exec(transfers, params);
         }
 
         params.append(filter.market);
+
         if (filter.report == Report::Orders) {
             return tx.exec(orders, params);
         }
+
         return tx.exec(trades, params);
     }
 }

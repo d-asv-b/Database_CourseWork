@@ -25,9 +25,9 @@ namespace exchange::server {
         using Integer = conversion::Text<std::int64_t>;
 
         ReportFilter parseFilter(const drogon::HttpRequestPtr& req, Report report) {
-            ReportFilter
-                filter{.report = report, .range = {}, .market = {}, .limit = 50, .offset = 0};
+            ReportFilter filter{.report = report};
             const auto& params = req->parameters();
+
             if (params.contains("limit")) {
                 const auto limit = Integer::parse(req->getParameter("limit"));
                 if (limit < 1 || limit > 100) {
@@ -35,6 +35,7 @@ namespace exchange::server {
                 }
                 filter.limit = static_cast<int>(limit);
             }
+
             if (params.contains("offset")) {
                 const auto offset = Integer::parse(req->getParameter("offset"));
                 if (offset < 0 || offset > 1000000) {
@@ -42,6 +43,7 @@ namespace exchange::server {
                 }
                 filter.offset = static_cast<int>(offset);
             }
+
             if (params.contains("market_id")) {
                 const auto id = Integer::parse(req->getParameter("market_id"));
                 if (id <= 0 || report == Report::Transfers) {
@@ -79,51 +81,64 @@ namespace exchange::server {
             body["items"] = std::move(items);
             return http::json_response(body, drogon::k200OK);
         }
+
+        void handleReport(
+            database::Database& db,
+            Report report,
+            const drogon::HttpRequestPtr& req,
+            http::Callback&& callback
+        ) {
+            ReportFilter filter{};
+            try {
+                filter = parseFilter(req, report);
+            }
+            catch (const std::exception&) {
+                callback(
+                    http::error(
+                        req,
+                        drogon::k400BadRequest,
+                        "INVALID_QUERY",
+                        "Invalid report parameters."
+                    )
+                );
+                return;
+            }
+
+            http::dispatch(
+                req,
+                std::move(callback),
+                [&db, filter](auto done) {
+                    db.query(
+                        [filter](database::Transaction& tx) {
+                            return database::readReport(tx, filter);
+                        },
+                        std::move(done)
+                    );
+                },
+                renderReport
+            );
+        }
+
+        ProtectedHandler makeReportHandler(database::Database& db, Report report) {
+            return [&db, report](
+                       const drogon::HttpRequestPtr& req,
+                       const identity::AuthContext&,
+                       http::Callback&& callback
+                   ) {
+                handleReport(db, report, req, std::move(callback));
+            };
+        }
     }
 
     void registerAnalyticsRoutes(database::Database& db, identity::SessionService& sessions) {
         const auto add = [&](const std::string& name, Report report) {
-            auto handler = [&db, report](
-                               const drogon::HttpRequestPtr& req,
-                               const identity::AuthContext&,
-                               http::Callback&& callback
-                           ) {
-                ReportFilter filter{};
-                try {
-                    filter = parseFilter(req, report);
-                }
-                catch (const std::exception&) {
-                    callback(
-                        http::error(
-                            req,
-                            drogon::k400BadRequest,
-                            "INVALID_QUERY",
-                            "Invalid report parameters."
-                        )
-                    );
-                    return;
-                }
-
-                http::dispatch(
-                    req,
-                    std::move(callback),
-                    [&db, filter](auto done) {
-                        db.query(
-                            [filter](database::Transaction& tx) {
-                                return database::readReport(tx, filter);
-                            },
-                            std::move(done)
-                        );
-                    },
-                    renderReport
-                );
-            };
             http::register_route(
                 "/api/v1/admin/analytics/" + name,
                 drogon::Get,
-                requireRole(sessions, "ADMIN", std::move(handler))
+                requireRole(sessions, "ADMIN", makeReportHandler(db, report))
             );
         };
+
         add("trades", Report::Trades);
         add("orders", Report::Orders);
         add("transfers", Report::Transfers);
