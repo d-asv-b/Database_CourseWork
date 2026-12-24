@@ -12,6 +12,8 @@
 |---|---|
 | `assets.decimals` | Число десятичных знаков актива, от 0 до 20. После открытия счетов точность фиксирована |
 | `markets.quantity_step` | Шаг объёма. Минимальный размер заявки хранится отдельно |
+| `orders.request_key` | Необязательный клиентский ключ. Уникальная пара `(user_id, request_key)` для непустых ключей сохраняется и после исполнения или отмены |
+| `orders.request_budget` | Исходный бюджет MARKET BUY с ключом. Вместе с `market_id, side, order_type, quantity, price` образует отпечаток команды |
 | `orders.matching_pending` | Отличает входящую заявку в обработке от уже выставленной в стакан |
 | `user_sessions.access_token_hash`, `access_expires_at` | Проверка и отзыв короткоживущего токена. Поле `expires_at` задаёт срок действия refresh-токена |
 | `user_sessions.location` | Допускает NULL, если местоположение неизвестно |

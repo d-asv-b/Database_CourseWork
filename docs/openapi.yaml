@@ -1055,9 +1055,13 @@ paths:
       operationId: placeOrder
       summary: Разместить заявку LIMIT или MARKET
       description: >-
-        После сетевого тайм-аута или COMMIT_UNKNOWN результат размещения неизвестен.
-        Перед повторной отправкой проверьте список своих заявок. Повторный POST может
-        создать новую заявку. Неисполненный остаток MARKET отменяется по правилу IOC.
+        Неисполненный остаток MARKET отменяется по правилу IOC.
+        Без request_key после тайм-аута или COMMIT_UNKNOWN проверьте список своих
+        заявок. Автоматический повтор запрещён, он может создать вторую заявку.
+        С ключом допускается повтор той же команды с тем же ключом. После фиксации
+        приёма возвращаются 201, исходный ID и текущее состояние без повторного
+        matching. До завершения восстановления рынок может быть недоступен.
+        Отказ до фиксации приёма не занимает ключ.
       security:
         - bearerAuth: []
       requestBody:
@@ -1069,6 +1073,10 @@ paths:
               additionalProperties: false
               required: [market_id, side, order_type, quantity]
               properties:
+                request_key:
+                  type: string
+                  pattern: '^[A-Za-z0-9._:-]{1,128}$'
+                  description: Уникален для пользователя на всех рынках. Регистр учитывается. Независим от ключа перевода.
                 market_id: {type: string}
                 side: {type: string, enum: [BUY, SELL]}
                 order_type: {type: string, enum: [LIMIT, MARKET]}
@@ -1088,6 +1096,12 @@ paths:
         '400': {description: Некорректное тело запроса}
         '401': {description: Требуется действующий access-токен}
         '404': {description: Рынок не найден}
+        '409':
+          description: ORDER_REQUEST_CONFLICT — ключ уже связан с другой командой
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '422': {description: Нарушены правила рынка или недостаточно средств}
         '500': {description: Ошибка обработки или неизвестный результат фиксации}
         '503': {description: Рынок или БД недоступны либо очередь переполнена}

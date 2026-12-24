@@ -38,18 +38,19 @@ namespace exchange::server {
 
         std::expected<oms::PlaceOrder, std::string_view> parseOrder(const Json::Value& json) {
             constexpr auto invalid =
-                "Expected market_id, side, order_type, quantity and optional price or max_quote_amount.";
+                "Expected market_id, side, order_type, quantity and optional price, max_quote_amount or request_key.";
 
             if (!json.isObject()) {
                 return std::unexpected(invalid);
             }
 
-            constexpr std::array<std::string_view, 6> allowedFields{
+            constexpr std::array<std::string_view, 7> allowedFields{
                 "market_id",
                 "side",
                 "order_type",
                 "quantity",
                 "price",
+                "request_key",
                 "max_quote_amount"
             };
 
@@ -69,6 +70,19 @@ namespace exchange::server {
                     fromJson<std::optional<Price>>(json["price"]),
                     fromJson<std::optional<Amount>>(json["max_quote_amount"])
                 };
+                if (json.isMember("request_key")) {
+                    if (!json["request_key"].isString()) {
+                        return std::unexpected(invalid);
+                    }
+                    auto key = json["request_key"].asString();
+                    constexpr auto allowed =
+                        "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._:-";
+                    const bool validSize = !key.empty() && key.size() <= 128;
+                    if (!validSize || key.find_first_not_of(allowed) != std::string::npos) {
+                        return std::unexpected(invalid);
+                    }
+                    command.requestKey = std::move(key);
+                }
                 if (command.marketId.value() > 0) {
                     return command;
                 }
@@ -108,6 +122,13 @@ namespace exchange::server {
             }
 
             switch (order.error()) {
+                case oms::PlacementError::RequestConflict:
+                    return http::error(
+                        request,
+                        k409Conflict,
+                        "ORDER_REQUEST_CONFLICT",
+                        "Request key already used for a different order."
+                    );
                 case oms::PlacementError::MarketNotFound:
                     return http::error(
                         request,
