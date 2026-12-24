@@ -36,7 +36,7 @@ add_library(exchange_matching src/matching/order_book.cpp)
 target_link_libraries(exchange_matching PUBLIC exchange_domain)
 
 add_library(exchange_accounts src/db/account_repository.cpp)
-target_link_libraries(exchange_accounts PUBLIC exchange_conversions)
+target_link_libraries(exchange_accounts PUBLIC exchange_conversions PRIVATE spdlog::spdlog)
 
 add_library(exchange_ledger
     src/db/ledger_repository.cpp
@@ -55,9 +55,6 @@ target_link_libraries(exchange_orders
     PUBLIC exchange_conversions exchange_matching
     PRIVATE exchange_accounts exchange_ledger
 )
-
-add_library(exchange_accounts src/db/account_repository.cpp)
-target_link_libraries(exchange_accounts PUBLIC exchange_conversions PRIVATE spdlog::spdlog)
 
 add_library(exchange_transfers
     src/db/transfer_repository.cpp
