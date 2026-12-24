@@ -34,6 +34,7 @@ namespace exchange::test {
                 if (finance) {
                     apply("0003_trading.sql");
                     apply("0005_finance.sql");
+                    apply("0008_open_orders_by_market.sql");
                 }
                 tx.commit();
             }
