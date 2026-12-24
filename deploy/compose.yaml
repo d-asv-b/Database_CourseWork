@@ -1,0 +1,80 @@
+services:
+  db:
+    image: postgres:18-trixie
+    environment:
+      POSTGRES_DB: exchange
+      POSTGRES_PASSWORD_FILE: /run/secrets/owner_password
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+    secrets: [owner_password]
+    volumes: [data:/var/lib/postgresql]
+    networks: [private]
+    restart: unless-stopped
+    healthcheck:
+      test: [CMD, pg_isready, -h, "127.0.0.1", -U, postgres, -d, exchange]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  ops:
+    profiles: [ops]
+    image: exchange-tools:${RELEASE_TAG:-local}
+    build: {context: .., dockerfile: deploy/Dockerfile, target: tools}
+    environment:
+      PGHOST: db
+      PGPORT: "5432"
+      PGDATABASE: exchange
+      PGUSER: postgres
+    secrets: [owner_password, app_password]
+    volumes: ["./backups:/backups"]
+    networks: [private]
+    depends_on:
+      db: {condition: service_healthy}
+
+  api:
+    image: exchange-api:${RELEASE_TAG:-local}
+    build: {context: .., dockerfile: deploy/Dockerfile, target: api}
+    environment:
+      POSTGRES_HOST: db
+      POSTGRES_DB: exchange
+      POSTGRES_USER: exchange_app
+      SERVER_HOST: 0.0.0.0
+      SERVER_PORT: "8080"
+      SERVER_CORS_ORIGIN: https://${SITE_HOST:-localhost}
+      AUTH_SECURE_COOKIE: "true"
+      LOG_ENV: prod
+    secrets: [app_password]
+    networks: [private]
+    depends_on:
+      db: {condition: service_healthy}
+    read_only: true
+    tmpfs: ["/tmp:mode=1777"]
+    stop_signal: SIGTERM
+    stop_grace_period: 90s
+    restart: unless-stopped
+    healthcheck:
+      test: [CMD, curl, -fsS, "http://127.0.0.1:8080/ready"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+
+  edge:
+    image: exchange-edge:${RELEASE_TAG:-local}
+    build: {context: .., dockerfile: deploy/Dockerfile, target: edge}
+    environment:
+      SITE_HOST: ${SITE_HOST:-localhost}
+    ports: ["80:80", "443:443"]
+    networks: [private, public]
+    volumes: [certs:/data]
+    depends_on:
+      api: {condition: service_healthy}
+    restart: unless-stopped
+
+networks:
+  private: {internal: true}
+  public: {}
+volumes:
+  data: {}
+  certs: {}
+secrets:
+  owner_password: {file: ./secrets/owner}
+  app_password: {file: ./secrets/app}
