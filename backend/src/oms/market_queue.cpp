@@ -42,6 +42,7 @@ namespace exchange::oms {
 
             std::mutex mutex;
             std::condition_variable wake;
+            std::condition_variable idle;
             std::map<MarketId, Lane> markets;
             std::map<MarketId, BookSlot> books;
             std::deque<MarketId> ready;
@@ -139,6 +140,7 @@ namespace exchange::oms {
                     }
                 }
 
+                idle.notify_all();
                 for (const auto& job : rejected) {
                     notify(job.done, Status::Unavailable);
                 }
@@ -156,6 +158,7 @@ namespace exchange::oms {
                         auto expired = std::move(blocked->waiting.front());
                         blocked->waiting.pop_front();
                         --state->outstanding;
+                        state->idle.notify_all();
                         lock.unlock();
 
                         notify(expired.done, Status::Timeout);
@@ -241,6 +244,11 @@ namespace exchange::oms {
         );
     }
 
+    void MarketQueue::waitIdle() {
+        std::unique_lock lock(_state->mutex);
+        _state->idle.wait(lock, [this] { return _state->outstanding == 0; });
+    }
+
     void MarketQueue::stop() {
         std::map<MarketId, std::deque<Job>> rejected;
         {
@@ -258,6 +266,7 @@ namespace exchange::oms {
         }
 
         _state->wake.notify_all();
+        _state->idle.notify_all();
         _dispatcher.join();
 
         for (const auto& [market, jobs] : rejected) {

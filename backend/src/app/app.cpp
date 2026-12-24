@@ -7,6 +7,7 @@
 #include "api/registration.hpp"
 #include "api/transfers.hpp"
 #include "config.hpp"
+#include "oms/recovery.hpp"
 
 #include <cstddef>
 #include <memory>
@@ -40,6 +41,7 @@ namespace exchange::app {
         // Колбэк БД может запустить проверку пароля. После disconnect новые запросы
         // к БД получат отказ, пока сервисы ещё живы.
         _marketQueue.stop();
+        _marketQueue.waitIdle();
         _db.disconnect();
         _hasher->waitForTasks();
     }
@@ -49,6 +51,8 @@ namespace exchange::app {
         _writer.acquire();
         _db.connect();
         spdlog::info("Database connection established.");
+
+        oms::recoverMarkets(_db, _marketQueue);
 
         spdlog::info("Initializing API...");
         _api.initialize();

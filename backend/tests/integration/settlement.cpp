@@ -1,7 +1,9 @@
 #include "oms/settlement.hpp"
 #include "matching/order_book.hpp"
 #include "oms/market_queue.hpp"
+#include "oms/recovery.hpp"
 #include "order_fixture.hpp"
+#include "transfers/transfer_service.hpp"
 
 #include <array>
 #include <chrono>
@@ -36,8 +38,13 @@ namespace {
         tx.exec(query);
     }
 
-    SettlementOrders setupSettlement(Fixture& fixture, bool partial, bool market = false) {
-        return fixture.run([&, partial, market](Transaction& tx) {
+    SettlementOrders setupSettlement(
+        Fixture& fixture,
+        bool partial,
+        bool market = false,
+        const char* marketBudget = "315"
+    ) {
+        return fixture.run([&, partial, market, marketBudget](Transaction& tx) {
             fundAccounts(tx);
 
             auto ask = limit();
@@ -64,7 +71,7 @@ namespace {
             if (market) {
                 bid.type = OrderType::Market;
                 bid.price.reset();
-                bid.maxQuoteAmount = budget("315");
+                bid.maxQuoteAmount = budget(marketBudget);
             }
             return SettlementOrders{
                 first,
@@ -512,4 +519,204 @@ TEST_CASE("One market command owns admission and two separately committed fills"
         CHECK(afterResult.get() == 2);
         checkLedger(fixture, 2);
     }
+}
+
+TEST_CASE("Startup resumes saved orders without repeating committed fills", "[postgres]") {
+    using namespace std::chrono_literals;
+    Fixture fixture;
+    bool previousFill = false;
+    bool marketOrder = false;
+
+    SECTION("Restart after admission") {}
+    SECTION("Restart after a partial fill") {
+        previousFill = true;
+    }
+    SECTION("Restart after a MARKET fill and before IOC cancellation") {
+        previousFill = true;
+        marketOrder = true;
+    }
+
+    auto setup = setupSettlement(fixture, true, marketOrder, "335");
+    if (previousFill) {
+        const auto settled = fixture.run([&](Transaction& tx) {
+            if (marketOrder) {
+                // На второй цене бюджета хватает на шаг, но встречный ордер уже отменён.
+                const auto canceled =
+                    fixture.orders.cancelByOms(tx, activeMarket, *setup.secondAsk);
+                (void)database::ReservationRepository::release(
+                    tx,
+                    database::ReservationRepository::lock(tx, canceled.id)
+                );
+            }
+            return SettlementService::settle(
+                tx,
+                activeMarket,
+                fillAt(setup.ask, setup.bid, "30000", "0.01")
+            );
+        });
+        REQUIRE(settled.taker.progress.matchingPending);
+    }
+
+    const auto recover = [&] {
+        database::Database db(fixture.scopedConfig(), 2);
+        db.connect();
+        oms::MarketQueue queue(1, 5s);
+        oms::recoverMarkets(db, queue);
+        auto bookReady = std::make_shared<std::promise<bool>>();
+        auto bookResult = bookReady->get_future();
+        queue.submitWithBook(
+            activeMarket,
+            [bookReady, marketOrder, id = setup.bid](auto book, database::Completion finish) {
+                bool correct = book->has_value();
+                if (correct) {
+                    const bool resting = book->value().find(id) != nullptr;
+                    correct = resting != marketOrder;
+                }
+                bookReady->set_value(correct);
+                finish(database::Status::OK);
+            },
+            [bookReady](auto status) {
+                if (status != database::Status::OK) {
+                    bookReady->set_value(false);
+                }
+            }
+        );
+        REQUIRE(bookResult.wait_for(5s) == std::future_status::ready);
+        CHECK(bookResult.get());
+        queue.stop();
+        queue.waitIdle();
+    };
+
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        recover();
+        const auto order =
+            fixture.run([&](Transaction& tx) { return fixture.orders.find(tx, setup.bid); });
+        REQUIRE(order);
+        CHECK_FALSE(order->progress.matchingPending);
+        if (marketOrder) {
+            CHECK(order->progress.status == OrderStatus::Canceled);
+            CHECK(order->progress.filledQuantity == quantity("0.01"));
+            checkBuyer(fixture, setup.bid, "700", "0");
+            checkLedger(fixture, 1);
+        }
+        else {
+            CHECK(order->progress.status == OrderStatus::PartiallyFilled);
+            CHECK(order->remaining() == quantity("0.005"));
+            checkBuyer(fixture, setup.bid, "399", "150.50");
+            checkLedger(fixture, 2);
+        }
+    }
+}
+
+TEST_CASE(
+    "Inconsistent order recovery pauses its market and leaves other markets available",
+    "[postgres]"
+) {
+    using namespace std::chrono_literals;
+    Fixture fixture;
+    const auto setup = setupSettlement(fixture, false);
+    fixture.run([&](Transaction& tx) {
+        constexpr auto invalidate =
+            "UPDATE reservations SET remaining_amount = 1 WHERE order_id = $1";
+        tx.exec(invalidate, pqxx::params{setup.bid});
+        return true;
+    });
+
+    database::Database db(fixture.scopedConfig(), 2);
+    db.connect();
+    oms::MarketQueue queue(2, 5s);
+    oms::recoverMarkets(db, queue);
+
+    const auto submit = [&](MarketId market) {
+        auto result = std::make_shared<std::promise<database::Status>>();
+        auto future = result->get_future();
+        queue.submit(
+            market,
+            [](database::Completion finish) { finish(database::Status::OK); },
+            [result](auto status) { result->set_value(status); }
+        );
+        REQUIRE(future.wait_for(5s) == std::future_status::ready);
+        return future.get();
+    };
+    CHECK(submit(activeMarket) == database::Status::Unavailable);
+    CHECK(submit(inactiveMarket) == database::Status::OK);
+    queue.waitIdle();
+    checkLedger(fixture, 0);
+}
+
+TEST_CASE("Two markets and a withdrawal cannot spend one shared account twice", "[postgres]") {
+    using namespace std::chrono_literals;
+    Fixture fixture;
+    const MarketId secondMarket{-3};
+    fixture.run([](Transaction& tx) {
+        constexpr auto assets =
+            "INSERT INTO assets VALUES (-3, 'ETH', 'Ether', 8), (4, 'TEST', 'Test quote', 6)";
+        constexpr auto changeQuote = "UPDATE markets SET quote_asset_id = 4 WHERE id = -1";
+        constexpr auto changeAccount = "UPDATE accounts SET asset_id = 4 WHERE id = -1";
+        constexpr auto market =
+            "INSERT INTO markets VALUES (-3, -3, 4, 0.01, 0.001, 0.005, 'ACTIVE')";
+        tx.exec(assets);
+        tx.exec(changeQuote);
+        tx.exec(changeAccount);
+        tx.exec(market);
+        return true;
+    });
+
+    database::Database db(fixture.scopedConfig(), 2);
+    db.connect();
+    oms::MarketQueue queue(4, 5s);
+    using Admission = std::expected<oms::AcceptedOrder, oms::AdmissionError>;
+    using Outcome = std::expected<Admission, database::Status>;
+
+    const auto admit = [&](MarketId id) {
+        auto completion = std::make_shared<std::promise<Outcome>>();
+        auto future = completion->get_future();
+        queue.query(
+            db,
+            id,
+            [id](Transaction& tx) {
+                auto command = marketBuy();
+                command.marketId = id;
+                return AdmissionService::accept(tx, command);
+            },
+            [completion](Outcome result) { completion->set_value(std::move(result)); }
+        );
+        return future;
+    };
+
+    auto first = admit(activeMarket);
+    auto second = admit(secondMarket);
+    auto withdrawal = fixture.start([](Transaction& tx) {
+        return transfers::TransferService::execute(
+            tx,
+            buyer,
+            {AssetId{4}, TransferDirection::Withdraw, budget("0.1"), "shared-test"}
+        );
+    });
+    REQUIRE(first.wait_for(5s) == std::future_status::ready);
+    REQUIRE(second.wait_for(5s) == std::future_status::ready);
+    REQUIRE(withdrawal.wait_for(5s) == std::future_status::ready);
+    const auto a = first.get();
+    const auto b = second.get();
+    const auto transfer = withdrawal.get();
+    REQUIRE(a);
+    REQUIRE(b);
+    REQUIRE(transfer);
+    const bool withdrawn = transfer->status == TransferStatus::Completed;
+    CHECK(
+        static_cast<int>(a->has_value()) + static_cast<int>(b->has_value()) +
+            static_cast<int>(withdrawn) ==
+        1
+    );
+
+    CHECK(fixture.run([](Transaction& tx) {
+        constexpr auto available = R"sql(
+            SELECT balance - COALESCE((
+                SELECT SUM(remaining_amount) FROM reservations
+                WHERE account_id = -1 AND status = 'ACTIVE'
+            ), 0) = 0.05 FROM accounts WHERE id = -1
+        )sql";
+        return tx.exec(available).one_row()[0].as<bool>();
+    }));
+    queue.waitIdle();
 }

@@ -190,6 +190,9 @@ namespace exchange::oms {
             return std::nullopt;
         }
 
+        const database::OrderRepository orders;
+        (void)orders.lockMarket(tx, market);
+
         constexpr auto query = R"sql(
             SELECT t.id
             FROM trades t
@@ -205,7 +208,6 @@ namespace exchange::oms {
             return std::nullopt;
         }
 
-        const database::OrderRepository orders;
         auto maker = orders.find(tx, fill.maker);
         auto taker = orders.find(tx, fill.taker);
         if (!maker || !taker) {

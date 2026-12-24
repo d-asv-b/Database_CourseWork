@@ -212,3 +212,32 @@ TEST_CASE("Market queue keeps initialized books isolated between markets") {
     CHECK(acquire(MarketId{2}) != first);
     CHECK(acquire(MarketId{1}) == first);
 }
+
+TEST_CASE("Shutdown rejects queued work and waits for the admitted command") {
+    oms::MarketQueue queue(2, 5s);
+    constexpr MarketId market{1};
+    std::promise<database::Completion> started;
+    auto starter = started.get_future();
+    Result inflight;
+    Result queued;
+    queue.submit(
+        market,
+        [&started](database::Completion finish) { started.set_value(std::move(finish)); },
+        inflight.done()
+    );
+    REQUIRE(starter.wait_for(3s) == std::future_status::ready);
+    const auto finish = starter.get();
+    queue.submit(market, [](database::Completion done) { done(Status::OK); }, queued.done());
+    auto stopped = std::async(std::launch::async, [&queue] {
+        queue.stop();
+        queue.waitIdle();
+    });
+    const auto rejected = queued.future.wait_for(3s);
+    const auto stillWaiting = stopped.wait_for(0ms);
+    finish(Status::OK);
+    CHECK(stillWaiting == std::future_status::timeout);
+    REQUIRE(rejected == std::future_status::ready);
+    CHECK(queued.get() == Status::Unavailable);
+    CHECK(inflight.get() == Status::OK);
+    stopped.get();
+}
