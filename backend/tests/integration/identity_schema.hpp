@@ -4,7 +4,6 @@
 
 #include <exception>
 #include <fstream>
-#include <initializer_list>
 #include <iterator>
 #include <string>
 
@@ -17,23 +16,27 @@ namespace exchange::test {
             pqxx::connection admin;
             app::DatabaseConfig config;
 
-            explicit IdentitySchema(const app::DatabaseConfig& settings)
+            explicit IdentitySchema(const app::DatabaseConfig& settings, bool finance = false)
                 : admin(settings.connection_string), config(settings) {
                 pqxx::work tx(admin);
                 config.schema = "identity_test_" +
                                 tx.exec("SELECT pg_backend_pid()").one_row()[0].as<std::string>();
                 tx.exec("CREATE SCHEMA " + config.schema);
                 tx.exec("SET search_path TO " + config.schema);
-                apply(tx, {"0002_identity.sql", "0004_trader_role.sql", "0007_admin_role.sql"});
-                tx.commit();
-            }
-
-            static void apply(pqxx::work& tx, std::initializer_list<const char*> files) {
-                for (const auto* file : files) {
+                auto apply = [&](const char* file) {
                     std::ifstream stream(std::string(MIGRATIONS_DIR) + "/" + file);
                     REQUIRE(stream.is_open());
                     tx.exec(std::string(std::istreambuf_iterator<char>{stream}, {}));
+                };
+                apply("0002_identity.sql");
+                apply("0004_trader_role.sql");
+                apply("0007_admin_role.sql");
+                if (finance) {
+                    apply("0003_trading.sql");
+                    apply("0005_finance.sql");
+                    apply("0008_open_orders_by_market.sql");
                 }
+                tx.commit();
             }
 
             ~IdentitySchema() {

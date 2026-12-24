@@ -509,6 +509,52 @@ paths:
                       code:
                         type: string
                         enum: [CSRF_VALIDATION_FAILED]
+  /accounts:
+    get:
+      operationId: listAccounts
+      summary: Получить открытые счета пользователя по активам
+      description: >-
+        По умолчанию возвращает собственные счета. Для чужих требуется ReadAnyAccount.
+        Системные счета исключены. Чтение не создаёт счета. Список упорядочен по asset_id.
+        reserved равен сумме remaining_amount активных резервов, available равен balance минус reserved.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: user_id
+          in: query
+          schema:
+            type: string
+            pattern: '^[0-9]+$'
+          description: Положительный идентификатор пользователя в диапазоне bigint.
+      responses:
+        '200':
+          description: Список счетов, возможно пустой. Денежные значения передаются строками.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required: [id, asset_id, symbol, balance, reserved, available]
+                  properties:
+                    id: {type: string}
+                    asset_id: {type: string}
+                    symbol: {type: string}
+                    balance: {type: string}
+                    reserved: {type: string}
+                    available: {type: string}
+        '400':
+          description: Некорректный user_id
+        '401':
+          description: Отсутствует действующий access-токен
+        '403':
+          description: Недостаточно прав для чтения чужих счетов
+        '500':
+          $ref: '#/components/responses/DatabaseError'
+        '503':
+          $ref: '#/components/responses/DatabaseError'
+        '504':
+          $ref: '#/components/responses/DatabaseError'
   /auth/me:
     get:
       summary: Получить текущего пользователя и его права
