@@ -2,6 +2,7 @@
 #include "app/config.hpp"
 #include "db/database.hpp"
 #include "db/domain_sql.hpp"
+#include "oms/admission.hpp"
 #include "test_database.hpp"
 
 #include <chrono>
@@ -14,6 +15,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <type_traits>
 #include <utility>
 
@@ -91,7 +93,10 @@ namespace {
                 tx.exec("CREATE SCHEMA " + _schema);
                 tx.exec("SET LOCAL search_path TO " + _schema);
                 for (const auto* file :
-                     {"0002_identity.sql", "0003_trading.sql", "0006_orders_market_history.sql"}) {
+                     {"0002_identity.sql",
+                      "0003_trading.sql",
+                      "0005_finance.sql",
+                      "0006_orders_market_history.sql"}) {
                     std::ifstream stream(std::string(MIGRATIONS_DIR) + "/" + file);
                     REQUIRE(stream.is_open());
                     tx.exec(std::string(std::istreambuf_iterator<char>{stream}, {}));
@@ -110,6 +115,26 @@ namespace {
                 )sql")
                     .no_rows();
                 tx.commit();
+            }
+
+            bool waitsFor(int blocker) {
+                pqxx::nontransaction monitor(_admin);
+                const auto deadline = std::chrono::steady_clock::now() + 3s;
+                do {
+                    if (monitor
+                            .exec(
+                                "SELECT EXISTS (SELECT FROM pg_stat_activity "
+                                "WHERE $1 = ANY(pg_blocking_pids(pid)))",
+                                pqxx::params{blocker}
+                            )
+                            .one_row()[0]
+                            .as<bool>()) {
+                        return true;
+                    }
+                    std::this_thread::sleep_for(10ms);
+                }
+                while (std::chrono::steady_clock::now() < deadline);
+                return false;
             }
 
             ~Fixture() {
@@ -498,4 +523,179 @@ TEST_CASE("Concurrent fills validate the remainder after taking the market lock"
     const auto open = fixture.run([&](Transaction& tx) { return fixture.orders.findOpen(tx, id); });
     REQUIRE(open);
     CHECK(open->remaining() == quantity("0.004"));
+}
+
+namespace {
+    using database::ReservationRepository;
+    using database::Transaction;
+    using oms::AdmissionService;
+
+    void fund(Fixture& fixture) {
+        fixture.run([](Transaction& tx) {
+            tx.exec(R"sql(
+                INSERT INTO assets VALUES (-3, 'ETH', 'Ether', 8);
+            )sql");
+            tx.exec(R"sql(
+                INSERT INTO markets VALUES (-3, -3, -2, 0.01, 0.001, 0.005, 'ACTIVE');
+            )sql");
+            tx.exec(R"sql(
+                INSERT INTO accounts VALUES
+                    (-1, -1, -2, 'USER', 0.15), (-2, -2, -1, 'USER', 0.01);
+            )sql");
+            return true;
+        });
+    }
+
+    void checkMoney(Fixture& fixture, int count) {
+        CHECK(fixture.run([count](Transaction& tx) {
+            return tx
+                .exec(
+                    R"sql(
+                SELECT (SELECT count(*) FROM orders) = $1
+                    AND (SELECT count(*) FROM reservations) = $1
+                    AND (SELECT balance FROM accounts WHERE id = -1) = 0.15
+                    AND (SELECT balance FROM accounts WHERE id = -2) = 0.01
+                    AND NOT EXISTS (SELECT FROM ledger_entries)
+                    AND NOT EXISTS (SELECT FROM ledger_transactions)
+            )sql",
+                    pqxx::params{count}
+                )
+                .one_row()[0]
+                .as<bool>();
+        }));
+    }
+}
+
+TEST_CASE("Admission reserves the spending asset without posting money", "[postgres][reserve]") {
+    Fixture fixture;
+    fund(fixture);
+    auto command = limit();
+    auto expected = budget("0.01");
+    AccountId account{-2};
+    SECTION("LIMIT SELL exactly covers the account") {}
+    SECTION("MARKET SELL") {
+        command.type = OrderType::Market;
+        command.price.reset();
+    }
+    SECTION("LIMIT BUY reserves quantity times limit price") {
+        command.side = OrderSide::Buy;
+        command.userId = buyer;
+        expected = budget("0.1");
+        account = AccountId{-1};
+    }
+    SECTION("MARKET BUY reserves the entire budget") {
+        command = marketBuy();
+        command.maxQuoteAmount = budget("0.123456");
+        expected = *command.maxQuoteAmount;
+        account = AccountId{-1};
+    }
+    auto accepted =
+        fixture.run([&](Transaction& tx) { return AdmissionService::accept(tx, command); });
+    REQUIRE(accepted.has_value());
+    const auto& reserve = accepted->reservation;
+    CHECK(reserve.account == account);
+    CHECK(reserve.order == accepted->order.id);
+    CHECK(reserve.status == ReservationStatus::Active);
+    CHECK(reserve.amount == expected);
+    CHECK(reserve.remaining == expected);
+    checkMoney(fixture, 1);
+}
+
+TEST_CASE("Admission failure leaves neither order nor reservation", "[postgres][reserve]") {
+    Fixture fixture;
+    fund(fixture);
+    SECTION("Missing spending account") {
+        auto result =
+            fixture.run([](Transaction& tx) { return AdmissionService::accept(tx, limit(buyer)); });
+        REQUIRE_FALSE(result.has_value());
+        CHECK(result.error() == oms::AdmissionError::InsufficientFunds);
+    }
+    SECTION("Rollback after both inserts") {
+        auto result = fixture.runResult([](Transaction& tx) {
+            auto accepted = AdmissionService::accept(tx, marketBuy());
+            tx.exec("SELECT 1 / 0");
+            return accepted;
+        });
+        REQUIRE_FALSE(result.has_value());
+    }
+    checkMoney(fixture, 0);
+}
+
+TEST_CASE("Two markets contend for the same quote balance", "[postgres][reserve]") {
+    Fixture fixture;
+    fund(fixture);
+    std::promise<void> release;
+    auto gate = release.get_future().share();
+    auto held = std::make_shared<std::promise<int>>();
+    auto ready = held->get_future();
+    auto first = fixture.start([held, gate](Transaction& tx) {
+        auto accepted = AdmissionService::accept(tx, marketBuy());
+        held->set_value(tx.exec("SELECT pg_backend_pid()").one_row()[0].as<int>());
+        if (gate.wait_for(5s) != std::future_status::ready) {
+            throw std::runtime_error("Admission test timed out");
+        }
+        return accepted;
+    });
+    REQUIRE(ready.wait_for(4s) == std::future_status::ready);
+    auto second = fixture.start([](Transaction& tx) {
+        auto command = marketBuy();
+        command.marketId = MarketId{-3};
+        return AdmissionService::accept(tx, command);
+    });
+    const auto waiting = fixture.waitsFor(ready.get());
+    release.set_value();
+    CHECK(waiting);
+    REQUIRE(first.get().has_value());
+    auto rejected = second.get();
+    REQUIRE_FALSE(rejected.has_value());
+    CHECK(rejected.error() == oms::AdmissionError::InsufficientFunds);
+    checkMoney(fixture, 1);
+}
+
+TEST_CASE("Reservation transitions preserve original amount", "[postgres][reserve]") {
+    Fixture fixture;
+    fund(fixture);
+    auto result = fixture.run([](Transaction& tx) {
+        auto accepted = AdmissionService::accept(tx, marketBuy()).value();
+        auto locked = ReservationRepository::lock(tx, accepted.order.id);
+        return ReservationRepository::consume(tx, locked, budget("0.04"), budget("0.06"));
+    });
+    CHECK(result.status == ReservationStatus::Active);
+    CHECK(result.amount == budget("0.1"));
+    CHECK(result.remaining == budget("0.06"));
+    SECTION("Release unused remainder") {
+        auto closed = fixture.run([&](Transaction& tx) {
+            return ReservationRepository::release(
+                tx,
+                ReservationRepository::lock(tx, result.order)
+            );
+        });
+        CHECK(closed.status == ReservationStatus::Released);
+        CHECK(closed.remaining == budget("0"));
+    }
+    SECTION("Consume last step") {
+        auto closed = fixture.run([&](Transaction& tx) {
+            return ReservationRepository::consume(
+                tx,
+                ReservationRepository::lock(tx, result.order),
+                budget("0.06"),
+                budget("0")
+            );
+        });
+        CHECK(closed.status == ReservationStatus::Consumed);
+    }
+    SECTION("Reject excessive spending") {
+        CHECK_THROWS_AS(
+            fixture.run([&](Transaction& tx) {
+                return ReservationRepository::consume(
+                    tx,
+                    ReservationRepository::lock(tx, result.order),
+                    budget("0.07"),
+                    budget("0")
+                );
+            }),
+            std::invalid_argument
+        );
+    }
+    checkMoney(fixture, 1);
 }

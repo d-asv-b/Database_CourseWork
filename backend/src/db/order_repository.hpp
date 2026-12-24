@@ -8,6 +8,10 @@
 #include <optional>
 #include <vector>
 
+namespace exchange::oms {
+    class AdmissionService;
+}
+
 namespace exchange::database {
     class Transaction;
 
@@ -26,6 +30,11 @@ namespace exchange::database {
     // Работает в транзакции OMS. Проверка средств и запись резерва входят в ту же
     // транзакцию приёма. Бюджет MARKET BUY хранится в резерве.
     class OrderRepository {
+        private:
+            friend class oms::AdmissionService;
+            // После lockMarket и проверки приёма в той же транзакции.
+            oms::Order insertAccepted(Transaction& tx, const oms::PlaceOrder& command) const;
+
         public:
             [[nodiscard]]
             OrderMarket lockMarket(Transaction& tx, types::MarketId id) const;
