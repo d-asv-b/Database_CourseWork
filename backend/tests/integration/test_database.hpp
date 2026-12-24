@@ -13,10 +13,12 @@ namespace exchange::tests {
         }
 
         const std::string_view name{expected};
+        const auto* pgDatabase = std::getenv("PGDATABASE");
+        const auto* postgresDb = std::getenv("POSTGRES_DB");
         REQUIRE(name.starts_with("exchange_test_"));
-        REQUIRE(std::getenv("PGDATABASE") != nullptr);
-        REQUIRE(std::getenv("POSTGRES_DB") != nullptr);
-        REQUIRE(name == std::getenv("PGDATABASE"));
-        REQUIRE(name == std::getenv("POSTGRES_DB"));
+        REQUIRE(pgDatabase != nullptr);
+        REQUIRE(postgresDb != nullptr);
+        REQUIRE(name == pgDatabase);
+        REQUIRE(name == postgresDb);
     }
 }

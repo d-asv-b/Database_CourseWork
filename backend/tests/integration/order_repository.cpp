@@ -2,6 +2,7 @@
 #include "app/config.hpp"
 #include "db/database.hpp"
 #include "db/domain_sql.hpp"
+#include "test_database.hpp"
 
 #include <chrono>
 #include <exception>
@@ -42,6 +43,7 @@ namespace {
     }
 
     app::DatabaseConfig testConfig() {
+        tests::requireTestDatabase();
         auto config = app::Config::load().database;
         config.pool_size = 2;
         config.timeout = 10s;

@@ -2,14 +2,19 @@
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
-if [[ -f "$root/.env" && -z ${POSTGRES_USER:-} && -z ${PGUSER:-} ]]; then
+# Любой из двух вариантов имени в окружении имеет приоритет над .env.
+host=${POSTGRES_HOST:-${PGHOST:-}}
+port=${POSTGRES_PORT:-${PGPORT:-}}
+user=${POSTGRES_USER:-${PGUSER:-}}
+password=${POSTGRES_PASSWORD:-${PGPASSWORD:-}}
+if [[ -f "$root/.env" && ( -z "$host" || -z "$port" || -z "$user" || -z "$password" ) ]]; then
     source "$root/.env"
 fi
 
-export PGHOST="${POSTGRES_HOST:-${PGHOST:-postgres}}"
-export PGPORT="${POSTGRES_PORT:-${PGPORT:-5432}}"
-export PGUSER="${POSTGRES_USER:-${PGUSER:?Set POSTGRES_USER}}"
-export PGPASSWORD="${POSTGRES_PASSWORD:-${PGPASSWORD:?Set POSTGRES_PASSWORD}}"
+export PGHOST="${host:-${POSTGRES_HOST:-${PGHOST:-postgres}}}"
+export PGPORT="${port:-${POSTGRES_PORT:-${PGPORT:-5432}}}"
+export PGUSER="${user:-${POSTGRES_USER:-${PGUSER:?Set POSTGRES_USER}}}"
+export PGPASSWORD="${password:-${POSTGRES_PASSWORD:-${PGPASSWORD:?Set POSTGRES_PASSWORD}}}"
 export POSTGRES_HOST="$PGHOST" POSTGRES_PORT="$PGPORT"
 export POSTGRES_USER="$PGUSER" POSTGRES_PASSWORD="$PGPASSWORD"
 
