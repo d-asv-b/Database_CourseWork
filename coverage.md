@@ -1,13 +1,13 @@
-## Покрытие строк backend — 84.3% (4238 из 5030)
+## Покрытие строк backend — 84.8% (4447 из 5243)
 
 | Файл в `backend/src` | Покрыто строк | Покрытие |
 |---|---:|---:|
 | `api/accounts.cpp` | 44/44 | 100.0% |
 | `api/analytics.cpp` | 69/69 | 100.0% |
-| `api/api.cpp` | 0/72 | 0.0% |
+| `api/api.cpp` | 0/73 | 0.0% |
 | `api/api.hpp` | 0/1 | 0.0% |
 | `api/authentication.cpp` | 96/100 | 96.0% |
-| `api/authorization.cpp` | 67/78 | 85.9% |
+| `api/authorization.cpp` | 74/86 | 86.0% |
 | `api/catalog.cpp` | 88/96 | 91.7% |
 | `api/domain_json.cpp` | 8/8 | 100.0% |
 | `api/domain_json.hpp` | 17/17 | 100.0% |
@@ -16,7 +16,7 @@
 | `api/dto/login.cpp` | 9/9 | 100.0% |
 | `api/dto/registration.cpp` | 11/11 | 100.0% |
 | `api/dto/transfer.cpp` | 21/30 | 70.0% |
-| `api/http.cpp` | 119/155 | 76.8% |
+| `api/http.cpp` | 129/166 | 77.7% |
 | `api/http.hpp` | 22/24 | 91.7% |
 | `api/market_data.cpp` | 178/193 | 92.2% |
 | `api/orders.cpp` | 156/190 | 82.1% |
@@ -24,10 +24,11 @@
 | `api/registration_error.cpp` | 11/11 | 100.0% |
 | `api/simulation.cpp` | 32/36 | 88.9% |
 | `api/transfers.cpp` | 61/82 | 74.4% |
-| `app/app.cpp` | 0/53 | 0.0% |
+| `app/app.cpp` | 0/54 | 0.0% |
 | `app/config.cpp` | 16/135 | 11.9% |
 | `app/config.hpp` | 5/5 | 100.0% |
 | `app/logging.cpp` | 0/12 | 0.0% |
+| `app/metrics.cpp` | 108/111 | 97.3% |
 | `catalog/catalog.hpp` | 2/4 | 50.0% |
 | `catalog/catalog_service.cpp` | 122/133 | 91.7% |
 | `conversion/domain_text.cpp` | 76/78 | 97.4% |
@@ -37,14 +38,14 @@
 | `db/analytics.cpp` | 19/20 | 95.0% |
 | `db/catalog_repository.cpp` | 87/90 | 96.7% |
 | `db/connection.cpp` | 12/22 | 54.5% |
-| `db/database.cpp` | 91/114 | 79.8% |
+| `db/database.cpp` | 112/136 | 82.4% |
 | `db/database.hpp` | 13/13 | 100.0% |
 | `db/demo_repository.cpp` | 0/15 | 0.0% |
 | `db/domain_sql.hpp` | 16/16 | 100.0% |
 | `db/identity_repository.cpp` | 43/43 | 100.0% |
 | `db/ledger_repository.cpp` | 95/102 | 93.1% |
 | `db/market_data_repository.cpp` | 53/55 | 96.4% |
-| `db/order_repository.cpp` | 183/191 | 95.8% |
+| `db/order_repository.cpp` | 182/191 | 95.3% |
 | `db/reservation_repository.cpp` | 53/54 | 98.1% |
 | `db/session_repository.cpp` | 71/74 | 95.9% |
 | `db/simulation_repository.cpp` | 33/35 | 94.3% |
@@ -61,7 +62,7 @@
 | `identity/email.cpp` | 72/76 | 94.7% |
 | `identity/login_rate_limiter.cpp` | 22/23 | 95.7% |
 | `identity/password.cpp` | 18/18 | 100.0% |
-| `identity/password_hasher.cpp` | 57/61 | 93.4% |
+| `identity/password_hasher.cpp` | 59/63 | 93.7% |
 | `identity/registration_input.cpp` | 21/21 | 100.0% |
 | `identity/registration_service.cpp` | 44/51 | 86.3% |
 | `identity/session_service.cpp` | 47/54 | 87.0% |
@@ -71,13 +72,13 @@
 | `matching/order_book.cpp` | 90/100 | 90.0% |
 | `matching/order_book.hpp` | 6/6 | 100.0% |
 | `oms/admission.cpp` | 34/40 | 85.0% |
-| `oms/cancellation.cpp` | 23/29 | 79.3% |
-| `oms/market_queue.cpp` | 163/178 | 91.6% |
+| `oms/cancellation.cpp` | 33/40 | 82.5% |
+| `oms/market_queue.cpp` | 187/199 | 94.0% |
 | `oms/market_queue.hpp` | 23/28 | 82.1% |
 | `oms/order.cpp` | 59/59 | 100.0% |
-| `oms/placement.cpp` | 186/260 | 71.5% |
-| `oms/recovery.cpp` | 34/37 | 91.9% |
-| `oms/settlement.cpp` | 125/130 | 96.2% |
+| `oms/placement.cpp` | 203/268 | 75.7% |
+| `oms/recovery.cpp` | 40/49 | 81.6% |
+| `oms/settlement.cpp` | 130/135 | 96.3% |
 | `simulation/controller.cpp` | 115/143 | 80.4% |
 | `simulation/generator.cpp` | 79/84 | 94.0% |
 | `simulation/scenario.cpp` | 118/140 | 84.3% |
