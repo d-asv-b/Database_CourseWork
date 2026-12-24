@@ -421,7 +421,7 @@ namespace exchange::oms {
     }
 
     void recoverMarket(Database& db, MarketQueue& queue, MarketId market, Completion done) {
-        queue.submitWithBook(
+        queue.submitRecovery(
             market,
             [&db, market](BookSlot book, Completion finish) {
                 db.query(

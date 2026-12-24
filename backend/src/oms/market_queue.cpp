@@ -108,6 +108,29 @@ namespace exchange::oms {
                 return slot;
             }
 
+            // Мьютекс очереди удерживает вызывающий код.
+            void pauseLocked(MarketId market, std::deque<Job>& rejected) {
+                auto& lane = markets[market];
+                lane.paused = true;
+                rejected.swap(lane.waiting);
+                outstanding -= rejected.size();
+                std::erase(ready, market);
+                books.erase(market);
+            }
+
+            void pause(MarketId market) {
+                std::deque<Job> rejected;
+                {
+                    std::lock_guard lock(mutex);
+                    pauseLocked(market, rejected);
+                }
+
+                idle.notify_all();
+                for (const auto& job : rejected) {
+                    notify(job.done, Status::Unavailable);
+                }
+            }
+
             void finish(MarketId market, Status status) {
                 std::deque<Job> rejected;
                 {
@@ -115,21 +138,15 @@ namespace exchange::oms {
                     auto lane = markets.find(market);
 
                     const auto book = books.find(market);
-                    if (book != books.end() && book->second) {
-                        const bool discard =
-                            status == Status::CommitUnknown || !book->second->has_value();
-                        if (discard) {
-                            books.erase(book);
-                        }
+                    if (book != books.end() && !book->second->has_value()) {
+                        books.erase(book);
                     }
 
                     --outstanding;
                     lane->second.running = false;
 
-                    if (status == Status::CommitUnknown) {
-                        lane->second.paused = true;
-                        rejected.swap(lane->second.waiting);
-                        outstanding -= rejected.size();
+                    if (status == Status::CommitUnknown || lane->second.paused) {
+                        pauseLocked(market, rejected);
                     }
                     else if (!lane->second.waiting.empty() && !stopped) {
                         ready.push_back(market);
@@ -241,6 +258,19 @@ namespace exchange::oms {
                 start(state->acquireBook(market), std::move(finish));
             },
             std::move(done)
+        );
+    }
+
+    void MarketQueue::submitRecovery(MarketId market, BookStart start, Completion done) {
+        submitWithBook(
+            market,
+            std::move(start),
+            [state = _state, market, done = std::move(done)](Status status) {
+                if (status != Status::OK) {
+                    state->pause(market);
+                }
+                done(status);
+            }
         );
     }
 
