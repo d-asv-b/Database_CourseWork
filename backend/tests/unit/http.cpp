@@ -1,7 +1,10 @@
 #include "api/http.hpp"
+#include "app/metrics.hpp"
+
 #include "api/dto/echo.hpp"
 #include "api/dto/registration.hpp"
 #include "api/registration.hpp"
+#include <chrono>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -170,4 +173,21 @@ TEST_CASE("Registration distinguishes service failures from database failures") 
     check(Status::Overloaded, drogon::k503ServiceUnavailable, "DB_OVERLOADED");
     check(Status::Constraint, drogon::k422UnprocessableEntity, "CONSTRAINT_VIOLATION");
     check(Status::Conflict, drogon::k409Conflict, "CONFLICT");
+}
+
+TEST_CASE("Metrics use nearest ranks and distinguish rejection from failure") {
+    using namespace exchange::metrics;
+    using namespace std::chrono_literals;
+    for (int i = 1; i <= 100; ++i) {
+        observe(Stage::Matching, i * 1ms);
+    }
+    observe(Stage::Cancellation, 2ms, Outcome::Rejected);
+    observe(Stage::Cancellation, 3ms, Outcome::Error);
+    const auto data = snapshot();
+    CHECK(data["matching"]["p50_ms"].asDouble() == 50);
+    CHECK(data["matching"]["p95_ms"].asDouble() == 95);
+    CHECK(data["matching"]["p99_ms"].asDouble() == 99);
+    CHECK(data["cancellation"]["total"]["rejected"].asUInt64() == 1);
+    CHECK(data["cancellation"]["error_rate"].asDouble() == 0.5);
+    CHECK(data["cancellation"]["per_second"]["error"].asDouble() > 0);
 }

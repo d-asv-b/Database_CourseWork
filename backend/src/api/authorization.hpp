@@ -11,6 +11,8 @@
 #include <drogon/HttpResponse.h>
 
 namespace exchange::server {
+    void registerMetricsRoute(identity::SessionService& sessions);
+
     // Для проверки владельца передаём в auth.isOwner идентификатор владельца ресурса из БД.
     // Для асинхронной работы обработчик копирует нужные поля контекста.
     using ProtectedHandler = std::function<

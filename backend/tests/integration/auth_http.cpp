@@ -1476,6 +1476,27 @@ namespace {
         verifyMarketData(client, schema, trader, traderId);
         verifyCandles(client, schema, trader);
         verifyCancellation(client, schema, trader, admin);
+        constexpr auto metricsPath = "/api/v1/metrics";
+        CHECK(send(client, drogon::Get, metricsPath)->statusCode() == drogon::k401Unauthorized);
+        CHECK(
+            send(client, drogon::Get, metricsPath, {.access = trader.access})->statusCode() ==
+            drogon::k403Forbidden
+        );
+        const auto report = send(client, drogon::Get, metricsPath, {.access = admin.access});
+        REQUIRE(report->statusCode() == drogon::k200OK);
+        const auto& metricsData = jsonBody(report);
+        CHECK(metricsData["db_pool"]["capacity"].asUInt64() == 1);
+        CHECK(metricsData["db_pool"]["busy"].asUInt64() == 0);
+        CHECK(metricsData["db_pool"]["saturation"].asDouble() == 0.0);
+        CHECK(metricsData["placement"]["total"]["success"].asUInt64() > 0);
+        CHECK(metricsData["placement"]["total"]["rejected"].asUInt64() > 0);
+        CHECK(metricsData["cancellation"]["total"]["rejected"].asUInt64() > 0);
+        CHECK(metricsData["matching"]["p95_ms"].isNumeric());
+        CHECK(metricsData["settlement"]["p99_ms"].isNumeric());
+        CHECK(metricsData["market_queue"]["p50_ms"].isNumeric());
+        CHECK(metricsData["http"]["total"]["rejected"].asUInt64() > 0);
+        CHECK(report->body().find(admin.access) == std::string_view::npos);
+        CHECK(report->body().find(report->getHeader("x-correlation-id")) == std::string_view::npos);
         verifySimulation(client, schema, trader, admin);
         CHECK(
             send(client, drogon::Get, "/api/v1/test/role", {.access = trader.access})
@@ -1663,6 +1684,7 @@ TEST_CASE(
     server::registerCatalogRoutes(catalogService, sessions);
     server::registerAnalyticsRoutes(db, sessions);
     server::registerMarketDataRoutes(db, sessions);
+    server::registerMetricsRoute(sessions);
 
     std::jthread worker;
     std::exception_ptr error;

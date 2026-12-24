@@ -1,5 +1,7 @@
 #include "authorization.hpp"
 
+#include "app/metrics.hpp"
+
 #include "db/status.hpp"
 
 #include <algorithm>
@@ -11,6 +13,22 @@
 #include <variant>
 
 namespace exchange::server {
+    void registerMetricsRoute(identity::SessionService& sessions) {
+        http::register_route(
+            "/api/v1/metrics",
+            drogon::Get,
+            requireRole(
+                sessions,
+                "ADMIN",
+                [](const drogon::HttpRequestPtr&,
+                   const identity::AuthContext&,
+                   http::Callback&& reply) {
+                    reply(http::json_response(metrics::snapshot(), drogon::k200OK));
+                }
+            )
+        );
+    }
+
     namespace {
         std::string_view bearerToken(std::string_view header) {
             constexpr std::string_view scheme = "bearer";
@@ -131,6 +149,7 @@ namespace exchange::server {
                 return;
             }
 
+            metrics::Trace trace(http::correlationId(request));
             sessions.authenticate(
                 token,
                 [request, callback = std::move(callback), handler](auto result) mutable {

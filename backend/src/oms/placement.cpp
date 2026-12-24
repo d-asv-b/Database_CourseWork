@@ -1,5 +1,7 @@
 #include "placement.hpp"
 
+#include "app/metrics.hpp"
+
 #include "db/database.hpp"
 #include "db/order_repository.hpp"
 #include "db/reservation_repository.hpp"
@@ -126,11 +128,12 @@ namespace exchange::oms {
                 work();
                 return;
             }
-            catch (const std::exception& error) {
-                spdlog::error("Placement failed on market {}: {}", market.value(), error.what());
-            }
             catch (...) {
-                spdlog::error("Unknown placement exception on market {}", market.value());
+                spdlog::error(
+                    "Placement failed market={} correlation_id={}",
+                    market.value(),
+                    metrics::correlationId()
+                );
             }
 
             finish(Status::CommitUnknown);
@@ -230,10 +233,11 @@ namespace exchange::oms {
 
                 void fail(const char* stage, Status status) {
                     spdlog::error(
-                        "Order {} failed during {} (database status {})",
+                        "Order {} failed during {} status={} correlation_id={}",
                         prepared.order.id.value(),
                         stage,
-                        static_cast<int>(status)
+                        metrics::statusName(status),
+                        metrics::correlationId()
                     );
                     finish(Status::CommitUnknown);
                 }
@@ -264,11 +268,13 @@ namespace exchange::oms {
                         return;
                     }
 
+                    const auto started = metrics::Clock::now();
                     const auto decision =
                         order.type == OrderType::Limit
                             ? book->value().planLimit(restingOrder(order))
                             : book->value().planMarket(marketOrder(), prepared.rules);
 
+                    metrics::observe(metrics::Stage::Matching, metrics::Clock::now() - started);
                     if (const auto* fill = std::get_if<matching::Fill>(&decision)) {
                         settle(*fill);
                         return;
@@ -424,7 +430,16 @@ namespace exchange::oms {
                     }
                 );
             },
-            [result, done = std::move(done)](Status status) {
+            [result, started = metrics::Clock::now(), done = std::move(done)](Status status) {
+                auto outcome = metrics::outcome(status);
+                if (status == Status::OK && !result->value()) {
+                    outcome = metrics::Outcome::Rejected;
+                }
+                metrics::observe(
+                    metrics::Stage::Placement,
+                    metrics::Clock::now() - started,
+                    outcome
+                );
                 if (status == Status::OK) {
                     done(std::move(result->value()));
                 }

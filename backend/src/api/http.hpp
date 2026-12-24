@@ -18,6 +18,7 @@ namespace exchange::server::http {
     using Callback = std::function<void(const drogon::HttpResponsePtr&)>;
     using Handler = std::function<void(const drogon::HttpRequestPtr&, Callback&&)>;
 
+    const std::string& correlationId(const drogon::HttpRequestPtr& request);
     void configure(const app::ServerConfig& config);
     void register_route(const std::string& path, drogon::HttpMethod method, Handler handler);
     drogon::HttpResponsePtr json_response(const Json::Value& body, drogon::HttpStatusCode status);

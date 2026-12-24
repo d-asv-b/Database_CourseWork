@@ -1,9 +1,14 @@
 #include "oms/settlement.hpp"
+#include "app/metrics.hpp"
 #include "matching/order_book.hpp"
 #include "oms/market_queue.hpp"
+#include "oms/placement.hpp"
 #include "oms/recovery.hpp"
 #include "order_fixture.hpp"
 #include "transfers/transfer_service.hpp"
+#include <spdlog/sinks/ostream_sink.h>
+#include <spdlog/spdlog.h>
+#include <sstream>
 
 #include <array>
 #include <chrono>
@@ -719,4 +724,54 @@ TEST_CASE("Two markets and a withdrawal cannot spend one shared account twice", 
         return tx.exec(available).one_row()[0].as<bool>();
     }));
     queue.waitIdle();
+}
+
+TEST_CASE("Order finalization logs the database status and original correlation ID", "[postgres]") {
+    Fixture fixture;
+    fixture.run([](Transaction& tx) {
+        // Приём проходит, но БД не даёт выставить остаток в стакан.
+        constexpr auto failRest =
+            "ALTER TABLE orders ADD CONSTRAINT test_pending CHECK (matching_pending)";
+        tx.exec(failRest);
+        return true;
+    });
+
+    std::ostringstream messages;
+    struct LogCapture {
+            std::shared_ptr<spdlog::logger> previous = spdlog::default_logger();
+
+            explicit LogCapture(std::ostream& output) {
+                auto sink = std::make_shared<spdlog::sinks::ostream_sink_mt>(output);
+                spdlog::set_default_logger(
+                    std::make_shared<spdlog::logger>("placement-test", sink)
+                );
+            }
+
+            ~LogCapture() {
+                spdlog::set_default_logger(previous);
+            }
+    };
+    LogCapture capture(messages);
+    database::Database db(fixture.scopedConfig(), 1);
+    db.connect();
+    oms::MarketQueue queue(2, std::chrono::seconds(5));
+    auto done = std::make_shared<std::promise<oms::PlacementResult>>();
+    auto result = done->get_future();
+    {
+        metrics::Trace trace("test-finalization");
+        oms::placeOrder(db, queue, limit(), [done](auto response) {
+            done->set_value(std::move(response));
+        });
+    }
+    REQUIRE(result.wait_for(std::chrono::seconds(10)) == std::future_status::ready);
+    const auto response = result.get();
+    REQUIRE_FALSE(response);
+    CHECK(response.error() == database::Status::CommitUnknown);
+    queue.waitIdle();
+    db.disconnect();
+    CHECK(
+        messages.str().find(
+            "failed during finalization status=constraint correlation_id=test-finalization"
+        ) != std::string::npos
+    );
 }

@@ -19,8 +19,8 @@ int main() {
         app.initialize();
         app.start();
     }
-    catch (const std::exception& err) {
-        spdlog::critical("Fatal error: {}", err.what());
+    catch (const std::exception&) {
+        spdlog::critical("Backend startup or execution failed");
         return EXIT_FAILURE;
     }
 

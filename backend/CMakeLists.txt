@@ -17,9 +17,13 @@ find_package(libpqxx CONFIG REQUIRED)
 find_package(spdlog CONFIG REQUIRED)
 find_package(unofficial-sodium CONFIG REQUIRED)
 
+add_library(exchange_metrics src/app/metrics.cpp)
+target_include_directories(exchange_metrics PUBLIC src)
+target_link_libraries(exchange_metrics PUBLIC JsonCpp::JsonCpp PRIVATE spdlog::spdlog)
+
 add_library(exchange_database src/db/connection.cpp src/db/database.cpp src/db/writer_lease.cpp)
 target_include_directories(exchange_database PUBLIC src)
-target_link_libraries(exchange_database PUBLIC libpqxx::pqxx spdlog::spdlog)
+target_link_libraries(exchange_database PUBLIC exchange_metrics libpqxx::pqxx spdlog::spdlog)
 
 add_library(exchange_market_queue src/oms/market_queue.cpp)
 target_link_libraries(exchange_market_queue PUBLIC exchange_database exchange_matching)
@@ -108,7 +112,7 @@ add_library(exchange_identity
     src/identity/session_service.cpp
 )
 target_link_libraries(exchange_identity
-    PUBLIC exchange_conversions Trantor::Trantor
+    PUBLIC exchange_metrics exchange_conversions Trantor::Trantor
     PRIVATE unofficial-sodium::sodium
 )
 

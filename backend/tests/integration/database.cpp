@@ -1,5 +1,6 @@
 #include "test_database.hpp"
 
+#include "app/metrics.hpp"
 #include "db/database.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -98,4 +99,28 @@ TEST_CASE("A typed database result is withheld if commit fails", "[postgres]") {
     const auto outcome = completed.get();
     REQUIRE_FALSE(outcome.has_value());
     CHECK(outcome.error() == Status::Conflict);
+}
+
+TEST_CASE("Database workers propagate and clear correlation IDs between jobs", "[postgres]") {
+    namespace metrics = exchange::metrics;
+    Database db(exchange::test::databaseConfig(), 1);
+    db.connect();
+    std::string seen;
+    const auto readTrace = [&](Transaction&) {
+        seen = metrics::correlationId();
+    };
+    {
+        metrics::Trace trace("request-42");
+        REQUIRE(submit(db, readTrace).get() == Status::OK);
+        CHECK(seen == "request-42");
+    }
+    REQUIRE(submit(db, readTrace).get() == Status::OK);
+    CHECK(seen == "-");
+    REQUIRE(submit(db, [](Transaction&) {
+                throw std::runtime_error("private-test-data");
+            }).get() == Status::Internal);
+    const auto data = metrics::snapshot();
+    CHECK(data["transaction"]["total"]["error"].asUInt64() >= 1);
+    CHECK(data["db_pool"]["saturated_total"].asUInt64() >= 1);
+    CHECK(data.toStyledString().find("request-42") == std::string::npos);
 }

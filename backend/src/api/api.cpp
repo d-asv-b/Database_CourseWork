@@ -1,6 +1,7 @@
 #include "api.hpp"
 
 #include "api/dto/echo.hpp"
+#include "app/metrics.hpp"
 #include "db/demo_repository.hpp"
 
 #include <drogon/HttpAppFramework.h>
@@ -105,6 +106,7 @@ namespace exchange::server {
                 callback(response);
             };
 
+        metrics::Trace trace(http::correlationId(req));
         _check_ready(std::move(handler));
     }
 
