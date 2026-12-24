@@ -37,9 +37,14 @@ namespace exchange::ledger {
             if (!transfer) {
                 return std::unexpected(PostingError::UnknownSource);
             }
+
+            const bool validPair = entryCount == 2 && accounts.size() == 2;
+            if (transfer->status != TransferStatus::Pending || !validPair) {
+                return std::unexpected(PostingError::InvalidSource);
+            }
+
             const auto user = accounts.find(transfer->accountId);
-            if (transfer->status != TransferStatus::Pending || entryCount != 2 ||
-                accounts.size() != 2 || user == accounts.end() || !user->second.account->owner) {
+            if (user == accounts.end() || !user->second.account->owner) {
                 return std::unexpected(PostingError::InvalidSource);
             }
 
@@ -48,10 +53,14 @@ namespace exchange::ledger {
                 user == accounts.begin() ? accounts.rbegin()->second : accounts.begin()->second;
             const Integer userDelta =
                 deposit ? transfer->amount.value().raw() : -transfer->amount.value().raw();
-            if (system.account->owner || system.account->assetId != user->second.account->assetId ||
-                user->second.delta != userDelta || system.delta != -userDelta) {
+
+            const bool validSystemAccount =
+                !system.account->owner && system.account->assetId == user->second.account->assetId;
+            const bool amountsMatch = user->second.delta == userDelta && system.delta == -userDelta;
+            if (!validSystemAccount || !amountsMatch) {
                 return std::unexpected(PostingError::InvalidSource);
             }
+
             return deposit ? LedgerTransactionType::Deposit : LedgerTransactionType::Withdraw;
         }
 
@@ -59,6 +68,7 @@ namespace exchange::ledger {
             if (accounts.size() != 4 || trade.buyer == trade.seller) {
                 return false;
             }
+
             const auto cost = notional(trade.price, trade.quantity);
             std::map<std::pair<UserId, AssetId>, Integer> expected{
                 {{trade.buyer, trade.base}, trade.quantity.value().raw()},
@@ -66,11 +76,13 @@ namespace exchange::ledger {
                 {{trade.buyer, trade.quote}, -cost.value().raw()},
                 {{trade.seller, trade.quote}, cost.value().raw()}
             };
+
             for (const auto& [id, change] : accounts) {
                 const auto& account = *change.account;
                 if (!account.owner) {
                     return false;
                 }
+
                 const auto leg = expected.find({*account.owner, account.assetId});
                 if (leg == expected.end() || leg->second != change.delta) {
                     return false;
@@ -96,19 +108,28 @@ namespace exchange::ledger {
             for (const auto& [id, use] : uses) {
                 auto& account = accounts.at(use.accountId);
                 const auto reservation = LedgerRepository::lockReservation(tx, id, use.accountId);
-                const auto unit = assetUnit(account.account->decimals);
-                if (!reservation || reservation->status != ReservationStatus::Active ||
-                    (reservation->orderId != trade.buyOrderId &&
-                     reservation->orderId != trade.sellOrderId) ||
-                    !use.spent.value().isPositive() || use.remaining.value().isNegative() ||
-                    !use.spent.value().isMultipleOf(unit) ||
-                    !use.remaining.value().isMultipleOf(unit)) {
+                if (!reservation || reservation->status != ReservationStatus::Active) {
                     return std::unexpected(PostingError::InvalidReservation);
                 }
 
                 const bool buyerOrder = reservation->orderId == trade.buyOrderId;
-                if (account.account->owner != (buyerOrder ? trade.buyer : trade.seller) ||
-                    account.account->assetId != (buyerOrder ? trade.quote : trade.base)) {
+                const bool sellerOrder = reservation->orderId == trade.sellOrderId;
+                if (!buyerOrder && !sellerOrder) {
+                    return std::unexpected(PostingError::InvalidReservation);
+                }
+
+                const auto unit = assetUnit(account.account->decimals);
+                const bool validSpent =
+                    use.spent.value().isPositive() && use.spent.value().isMultipleOf(unit);
+                const bool validRemaining =
+                    !use.remaining.value().isNegative() && use.remaining.value().isMultipleOf(unit);
+                if (!validSpent || !validRemaining) {
+                    return std::unexpected(PostingError::InvalidReservation);
+                }
+
+                const auto owner = buyerOrder ? trade.buyer : trade.seller;
+                const auto asset = buyerOrder ? trade.quote : trade.base;
+                if (account.account->owner != owner || account.account->assetId != asset) {
                     return std::unexpected(PostingError::InvalidReservation);
                 }
 
@@ -117,8 +138,10 @@ namespace exchange::ledger {
                 if (reduction < use.spent.value().raw()) {
                     return std::unexpected(PostingError::InvalidReservation);
                 }
+
                 account.spent += use.spent.value().raw();
                 account.released += reduction;
+
                 if (use.remaining.value().isPositive()) {
                     statuses.push_back(ReservationStatus::Active);
                 }
@@ -136,6 +159,7 @@ namespace exchange::ledger {
                     return std::unexpected(PostingError::InvalidReservation);
                 }
             }
+
             return statuses;
         }
 
@@ -158,6 +182,7 @@ namespace exchange::ledger {
                 if (nextBalance < nextReserved) {
                     return std::unexpected(PostingError::InsufficientFunds);
                 }
+
                 try {
                     account.finalBalance = Amount{Decimal::fromRaw(nextBalance)};
                 }
@@ -186,6 +211,7 @@ namespace exchange::ledger {
             }
             accounts[entry.accountId].delta += entry.amount.value().raw();
         }
+
         ReservationUpdates uses;
         for (const auto& use : reservations) {
             if (!accounts.contains(use.accountId) || !uses.emplace(use.id, use).second) {
@@ -199,9 +225,11 @@ namespace exchange::ledger {
                 return std::unexpected(PostingError::UnknownAccount);
             }
         }
+
         if (LedgerRepository::posted(tx, source)) {
             return std::unexpected(PostingError::AlreadyPosted);
         }
+
         for (const auto& entry : entries) {
             const auto unit = assetUnit(accounts.at(entry.accountId).account->decimals);
             if (!entry.amount.value().isMultipleOf(unit)) {
@@ -220,6 +248,7 @@ namespace exchange::ledger {
             if (!trade) {
                 return std::unexpected(PostingError::UnknownSource);
             }
+
             try {
                 if (!validTrade(*trade, accounts)) {
                     return std::unexpected(PostingError::InvalidSource);
@@ -231,6 +260,7 @@ namespace exchange::ledger {
             catch (const std::overflow_error&) {
                 return std::unexpected(PostingError::BalanceOutOfRange);
             }
+
             auto planned = planReservations(tx, *trade, uses, accounts);
             if (!planned) {
                 return std::unexpected(planned.error());
@@ -241,6 +271,7 @@ namespace exchange::ledger {
             if (!uses.empty()) {
                 return std::unexpected(PostingError::InvalidReservation);
             }
+
             const auto transfer = validateTransfer(
                 tx,
                 std::get<types::FundTransferId>(source),
@@ -266,12 +297,15 @@ namespace exchange::ledger {
         for (const auto& [id, use] : uses) {
             LedgerRepository::saveReservation(tx, use, statuses[index++]);
         }
+
         for (const auto& entry : entries) {
             LedgerRepository::insertEntry(tx, *transaction, entry);
         }
+
         for (const auto& [id, change] : accounts) {
             LedgerRepository::saveBalance(tx, id, change.finalBalance);
         }
+
         return *transaction;
     }
 }

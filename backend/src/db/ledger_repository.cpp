@@ -41,9 +41,11 @@ namespace exchange::database {
             )sql",
             pqxx::params{id}
         );
+
         if (rows.empty()) {
             return std::nullopt;
         }
+
         const auto row = rows.one_row_ref();
         return LedgerAccount{
             row[0].as<types::AssetId>(),
@@ -63,9 +65,11 @@ namespace exchange::database {
             "WHERE id = $1 AND account_id = $2 FOR UPDATE",
             pqxx::params{id, account}
         );
+
         if (rows.empty()) {
             return std::nullopt;
         }
+
         const auto row = rows.one_row_ref();
         return LedgerReservation{
             row[0].as<types::AccountId>(),
@@ -99,9 +103,11 @@ namespace exchange::database {
             )sql",
             pqxx::params{id}
         );
+
         if (rows.empty()) {
             return std::nullopt;
         }
+
         const auto row = rows.one_row_ref();
         return LedgerTrade{
             row[0].as<types::OrderId>(),
@@ -123,9 +129,11 @@ namespace exchange::database {
             "SELECT account_id, amount, direction, status FROM fund_transfers WHERE id = $1 FOR UPDATE",
             pqxx::params{id}
         );
+
         if (rows.empty()) {
             return std::nullopt;
         }
+
         const auto row = rows.one_row_ref();
         return LedgerTransfer{
             row[0].as<types::AccountId>(),
@@ -157,6 +165,7 @@ namespace exchange::database {
             "VALUES ($1, $2, $3) ON CONFLICT DO NOTHING RETURNING id",
             pqxx::params{type, trade, transfer}
         );
+
         if (rows.empty()) {
             if (!posted(tx, source)) {
                 throw std::logic_error("Ledger insert conflicted without a posted source");
