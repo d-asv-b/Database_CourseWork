@@ -8,6 +8,64 @@
 namespace exchange::database {
     using namespace types;
 
+    std::optional<std::vector<Candle>> MarketDataRepository::candles(
+        Transaction& tx,
+        MarketId market,
+        const CandleRange& range
+    ) {
+        constexpr auto selectCandles = R"sql(
+            WITH executions AS (
+                SELECT t.id, t.executed_at, t.price, t.quantity,
+                    date_bin(make_interval(secs => $4), t.executed_at, TIMESTAMPTZ 'epoch') AS bucket
+                FROM trades AS t
+                JOIN ledger_transactions AS l ON l.trade_id = t.id
+                WHERE t.market_id = $1 AND t.executed_at >= $2 AND t.executed_at < $3
+            ), prices AS (
+                SELECT bucket, price, quantity,
+                    FIRST_VALUE(price) OVER frame AS opening,
+                    LAST_VALUE(price) OVER frame AS closing
+                FROM executions
+                WINDOW frame AS (
+                    PARTITION BY bucket ORDER BY executed_at, id
+                    ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING
+                )
+            ), bars AS (
+                SELECT bucket, opening, MAX(price) AS high, MIN(price) AS low, closing,
+                    trim_scale(SUM(quantity)) AS volume
+                FROM prices
+                GROUP BY bucket, opening, closing
+            )
+            SELECT bars.*
+            FROM markets AS m
+            LEFT JOIN bars ON TRUE
+            WHERE m.id = $1
+            ORDER BY bucket
+        )sql";
+        const auto rows = tx.exec(
+            selectCandles,
+            pqxx::params{market, range.from, range.to, range.interval.count()}
+        );
+        if (rows.empty()) {
+            return std::nullopt;
+        }
+
+        std::vector<Candle> result;
+        for (const auto row : rows) {
+            if (row["bucket"].is_null()) {
+                break;
+            }
+            result.push_back(
+                {row["bucket"].as<Timestamp>(),
+                 row["opening"].as<Price>(),
+                 row["high"].as<Price>(),
+                 row["low"].as<Price>(),
+                 row["closing"].as<Price>(),
+                 row["volume"].as<std::string>()}
+            );
+        }
+        return result;
+    }
+
     std::optional<BookSnapshot> MarketDataRepository::book(
         Transaction& tx,
         MarketId market,

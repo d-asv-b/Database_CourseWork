@@ -6,6 +6,7 @@
 #include "domain/value.hpp"
 
 #include <optional>
+#include <string>
 
 namespace exchange::oms {
     struct PlaceOrder {
@@ -16,6 +17,7 @@ namespace exchange::oms {
             types::Quantity quantity;
             std::optional<types::Price> price;
             std::optional<types::Amount> maxQuoteAmount;
+            std::optional<std::string> requestKey{};
     };
 
     void validateOrderShape(const PlaceOrder& command);

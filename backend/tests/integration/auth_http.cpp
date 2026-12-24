@@ -1,7 +1,9 @@
+#include "analytics_fixture.hpp"
 #include "identity_schema.hpp"
 #include "test_database.hpp"
 
 #include "api/accounts.hpp"
+#include "api/analytics.hpp"
 #include "api/authentication.hpp"
 #include "api/authorization.hpp"
 #include "api/catalog.hpp"
@@ -9,6 +11,7 @@
 #include "api/market_data.hpp"
 #include "api/orders.hpp"
 #include "api/registration.hpp"
+#include "api/simulation.hpp"
 #include "api/transfers.hpp"
 #include "app/config.hpp"
 #include "catalog/catalog_service.hpp"
@@ -25,6 +28,7 @@
 #include "identity/session_service.hpp"
 #include "identity/token.hpp"
 #include "oms/market_queue.hpp"
+#include "simulation/controller.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -621,12 +625,30 @@ namespace {
 
         const auto empty = post(
             buyer.access,
-            R"({"market_id":"900","side":"BUY","order_type":"MARKET","quantity":"0.02","max_quote_amount":"2"})",
+            R"({"market_id":"900","side":"BUY","order_type":"MARKET","quantity":"0.02","max_quote_amount":"2","request_key":"ioc-1"})",
             k201Created
         );
         CHECK(empty["status"].asString() == "CANCELED");
         CHECK_FALSE(empty["matching_pending"].asBool());
 
+        const auto replay = post(
+            buyer.access,
+            R"({"market_id":"900","side":"BUY","order_type":"MARKET","quantity":"0.020","max_quote_amount":"2.00","request_key":"ioc-1"})",
+            k201Created
+        );
+        CHECK(replay["id"] == empty["id"]);
+        CHECK(replay["status"].asString() == "CANCELED");
+        const auto conflict = post(
+            buyer.access,
+            R"({"market_id":"900","side":"BUY","order_type":"MARKET","quantity":"0.02","max_quote_amount":"3","request_key":"ioc-1"})",
+            k409Conflict
+        );
+        CHECK(conflict["code"].asString() == "ORDER_REQUEST_CONFLICT");
+        post(
+            buyer.access,
+            R"({"market_id":"900","side":"BUY","order_type":"MARKET","quantity":"0.02","max_quote_amount":"2","request_key":""})",
+            k400BadRequest
+        );
         const auto rejected = post(
             buyer.access,
             R"({"market_id":"900","side":"BUY","order_type":"LIMIT","quantity":"0.5","price":"100"})",
@@ -636,7 +658,7 @@ namespace {
 
         const auto ask = post(
             seller.access,
-            R"({"market_id":"900","side":"SELL","order_type":"LIMIT","quantity":"0.02","price":"100"})",
+            R"({"market_id":"900","side":"SELL","order_type":"LIMIT","quantity":"0.02","price":"100","request_key":"ioc-1"})",
             k201Created
         );
         CHECK(ask["status"].asString() == "OPEN");
@@ -887,6 +909,221 @@ namespace {
         CHECK(read(std::string(trades) + "?to=" + timestamp)["items"].size() < expected.size());
     }
 
+    void verifyCandles(
+        const drogon::HttpClientPtr& client,
+        test::IdentitySchema& schema,
+        const IssuedTokens& trader
+    ) {
+        using namespace drogon;
+        // Две сделки на границе минуты имеют одинаковое время и разные цены.
+        constexpr auto setExecutionTimes = R"sql(
+            WITH history AS (
+                SELECT id, ROW_NUMBER() OVER (ORDER BY id) AS ordinal
+                FROM trades WHERE market_id = 900
+            )
+            UPDATE trades AS t
+            SET executed_at = TIMESTAMPTZ '2025-01-01 00:00:00+00' +
+                CASE
+                    WHEN h.ordinal < 3 THEN INTERVAL '-1 microsecond'
+                    WHEN h.ordinal <= 4 THEN INTERVAL '0 seconds'
+                    WHEN h.ordinal = 5 THEN INTERVAL '2 minutes'
+                    ELSE INTERVAL '3 minutes'
+                END
+            FROM history AS h WHERE t.id = h.id
+        )sql";
+        {
+            pqxx::work tx(schema.admin);
+            REQUIRE(tx.exec(setExecutionTimes).affected_rows() == 6);
+            tx.commit();
+        }
+
+        const auto read = [&](std::string_view query, HttpStatusCode status = k200OK) {
+            const auto path = std::string("/api/v1/markets/900/candles?") + std::string(query);
+            const auto response = send(client, Get, path, {.access = trader.access});
+            REQUIRE(response->statusCode() == status);
+            return jsonBody(response);
+        };
+        const auto bars =
+            read("interval=1m&from=2025-01-01T00:00:00Z&to=2025-01-01T00:03:00Z")["items"];
+        REQUIRE(bars.size() == 2);
+        CHECK(bars[0]["start"] == "2025-01-01T00:00:00.000000Z");
+        CHECK(bars[0]["open"] == "100");
+        CHECK(bars[0]["low"] == "100");
+        CHECK(bars[0]["high"] == "110");
+        CHECK(bars[0]["close"] == "110");
+        CHECK(bars[0]["volume"] == "0.008");
+        CHECK(bars[1]["start"] == "2025-01-01T00:02:00.000000Z");
+        CHECK(bars[1]["volume"] == "0.002");
+
+        const auto partial =
+            read("interval=5m&from=2025-01-01T00:00:01Z&to=2025-01-01T00:03:01Z")["items"];
+        REQUIRE(partial.size() == 1);
+        CHECK(partial[0]["volume"] == "0.007");
+        CHECK(partial[0]["start"] == bars[0]["start"]);
+        CHECK(
+            read("interval=1m&from=2025-01-01T00:01:00Z&to=2025-01-01T00:02:00Z")["items"].empty()
+        );
+        read("interval=1m&from=2025-01-01T00:00:00Z&to=2025-01-01T08:20:00Z");
+        read("interval=1m&from=2025-01-01T00:00:01Z&to=2025-01-01T08:20:01Z", k400BadRequest);
+        read("interval=2m&from=2025-01-01T00:00:00Z&to=2025-01-01T00:01:00Z", k400BadRequest);
+        read("interval=1h&from=2025-01-01T00:00:00Z&to=2025-01-01T00:00:00Z", k400BadRequest);
+        read("interval=1d", k400BadRequest);
+    }
+
+    void verifyReportBook(const auto& read, pqxx::read_transaction& reference) {
+        const auto book = read("book?market_id=8101");
+        REQUIRE(book.size() == 1);
+        CHECK(book[0]["spread"] == "15");
+        CHECK(book[0]["bid_depth"] == "3");
+        CHECK(book[0]["ask_depth"] == "2");
+
+        constexpr auto bookTotals = R"sql(
+            SELECT trim_scale(ask.price - bid.price) AS spread,
+                trim_scale(bid.quantity - bid.filled_quantity) AS bid_depth,
+                trim_scale(ask.quantity - ask.filled_quantity) AS ask_depth
+            FROM orders AS bid CROSS JOIN orders AS ask
+            WHERE bid.id = 8104 AND ask.id = 8103
+        )sql";
+        const auto depth = reference.exec(bookTotals).one_row();
+        CHECK(book[0]["spread"].asString() == depth["spread"].as<std::string>());
+        CHECK(book[0]["bid_depth"].asString() == depth["bid_depth"].as<std::string>());
+        CHECK(book[0]["ask_depth"].asString() == depth["ask_depth"].as<std::string>());
+
+        const auto bids = read("book?market_id=8102");
+        REQUIRE(bids.size() == 1);
+        CHECK(bids[0]["best_bid"] == "75");
+        CHECK(bids[0]["bid_depth"] == "7");
+        CHECK(bids[0]["best_ask"].isNull());
+        CHECK(bids[0]["ask_depth"] == "0");
+        CHECK(bids[0]["spread"].isNull());
+
+        const auto empty = read("book?market_id=8103");
+        REQUIRE(empty.size() == 1);
+        CHECK(empty[0]["best_bid"].isNull());
+        CHECK(empty[0]["best_ask"].isNull());
+        CHECK(empty[0]["spread"].isNull());
+        CHECK(empty[0]["bid_depth"] == "0");
+        CHECK(empty[0]["ask_depth"] == "0");
+    }
+
+    void verifyReportTrades(
+        const auto& read,
+        pqxx::read_transaction& reference,
+        const std::string& range
+    ) {
+        const auto trades = read("trades" + range);
+        REQUIRE(trades.size() == 2);
+        CHECK(trades[0]["market_id"] == "8101");
+        CHECK(trades[0]["trade_count"] == "2");
+        CHECK(trades[0]["volume"] == "4");
+        CHECK(trades[0]["turnover"] == "430");
+        CHECK(trades[0]["low"] == "100");
+        CHECK(trades[0]["high"] == "110");
+        CHECK(trades[0]["vwap"] == "107.5");
+        CHECK(trades[1]["market_id"] == "8102");
+        CHECK(trades[1]["volume"] == "2");
+        CHECK(trades[1]["vwap"] == "80");
+
+        // Эталон выбирает только известные рассчитанные сделки без соединения с журналом.
+        constexpr auto tradeTotals = R"sql(
+            SELECT COUNT(*) AS trade_count, trim_scale(SUM(quantity)) AS volume,
+                trim_scale(SUM(price * quantity)) AS turnover,
+                trim_scale(MIN(price)) AS low, trim_scale(MAX(price)) AS high,
+                trim_scale(SUM(price * quantity) / SUM(quantity)) AS vwap
+            FROM trades WHERE id IN (8101, 8102)
+        )sql";
+        const auto totals = reference.exec(tradeTotals).one_row();
+        for (const auto& field : totals) {
+            CHECK(trades[0][std::string{field.name()}].asString() == field.as<std::string>());
+        }
+
+        const auto next = read("trades" + range + "&limit=1&offset=1");
+        REQUIRE(next.size() == 1);
+        CHECK(next[0] == trades[1]);
+        const auto filtered = read("trades" + range + "&market_id=8101");
+        REQUIRE(filtered.size() == 1);
+        CHECK(filtered[0] == trades[0]);
+    }
+
+    void verifyReportOrders(
+        const auto& read,
+        pqxx::read_transaction& reference,
+        const std::string& range
+    ) {
+        constexpr auto closedOrders = R"sql(
+            SELECT COUNT(*) AS count, trim_scale(EXTRACT(EPOCH FROM AVG(updated_at - created_at))) AS age
+            FROM orders WHERE id IN (8101, 8102, 8110, 8111)
+        )sql";
+        const auto closed = reference.exec(closedOrders).one_row();
+        const auto orders = read("orders" + range + "&market_id=8101");
+        REQUIRE(orders.size() == 4);
+        CHECK(orders[0]["status"] == "CANCELED");
+        CHECK(orders[0]["avg_lifetime_seconds"] == "4");
+        CHECK(orders[1]["status"] == "FILLED");
+        CHECK(orders[1]["order_count"] == "4");
+        CHECK(orders[1]["avg_lifetime_seconds"] == "11.5");
+        CHECK(orders[1]["order_count"].asString() == closed["count"].as<std::string>());
+        CHECK(orders[1]["avg_lifetime_seconds"].asString() == closed["age"].as<std::string>());
+    }
+
+    void verifyReportTransfers(
+        const auto& read,
+        pqxx::read_transaction& reference,
+        const std::string& range
+    ) {
+        constexpr auto depositTotals = R"sql(
+            SELECT COUNT(*) AS count, trim_scale(SUM(amount)) AS amount
+            FROM fund_transfers WHERE id IN (8101, 8102)
+        )sql";
+        const auto deposits = reference.exec(depositTotals).one_row();
+        const auto transfers = read("transfers" + range);
+        REQUIRE(transfers.size() == 2);
+        CHECK(transfers[0]["asset_id"] == "8101");
+        CHECK(transfers[0]["direction"] == "DEPOSIT");
+        CHECK(transfers[0]["transfer_count"] == "2");
+        CHECK(transfers[0]["amount"] == "8");
+        CHECK(transfers[0]["transfer_count"].asString() == deposits["count"].as<std::string>());
+        CHECK(transfers[0]["amount"].asString() == deposits["amount"].as<std::string>());
+        CHECK(transfers[1]["asset_id"] == "8102");
+        CHECK(transfers[1]["transfer_count"] == "1");
+        CHECK(transfers[1]["amount"] == "9");
+    }
+
+    void verifyAnalytics(
+        const drogon::HttpClientPtr& client,
+        test::IdentitySchema& schema,
+        const IssuedTokens& trader,
+        const IssuedTokens& admin
+    ) {
+        using namespace drogon;
+        test::seedAnalytics(schema.admin);
+        pqxx::read_transaction reference(schema.admin);
+
+        const std::string root = "/api/v1/admin/analytics/";
+        const std::string range = "?interval=1m&from=2022-01-01T00:00:00Z&to=2022-01-01T00:03:00Z";
+        CHECK(send(client, Get, root + "book")->statusCode() == k401Unauthorized);
+        CHECK(
+            send(client, Get, root + "book", {.access = trader.access})->statusCode() ==
+            k403Forbidden
+        );
+        const auto read = [&](const std::string& path, HttpStatusCode expected = k200OK) {
+            const auto response = send(client, Get, root + path, {.access = admin.access});
+            REQUIRE(response->statusCode() == expected);
+            return jsonBody(response)["items"];
+        };
+
+        read("book" + range, k400BadRequest);
+        read("orders", k400BadRequest);
+        read("book?limit=101", k400BadRequest);
+        read("book?offset=-1", k400BadRequest);
+        read("transfers" + range + "&market_id=1", k400BadRequest);
+
+        verifyReportBook(read, reference);
+        verifyReportTrades(read, reference, range);
+        verifyReportOrders(read, reference, range);
+        verifyReportTransfers(read, reference, range);
+    }
+
     void verifyCancellation(
         const drogon::HttpClientPtr& client,
         test::IdentitySchema& schema,
@@ -1031,6 +1268,113 @@ namespace {
         CHECK(check.exec(verifyStopped).one_row()[0].as<bool>());
     }
 
+    void verifySimulation(
+        const drogon::HttpClientPtr& client,
+        test::IdentitySchema& schema,
+        const IssuedTokens& trader,
+        const IssuedTokens& admin
+    ) {
+        using namespace drogon;
+        using namespace std::chrono_literals;
+        const auto call =
+            [&](const std::string& action, const IssuedTokens& tokens, HttpStatusCode expected) {
+                const auto method = action == "state" ? Get : Post;
+                const auto response =
+                    send(client, method, "/api/v1/simulation/" + action, {.access = tokens.access});
+                REQUIRE(response->statusCode() == expected);
+                return jsonBody(response);
+            };
+
+        for (const auto action : {"state", "start", "pause", "resume", "stop"}) {
+            call(action, trader, k403Forbidden);
+        }
+
+        CHECK(call("state", admin, k200OK)["state"] == "PAUSED");
+        call("start", admin, k409Conflict);
+
+        {
+            constexpr auto configure = R"sql(
+                INSERT INTO users (id, email, name, pwd_hash)
+                VALUES (950, 'bot@simulation.test', 'Bot', '!');
+                INSERT INTO accounts (user_id, asset_id, account_type, balance)
+                VALUES (950, 900, 'USER', 1);
+                UPDATE markets SET status = 'INACTIVE' WHERE id = 900;
+                INSERT INTO simulation_markets (market_id, reference_price) VALUES (900, 100);
+                INSERT INTO simulation_bots (user_id, market_id, strategy, buy_weight)
+                VALUES (950, 900, 'MAKER', 0);
+            )sql";
+            pqxx::work tx(schema.admin);
+            tx.exec(configure);
+            tx.commit();
+        }
+
+        pqxx::nontransaction tx(schema.admin);
+        const auto count = [&] {
+            constexpr auto orders = "SELECT COUNT(*) FROM orders WHERE user_id = 950";
+            return tx.exec(orders).one_row()[0].as<int>();
+        };
+        const auto waitForOrder = [&](int previous) {
+            const auto deadline = std::chrono::steady_clock::now() + 3s;
+            while (count() == previous && std::chrono::steady_clock::now() < deadline) {
+                std::this_thread::sleep_for(10ms);
+            }
+            REQUIRE(count() > previous);
+        };
+
+        call("resume", admin, k422UnprocessableEntity);
+        CHECK(call("state", admin, k200OK)["state"] == "PAUSED");
+
+        constexpr auto activateMarket = "UPDATE markets SET status = 'ACTIVE' WHERE id = 900";
+        constexpr auto blockBot = "UPDATE users SET status = 'BLOCKED' WHERE id = 950";
+        constexpr auto activateBot = "UPDATE users SET status = 'ACTIVE' WHERE id = 950";
+        tx.exec(activateMarket);
+        tx.exec(blockBot);
+        call("resume", admin, k422UnprocessableEntity);
+        tx.exec(activateBot);
+
+        CHECK(count() == 0);
+        CHECK(call("resume", admin, k200OK)["state"] == "RUNNING");
+        waitForOrder(0);
+        call("resume", admin, k409Conflict);
+
+        CHECK(call("pause", admin, k200OK)["state"] == "PAUSED");
+        const auto paused = count();
+        std::this_thread::sleep_for(250ms);
+        CHECK(count() == paused);
+
+        CHECK(call("resume", admin, k200OK)["state"] == "RUNNING");
+        waitForOrder(paused);
+
+        CHECK(call("stop", admin, k200OK)["state"] == "STOPPED");
+        const auto stopped = count();
+        CHECK(call("stop", admin, k200OK)["state"] == "STOPPED");
+        call("pause", admin, k409Conflict);
+        call("resume", admin, k409Conflict);
+        std::this_thread::sleep_for(250ms);
+        CHECK(count() == stopped);
+
+        tx.exec(blockBot);
+        call("start", admin, k422UnprocessableEntity);
+        CHECK(call("state", admin, k200OK)["state"] == "STOPPED");
+        tx.exec(activateBot);
+
+        constexpr auto longInterval = "UPDATE simulation_control SET interval_ms = 3600000";
+        constexpr auto shortInterval = "UPDATE simulation_control SET interval_ms = 100";
+        tx.exec(longInterval);
+        CHECK(call("start", admin, k200OK)["state"] == "RUNNING");
+        waitForOrder(stopped);
+        CHECK(call("stop", admin, k200OK)["state"] == "STOPPED");
+
+        const auto afterLongInterval = count();
+        tx.exec(shortInterval);
+        CHECK(call("start", admin, k200OK)["state"] == "RUNNING");
+        waitForOrder(afterLongInterval);
+        CHECK(call("stop", admin, k200OK)["state"] == "STOPPED");
+
+        constexpr auto persisted = "SELECT state FROM simulation_control";
+        CHECK(tx.exec(persisted).one_row()[0].as<std::string>() == "STOPPED");
+    }
+
     void verifyAuthFlow(
         const drogon::HttpClientPtr& client,
         test::IdentitySchema& schema,
@@ -1127,8 +1471,10 @@ namespace {
         verifyStoredTokens(schema, trader);
         verifyAccounts(client, schema, trader, admin, traderId, adminId);
         verifyTransfers(client, schema, trader, admin);
+        verifyAnalytics(client, schema, trader, admin);
         verifyOrders(client, schema, trader, admin, traderId, adminId);
         verifyMarketData(client, schema, trader, traderId);
+        verifyCandles(client, schema, trader);
         verifyCancellation(client, schema, trader, admin);
         constexpr auto metricsPath = "/api/v1/metrics";
         CHECK(send(client, drogon::Get, metricsPath)->statusCode() == drogon::k401Unauthorized);
@@ -1151,6 +1497,7 @@ namespace {
         CHECK(metricsData["http"]["total"]["rejected"].asUInt64() > 0);
         CHECK(report->body().find(admin.access) == std::string_view::npos);
         CHECK(report->body().find(report->getHeader("x-correlation-id")) == std::string_view::npos);
+        verifySimulation(client, schema, trader, admin);
         CHECK(
             send(client, drogon::Get, "/api/v1/test/role", {.access = trader.access})
                 ->statusCode() == drogon::k403Forbidden
@@ -1298,6 +1645,15 @@ TEST_CASE(
     database::SessionRepository sessionRepository(db);
     database::CatalogRepository catalogRepository;
     oms::MarketQueue marketQueue(16, std::chrono::seconds(5));
+    {
+        pqxx::work tx(schema.admin);
+        constexpr auto interrupted =
+            "UPDATE simulation_control SET state = 'RUNNING', interval_ms = 100";
+        tx.exec(interrupted);
+        tx.commit();
+    }
+    simulation::Controller controller(db, marketQueue);
+    controller.initialize();
     catalog::CatalogService catalogService(db, catalogRepository, marketQueue);
     const app::AuthConfig authConfig;
     auto hasher = std::make_shared<identity::PasswordHasher>(authConfig.password_max_in_flight);
@@ -1323,8 +1679,10 @@ TEST_CASE(
     server::registerAccountRoute(db, sessions);
     server::registerTransferRoutes(db, sessions);
     server::registerOrderRoutes(db, marketQueue, sessions);
+    server::registerSimulationRoutes(controller, sessions);
     registerTestRoutes(sessions);
     server::registerCatalogRoutes(catalogService, sessions);
+    server::registerAnalyticsRoutes(db, sessions);
     server::registerMarketDataRoutes(db, sessions);
     server::registerMetricsRoute(sessions);
 

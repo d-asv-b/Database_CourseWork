@@ -1055,9 +1055,13 @@ paths:
       operationId: placeOrder
       summary: Разместить заявку LIMIT или MARKET
       description: >-
-        После сетевого тайм-аута или COMMIT_UNKNOWN результат размещения неизвестен.
-        Перед повторной отправкой проверьте список своих заявок. Повторный POST может
-        создать новую заявку. Неисполненный остаток MARKET отменяется по правилу IOC.
+        Неисполненный остаток MARKET отменяется по правилу IOC.
+        Без request_key после тайм-аута или COMMIT_UNKNOWN проверьте список своих
+        заявок. Автоматический повтор запрещён, он может создать вторую заявку.
+        С ключом допускается повтор той же команды с тем же ключом. После фиксации
+        приёма возвращаются 201, исходный ID и текущее состояние без повторного
+        matching. До завершения восстановления рынок может быть недоступен.
+        Отказ до фиксации приёма не занимает ключ.
       security:
         - bearerAuth: []
       requestBody:
@@ -1069,6 +1073,10 @@ paths:
               additionalProperties: false
               required: [market_id, side, order_type, quantity]
               properties:
+                request_key:
+                  type: string
+                  pattern: '^[A-Za-z0-9._:-]{1,128}$'
+                  description: Уникален для пользователя на всех рынках. Регистр учитывается. Независим от ключа перевода.
                 market_id: {type: string}
                 side: {type: string, enum: [BUY, SELL]}
                 order_type: {type: string, enum: [LIMIT, MARKET]}
@@ -1088,6 +1096,12 @@ paths:
         '400': {description: Некорректное тело запроса}
         '401': {description: Требуется действующий access-токен}
         '404': {description: Рынок не найден}
+        '409':
+          description: ORDER_REQUEST_CONFLICT — ключ уже связан с другой командой
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '422': {description: Нарушены правила рынка или недостаточно средств}
         '500': {description: Ошибка обработки или неизвестный результат фиксации}
         '503': {description: Рынок или БД недоступны либо очередь переполнена}
@@ -1219,6 +1233,58 @@ paths:
         '500': {$ref: '#/components/responses/DatabaseError'}
         '503': {$ref: '#/components/responses/DatabaseError'}
         '504': {$ref: '#/components/responses/DatabaseError'}
+  /markets/{id}/candles:
+    get:
+      operationId: listCandles
+      summary: Получить свечи OHLCV по подтверждённым сделкам
+      description: >-
+        Интервалы отсчитываются от полуночи UTC. В ответе до 500 интервалов
+        в порядке возрастания времени. Лимит учитывает пустые и неполные интервалы.
+        Пустые интервалы пропускаются. В крайних свечах учитываются только сделки
+        внутри запрошенного диапазона. При одинаковом времени исполнения порядок
+        определяется по возрастанию ID сделки.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/BigInt'
+        - name: interval
+          in: query
+          required: true
+          schema: {type: string, enum: [1m, 5m, 15m, 1h, 4h, 1d]}
+        - name: from
+          in: query
+          required: true
+          description: Начало диапазона включительно.
+          schema: {type: string, format: date-time}
+        - name: to
+          in: query
+          required: true
+          description: Конец диапазона исключительно.
+          schema: {type: string, format: date-time}
+      responses:
+        '200':
+          description: Свечи рынка. При отсутствии сделок массив items пуст.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    maxItems: 500
+                    items:
+                      $ref: '#/components/schemas/Candle'
+        '400': {description: Некорректные параметры или превышен лимит интервалов}
+        '401': {description: Требуется действующий access-токен}
+        '404': {description: Рынок не найден}
+        '500': {$ref: '#/components/responses/DatabaseError'}
+        '503': {$ref: '#/components/responses/DatabaseError'}
+        '504': {$ref: '#/components/responses/DatabaseError'}
   /markets/{id}/trades:
     get:
       operationId: listTrades
@@ -1260,6 +1326,76 @@ paths:
         '500': {$ref: '#/components/responses/DatabaseError'}
         '503': {$ref: '#/components/responses/DatabaseError'}
         '504': {$ref: '#/components/responses/DatabaseError'}
+  /simulation/start:
+    post:
+      operationId: startSimulation
+      summary: Запустить симуляцию из STOPPED
+      description: Требуется ManageSimulation. Используются настройки сервера и существующие счета ботов.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          $ref: '#/components/responses/SimulationState'
+        '401': {description: Требуется авторизация}
+        '403': {description: Недостаточно прав}
+        '409': {description: Недопустимый переход состояния}
+        '422': {description: Недопустимая конфигурация ботов}
+        '503': {description: Очередь заполнена или симулятор недоступен}
+  /simulation/pause:
+    post:
+      operationId: pauseSimulation
+      summary: Приостановить работающий генератор
+      description: Требуется ManageSimulation. Уже принятая команда завершается до ответа.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          $ref: '#/components/responses/SimulationState'
+        '401': {description: Требуется авторизация}
+        '403': {description: Недостаточно прав}
+        '409': {description: Недопустимый переход состояния}
+        '503': {description: Очередь заполнена или симулятор недоступен}
+  /simulation/resume:
+    post:
+      operationId: resumeSimulation
+      summary: Возобновить генерацию из PAUSED
+      description: Требуется ManageSimulation. После перезапуска требуется явное возобновление администратором.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          $ref: '#/components/responses/SimulationState'
+        '401': {description: Требуется авторизация}
+        '403': {description: Недостаточно прав}
+        '409': {description: Недопустимый переход состояния}
+        '422': {description: Недопустимая конфигурация ботов}
+        '503': {description: Очередь заполнена или симулятор недоступен}
+  /simulation/stop:
+    post:
+      operationId: stopSimulation
+      summary: Остановить симуляцию
+      description: Требуется ManageSimulation. Повтор безопасен. Уже принятая команда завершается, сделки и открытые заявки сохраняются.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          $ref: '#/components/responses/SimulationState'
+        '401': {description: Требуется авторизация}
+        '403': {description: Недостаточно прав}
+        '503': {description: Очередь заполнена или симулятор недоступен}
+  /simulation/state:
+    get:
+      operationId: getSimulationState
+      summary: Получить состояние симуляции
+      description: Требуется ManageSimulation. После перезапуска RUNNING переходит в PAUSED.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          $ref: '#/components/responses/SimulationState'
+        '401': {description: Требуется авторизация}
+        '403': {description: Недостаточно прав}
+        '503': {description: Очередь заполнена или симулятор недоступен}
   /metrics:
     get:
       summary: Метрики текущего процесса для ADMIN
@@ -1433,6 +1569,16 @@ components:
           $ref: '#/components/schemas/Decimal'
         min_quantity:
           $ref: '#/components/schemas/Decimal'
+    Candle:
+      type: object
+      required: [start, open, high, low, close, volume]
+      properties:
+        start: {type: string, format: date-time, description: Начало интервала в UTC}
+        open: {type: string}
+        high: {type: string}
+        low: {type: string}
+        close: {type: string}
+        volume: {type: string, description: Суммарный объём в базовом активе}
     MarketQuote:
       type: object
       required: [market_id, best_bid, best_ask, spread, last_price]
@@ -1604,6 +1750,15 @@ components:
       schema:
         $ref: '#/components/schemas/CorrelationId'
   responses:
+    SimulationState:
+      description: Состояние после выполнения команды
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [state]
+            properties:
+              state: {type: string, enum: [STOPPED, RUNNING, PAUSED]}
     TransferError:
       description: >-
         Ошибка доступа, неизвестный актив, несовпадение тела для существующего ключа,

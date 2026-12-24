@@ -45,14 +45,13 @@ namespace exchange::database {
             const oms::PlaceOrder& command,
             types::OrderStatus status
         ) {
-            const auto result = tx.exec(
-                R"sql(
+            static constexpr auto insert = R"sql(
                     INSERT INTO orders (
                         user_id, market_id, side, order_type, status, quantity, price,
-                        matching_pending, created_at
+                        matching_pending, request_key, request_budget, created_at
                     )
                     VALUES (
-                        $1, $2, $3, $4, $5, $6, $7, $8,
+                        $1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
                         GREATEST(clock_timestamp(), (
                             SELECT created_at
                             FROM orders
@@ -62,7 +61,9 @@ namespace exchange::database {
                         ))
                     )
                     RETURNING *
-                )sql",
+                )sql";
+            const auto result = tx.exec(
+                insert,
                 pqxx::params{
                     command.userId,
                     command.marketId,
@@ -71,7 +72,9 @@ namespace exchange::database {
                     status,
                     command.quantity,
                     command.price,
-                    status == types::OrderStatus::Open
+                    status == types::OrderStatus::Open,
+                    command.requestKey,
+                    command.requestKey ? command.maxQuoteAmount : std::nullopt
                 }
             );
             return readOrder(result.one_row_ref());
@@ -93,6 +96,31 @@ namespace exchange::database {
                 throw std::domain_error("Market is inactive");
             }
         }
+    }
+
+    std::optional<OrderRepository::PreviousRequest> OrderRepository::lockRequest(
+        Transaction& tx,
+        const oms::PlaceOrder& command
+    ) {
+        // Очереди разных рынков независимы. После ожидания читаем свежий снимок READ COMMITTED.
+        static constexpr auto lock = "SELECT pg_advisory_xact_lock(hashtextextended($1, $2))";
+        tx.exec(lock, pqxx::params{command.requestKey.value(), command.userId});
+        static constexpr auto lookup = R"sql(
+            SELECT *
+            FROM orders
+            WHERE user_id = $1 AND request_key = $2
+        )sql";
+        const auto result = tx.exec(lookup, pqxx::params{command.userId, command.requestKey});
+        if (result.empty()) {
+            return std::nullopt;
+        }
+        const auto row = result.one_row_ref();
+        auto order = readOrder(row);
+        const auto budget = row["request_budget"].as<std::optional<types::Amount>>();
+        const bool sameMarket = order.marketId == command.marketId && order.side == command.side;
+        const bool sameTerms = order.type == command.type && order.quantity == command.quantity;
+        const bool samePrice = order.price == command.price && budget == command.maxQuoteAmount;
+        return PreviousRequest{std::move(order), sameMarket && sameTerms && samePrice};
     }
 
     oms::Order OrderRepository::saveProgress(

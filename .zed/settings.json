@@ -3,6 +3,18 @@
       "C++": {
           "language_servers": ["clangd"],
           "document_folding_ranges": "on"
+      },
+      "TypeScript": {
+          "tab_size": 4,
+          "hard_tabs": false
+      },
+      "TSX": {
+          "tab_size": 4,
+          "hard_tabs": false
+      },
+      "JavaScript": {
+          "tab_size": 4,
+          "hard_tabs": false
       }
   },
   "lsp": {
