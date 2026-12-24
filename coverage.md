@@ -1,38 +1,49 @@
-## Покрытие строк backend — 80.5% (1255 из 1559)
+## Покрытие строк backend — 80.4% (1722 из 2142)
 
 | Файл в `backend/src` | Покрыто строк | Покрытие |
 |---|---:|---:|
 | `api/api.cpp` | 0/72 | 0.0% |
 | `api/api.hpp` | 0/1 | 0.0% |
+| `api/authentication.cpp` | 96/100 | 96.0% |
+| `api/authorization.cpp` | 67/78 | 85.9% |
 | `api/domain_json.cpp` | 8/8 | 100.0% |
 | `api/domain_json.hpp` | 17/17 | 100.0% |
 | `api/dto/echo.cpp` | 14/18 | 77.8% |
+| `api/dto/login.cpp` | 9/9 | 100.0% |
 | `api/dto/registration.cpp` | 11/11 | 100.0% |
-| `api/http.cpp` | 103/154 | 66.9% |
+| `api/http.cpp` | 119/155 | 76.8% |
 | `api/http.hpp` | 22/24 | 91.7% |
 | `api/registration.cpp` | 42/43 | 97.7% |
 | `api/registration_error.cpp` | 11/11 | 100.0% |
-| `app/app.cpp` | 0/21 | 0.0% |
-| `app/app.hpp` | 0/1 | 0.0% |
-| `app/config.cpp` | 59/99 | 59.6% |
+| `app/app.cpp` | 0/36 | 0.0% |
+| `app/config.cpp` | 16/131 | 12.2% |
+| `app/config.hpp` | 5/5 | 100.0% |
 | `app/logging.cpp` | 0/12 | 0.0% |
 | `conversion/domain_text.cpp` | 76/78 | 97.4% |
 | `conversion/domain_text.hpp` | 16/16 | 100.0% |
-| `db/database.cpp` | 86/120 | 71.7% |
+| `db/database.cpp` | 92/128 | 71.9% |
 | `db/database.hpp` | 13/13 | 100.0% |
 | `db/demo_repository.cpp` | 0/15 | 0.0% |
 | `db/domain_sql.hpp` | 16/16 | 100.0% |
-| `db/identity_repository.cpp` | 26/26 | 100.0% |
+| `db/identity_repository.cpp` | 43/43 | 100.0% |
 | `db/order_repository.cpp` | 150/158 | 94.9% |
+| `db/session_repository.cpp` | 71/74 | 95.9% |
 | `domain/arithmetic.cpp` | 81/81 | 100.0% |
 | `domain/decimal.cpp` | 99/99 | 100.0% |
 | `domain/decimal.hpp` | 4/4 | 100.0% |
 | `domain/enums.cpp` | 50/50 | 100.0% |
 | `domain/id.hpp` | 6/6 | 100.0% |
 | `domain/value.hpp` | 18/18 | 100.0% |
+| `identity/auth.hpp` | 6/6 | 100.0% |
+| `identity/authentication_service.cpp` | 42/46 | 91.3% |
+| `identity/email.cpp` | 72/76 | 94.7% |
+| `identity/login_rate_limiter.cpp` | 22/23 | 95.7% |
 | `identity/password.cpp` | 18/18 | 100.0% |
-| `identity/registration_input.cpp` | 112/125 | 89.6% |
-| `identity/registration_service.cpp` | 42/46 | 91.3% |
+| `identity/password_hasher.cpp` | 57/61 | 93.4% |
+| `identity/registration_input.cpp` | 48/57 | 84.2% |
+| `identity/registration_service.cpp` | 44/51 | 86.3% |
+| `identity/session_service.cpp` | 47/54 | 87.0% |
+| `identity/token.cpp` | 39/42 | 92.9% |
 | `main.cpp` | 0/13 | 0.0% |
 | `matching/order_book.cpp` | 90/100 | 90.0% |
 | `matching/order_book.hpp` | 6/6 | 100.0% |
