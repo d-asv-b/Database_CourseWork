@@ -22,9 +22,11 @@ namespace exchange::simulation {
             using Value = std::invoke_result_t<Query, database::Transaction&>;
             auto promise = std::make_shared<std::promise<std::expected<Value, database::Status>>>();
             auto future = promise->get_future();
+
             db.query(std::move(operation), [promise](auto result) {
                 promise->set_value(std::move(result));
             });
+
             auto result = future.get();
             if (!result) {
                 throw std::runtime_error("Simulation database operation failed");
@@ -44,6 +46,7 @@ namespace exchange::simulation {
         if (_thread.joinable() || _closing) {
             throw std::logic_error("Simulation controller already initialized or closed");
         }
+
         _state = query(_db, repository::restorePaused) ? State::Paused : State::Stopped;
         _thread = std::jthread([this] { run(); });
     }
@@ -53,6 +56,7 @@ namespace exchange::simulation {
             std::lock_guard lock(_mutex);
             _closing = true;
         }
+
         _wake.notify_one();
         if (_thread.joinable()) {
             _thread.join();
@@ -69,6 +73,7 @@ namespace exchange::simulation {
                 return;
             }
         }
+
         reply(std::unexpected(Error::Busy));
     }
 
@@ -94,15 +99,18 @@ namespace exchange::simulation {
         if (command == Command::State) {
             return _state;
         }
+
         if (command == Command::Stop) {
             transition(State::Stopped);
             _simulator.reset();
             return _state;
         }
+
         if (command == Command::Pause) {
             if (_state != State::Running) {
                 return std::unexpected(Error::Conflict);
             }
+
             transition(State::Paused);
             return _state;
         }
@@ -111,28 +119,45 @@ namespace exchange::simulation {
         if (_state != required) {
             return std::unexpected(Error::Conflict);
         }
-        if (!_simulator) {
-            auto config = query(_db, repository::load);
-            if (config.bots.empty()) {
-                return std::unexpected(Error::Configuration);
-            }
-            _interval = config.interval;
-            try {
-                _simulator.emplace(_db, _queue, std::move(config));
-            }
-            catch (const std::exception&) {
-                return std::unexpected(Error::Configuration);
-            }
+
+        try {
+            prepareSimulator();
         }
-        _simulator->prepare();
+        catch (const std::invalid_argument&) {
+            return std::unexpected(Error::Configuration);
+        }
+        catch (const std::overflow_error&) {
+            return std::unexpected(Error::Configuration);
+        }
+        catch (const std::domain_error&) {
+            return std::unexpected(Error::Configuration);
+        }
+
         transition(State::Running);
         return _state;
+    }
+
+    void Controller::prepareSimulator() {
+        if (_simulator) {
+            _simulator->prepare();
+            return;
+        }
+
+        auto config = query(_db, repository::load);
+        const auto interval = config.interval;
+        Simulator simulator(_db, _queue, std::move(config));
+        simulator.prepare();
+
+        _simulator.emplace(std::move(simulator));
+        _interval = interval;
+        _next = Clock::now();
     }
 
     void Controller::produce() {
         try {
             const auto result = _simulator->step();
             _next = Clock::now() + _interval;
+
             const bool failed =
                 std::visit([](const auto& response) { return !response; }, result.outcome);
             if (!failed) {
@@ -142,6 +167,7 @@ namespace exchange::simulation {
         catch (const std::exception& error) {
             spdlog::error("Simulation step failed: {}", error.what());
         }
+
         _state = State::Paused;
         try {
             transition(State::Paused);
@@ -157,15 +183,18 @@ namespace exchange::simulation {
             const auto ready = [this] {
                 return _closing || !_requests.empty();
             };
+
             if (_state == State::Running) {
                 _wake.wait_until(lock, _next, ready);
             }
             else {
                 _wake.wait(lock, ready);
             }
+
             if (_closing && _requests.empty()) {
                 return;
             }
+
             if (_requests.empty()) {
                 lock.unlock();
                 produce();
@@ -177,6 +206,7 @@ namespace exchange::simulation {
             _requests.pop_front();
             const bool closing = _closing;
             lock.unlock();
+
             std::expected<State, Error> result = std::unexpected(Error::Unavailable);
             if (!closing) {
                 try {
@@ -192,12 +222,14 @@ namespace exchange::simulation {
                     }
                 }
             }
+
             try {
                 request.reply(result);
             }
             catch (const std::exception& error) {
                 spdlog::error("Simulation reply failed: {}", error.what());
             }
+
             lock.lock();
         }
     }

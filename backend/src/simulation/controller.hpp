@@ -19,11 +19,13 @@ namespace exchange::simulation {
         Stop,
         State
     };
+
     enum class State {
         Stopped,
         Running,
         Paused
     };
+
     enum class Error {
         Conflict,
         Unavailable,
@@ -48,8 +50,10 @@ namespace exchange::simulation {
                     Command command;
                     Reply reply;
             };
+
             void run();
             void produce();
+            void prepareSimulator();
             std::expected<State, Error> execute(Command command);
             void transition(State state);
 

@@ -5,7 +5,6 @@
 
 #include <chrono>
 #include <cstdint>
-#include <stdexcept>
 #include <string>
 
 namespace exchange::database::simulation_repository {
@@ -25,6 +24,7 @@ namespace exchange::database::simulation_repository {
 
     simulation::Config load(Transaction& tx) {
         using namespace types;
+
         constexpr auto query = R"sql(
             SELECT c.seed, c.interval_ms, b.market_id, b.user_id, b.strategy, b.buy_weight,
                 b.cancel_weight, s.reference_price, s.spread_ticks, s.jitter_ticks,
@@ -36,14 +36,17 @@ namespace exchange::database::simulation_repository {
             ORDER BY b.market_id, b.user_id
             LIMIT 101
         )sql";
+
         const auto rows = tx.exec(query);
         simulation::Config config{};
         if (rows.empty() || rows.size() > 100) {
             return config;
         }
+
         config.runKey = "controller";
         config.seed = rows[0]["seed"].as<std::uint64_t>();
         config.interval = std::chrono::milliseconds(rows[0]["interval_ms"].as<int>());
+
         for (const auto row : rows) {
             const auto market = row["market_id"].as<MarketId>();
             if (config.markets.empty() || config.markets.back().market != market) {
@@ -58,6 +61,7 @@ namespace exchange::database::simulation_repository {
                      row["extra_quantity_steps"].as<std::uint32_t>()}
                 );
             }
+
             const auto strategy = row["strategy"].as<std::string>() == "MAKER"
                                       ? simulation::Strategy::LiquidityProvider
                                       : simulation::Strategy::RandomTaker;

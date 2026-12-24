@@ -50,35 +50,38 @@ namespace exchange::server {
                     );
             }
         }
+
+        ProtectedHandler simulationHandler(Controller& controller, Command command) {
+            return [&controller, command](
+                       const HttpRequestPtr& request,
+                       const identity::AuthContext&,
+                       http::Callback&& callback
+                   ) {
+                http::dispatch(
+                    request,
+                    std::move(callback),
+                    [&controller, command](auto done) {
+                        controller.submit(command, std::move(done));
+                    },
+                    renderState,
+                    failure
+                );
+            };
+        }
     }
 
     void registerSimulationRoutes(Controller& controller, identity::SessionService& sessions) {
         const auto route = [&](const std::string& path, Command command) {
             const auto method = command == Command::State ? Get : Post;
-            http::register_route(
-                "/api/v1/simulation/" + path,
-                method,
-                requirePermission(
-                    sessions,
-                    identity::Permission::ManageSimulation,
-                    [&controller, command](
-                        const HttpRequestPtr& request,
-                        const identity::AuthContext&,
-                        http::Callback&& callback
-                    ) {
-                        http::dispatch(
-                            request,
-                            std::move(callback),
-                            [&controller, command](auto done) {
-                                controller.submit(command, std::move(done));
-                            },
-                            renderState,
-                            failure
-                        );
-                    }
-                )
+            auto handler = requirePermission(
+                sessions,
+                identity::Permission::ManageSimulation,
+                simulationHandler(controller, command)
             );
+
+            http::register_route("/api/v1/simulation/" + path, method, std::move(handler));
         };
+
         route("start", Command::Start);
         route("pause", Command::Pause);
         route("resume", Command::Resume);
