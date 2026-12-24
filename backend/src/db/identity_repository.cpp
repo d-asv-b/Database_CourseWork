@@ -9,6 +9,28 @@
 namespace exchange::database {
     IdentityRepository::IdentityRepository(Database& db) : _db(db) {}
 
+    void IdentityRepository::findCredentials(std::string email, CredentialsCompletion done) {
+        _db.query(
+            [email = std::move(email)](Transaction& tx) -> std::optional<Credentials> {
+                const auto found = tx.exec(
+                    "SELECT id, pwd_hash, status = 'ACTIVE' FROM users WHERE email = $1",
+                    pqxx::params{email}
+                );
+                if (found.empty()) {
+                    return std::nullopt;
+                }
+
+                const auto row = found.one_row();
+                return Credentials{
+                    row[0].as<types::UserId>(),
+                    row[1].as<std::string>(),
+                    row[2].as<bool>()
+                };
+            },
+            std::move(done)
+        );
+    }
+
     void IdentityRepository::createTrader(
         std::string email,
         std::string name,

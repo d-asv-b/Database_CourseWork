@@ -57,6 +57,16 @@ namespace exchange::database {
     Database::~Database() { disconnect(); }
 
     Database::Connection Database::open() const {
+        if (!_config.connection_string.empty()) {
+            auto connection = std::make_unique<pqxx::connection>(_config.connection_string);
+            pqxx::nontransaction setup(*connection);
+            setup.exec("SET statement_timeout = " + std::to_string(_config.timeout.count()));
+            if (!_config.schema.empty()) {
+                setup.exec("SET search_path TO " + setup.quote_name(_config.schema));
+            }
+            return connection;
+        }
+
         std::unordered_map<std::string, std::string> options{
             {"host", _config.host},
             {"port", std::to_string(_config.port)},

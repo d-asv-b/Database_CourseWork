@@ -1,5 +1,7 @@
 #pragma once
 
+#include "app/config.hpp"
+
 #include <cstdlib>
 #include <string_view>
 
@@ -20,5 +22,16 @@ namespace exchange::tests {
         REQUIRE(postgresDb != nullptr);
         REQUIRE(name == pgDatabase);
         REQUIRE(name == postgresDb);
+    }
+}
+
+namespace exchange::test {
+    inline app::DatabaseConfig databaseConfig() {
+        tests::requireTestDatabase();
+
+        // libpq получает PGHOST, PGPORT, PGUSER и PGDATABASE от with_database.sh.
+        app::DatabaseConfig config;
+        config.connection_string = "connect_timeout=5";
+        return config;
     }
 }

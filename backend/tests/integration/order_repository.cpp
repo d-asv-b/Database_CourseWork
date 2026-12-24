@@ -15,7 +15,6 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
-#include <unordered_map>
 #include <utility>
 
 #include <catch2/catch_test_macros.hpp>
@@ -43,8 +42,7 @@ namespace {
     }
 
     app::DatabaseConfig testConfig() {
-        tests::requireTestDatabase();
-        auto config = app::Config::load().database;
+        auto config = test::databaseConfig();
         config.pool_size = 2;
         config.timeout = 10s;
         return config;
@@ -84,16 +82,7 @@ namespace {
             const database::OrderRepository orders{};
 
             explicit Fixture(const app::DatabaseConfig& config = testConfig())
-                : _admin(
-                      std::unordered_map<std::string, std::string>{
-                          {"host", config.host},
-                          {"port", std::to_string(config.port)},
-                          {"dbname", config.name},
-                          {"user", config.user},
-                          {"password", config.password}
-                      }
-                  ),
-                  _db(config, 2) {
+                : _admin(config.connection_string), _db(config, 2) {
                 // Два соединения работают с одним изолированным набором реальных таблиц.
                 _db.connect();
                 pqxx::work tx(_admin);

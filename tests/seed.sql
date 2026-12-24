@@ -3,9 +3,6 @@
 
 BEGIN;
 
-INSERT INTO roles (name, permission_code)
-VALUES ('ADMIN', 1);
-
 -- Недействительный хеш отключает вход с паролем для тестовых записей.
 INSERT INTO users (email, name, pwd_hash, reg_date)
 VALUES

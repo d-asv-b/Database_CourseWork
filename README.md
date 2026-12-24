@@ -13,7 +13,7 @@
 cp .env.example .env
 ```
 
-В `.env` задайте пароль в `POSTGRES_PASSWORD` и проверьте, что указано `POSTGRES_HOST=postgres`. Остальные значения можно оставить без изменений.
+В `.env` задайте пароль в `POSTGRES_PASSWORD` и проверьте, что указано `POSTGRES_HOST=postgres`. Для frontend на `http://localhost:5173` оставьте `SERVER_CORS_ORIGIN` из шаблона. Если frontend открыт по другому адресу, укажите его точный Origin со схемой и портом, без пути и завершающего слеша. Без доверенного Origin сервер не запустится.
 
 Внутри Dev Container адрес `localhost` указывает на сам контейнер разработки. По имени `postgres` сервер найдёт базу данных в общей сети Docker.
 
@@ -81,7 +81,16 @@ curl -i http://localhost:8080/api/v1/demo/echo \
 
 Передавайте `BIGINT` и `Decimal` JSON-строками. API принимает до 16 КиБ несжатого JSON. Drogon обрывает приём тела свыше 64 КиБ на уровне HTTP. Ошибки приложения содержат `code`, `message` и `correlation_id`. Идентификатор также возвращается в `X-Correlation-Id` и попадает в журнал вместе с маршрутом, статусом и длительностью запроса.
 
-Включите CORS для одного источника через `SERVER_CORS_ORIGIN`, например `http://localhost:5173`. SQL выполняется в пуле. При переполнении очереди API отвечает 503. Если задача пролежала в очереди дольше лимита или PostgreSQL остановил запрос по тайм-ауту, API отвечает 504. Лимиты пула задаются `POSTGRES_QUEUE_SIZE` и `POSTGRES_TIMEOUT_MS`.
+SQL выполняется в пуле. При переполнении очереди API отвечает 503. Если задача пролежала в очереди дольше лимита или PostgreSQL остановил запрос по тайм-ауту, API отвечает 504. Лимиты пула задаются `POSTGRES_QUEUE_SIZE` и `POSTGRES_TIMEOUT_MS`.
+
+## Аутентификация
+
+Зарегистрируйте пользователя через `POST /api/v1/auth/register`. Для входа отправьте email и пароль в JSON на `POST /api/v1/auth/login`. Сервер вернёт access-токен в JSON и установит HttpOnly cookie `refresh_token`. По умолчанию access действует 15 минут, а сессия завершается через 7 дней после входа.
+
+- Для `login`, `refresh` и `logout` нужен заголовок `X-CSRF-Protection: 1`. Браузер добавляет `Origin` сам. В других клиентах задайте его равным `SERVER_CORS_ORIGIN`.
+- При запросах с другого origin используйте `credentials: "include"`. С cookie `SameSite=Strict` frontend и API должны находиться на одном сайте. Для локальной разработки используйте одно имя хоста для обоих сервисов. Если браузер не принимает Secure cookie по HTTP, только в локальном окружении задайте `AUTH_SECURE_COOKIE=false`. В production используйте HTTPS.
+- Храните access-токен в памяти и передавайте его в `Authorization: Bearer <token>` для `GET /api/v1/auth/me`.
+- Обновляйте токены через `POST /api/v1/auth/refresh`. Выполняйте одно обновление за раз. Перед `POST /api/v1/auth/logout` дождитесь завершения обновления, чтобы отправить актуальную cookie. После выхода удалите access-токен из памяти.
 
 ## Остановка и повторный запуск
 

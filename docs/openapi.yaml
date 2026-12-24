@@ -215,6 +215,342 @@ paths:
                       code:
                         type: string
                         enum: [DB_TIMEOUT]
+  /auth/login:
+    post:
+      summary: Войти по email и паролю
+      operationId: login
+      description: >-
+        Требует доверенный Origin и заголовок X-CSRF-Protection со значением 1, иначе запрос
+        отклоняется до проверки пароля. Access-токен возвращается в теле, refresh-токен — в
+        HttpOnly cookie refresh_token с Path=/api/v1/auth. Неизвестный адрес, неверный пароль
+        и заблокированная учётная запись дают одинаковый ответ INVALID_CREDENTIALS.
+      parameters:
+        - name: X-Correlation-Id
+          in: header
+          schema:
+            $ref: '#/components/schemas/CorrelationId'
+        - name: X-CSRF-Protection
+          in: header
+          required: true
+          schema:
+            type: string
+            enum: ['1']
+        - name: Origin
+          in: header
+          required: true
+          schema:
+            type: string
+            description: Должен совпадать с SERVER_CORS_ORIGIN.
+      requestBody:
+        required: true
+        description: Несжатый JSON, максимум 16 КиБ.
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [email, password]
+              properties:
+                email:
+                  type: string
+                  description: Проходит ту же нормализацию, что и при регистрации.
+                password:
+                  type: string
+                  format: password
+                  writeOnly: true
+      responses:
+        '200':
+          description: Сессия создана
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+            Set-Cookie:
+              description: >-
+                refresh_token=<токен>; HttpOnly; SameSite=Strict; Path=/api/v1/auth;
+                Max-Age=604800; Secure (при AUTH_SECURE_COOKIE=true).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthTokens'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          description: Неверный email или пароль
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Error'
+                  - type: object
+                    properties:
+                      code:
+                        type: string
+                        enum: [INVALID_CREDENTIALS]
+        '403':
+          description: Запрос пришёл с чужого Origin или без заголовка X-CSRF-Protection.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Error'
+                  - type: object
+                    properties:
+                      code:
+                        type: string
+                        enum: [CSRF_VALIDATION_FAILED]
+        '415':
+          description: Ожидается несжатый application/json
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: >-
+            Превышен лимит попыток входа за AUTH_LOGIN_WINDOW по адресу или IP.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+            Retry-After:
+              description: Число секунд до сброса лимита.
+              schema:
+                type: integer
+                minimum: 1
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Error'
+                  - type: object
+                    properties:
+                      code:
+                        type: string
+                        enum: [RATE_LIMITED]
+        '500':
+          description: Внутренняя ошибка сервера
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: >-
+            AUTH_OVERLOADED означает переполнение очереди хеширования, DB_OVERLOADED и
+            DB_UNAVAILABLE — состояние БД.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Error'
+                  - type: object
+                    properties:
+                      code:
+                        type: string
+                        enum: [AUTH_OVERLOADED, DB_OVERLOADED, DB_UNAVAILABLE, DB_RETRYABLE]
+        '504':
+          description: Истёк срок ожидания БД
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Error'
+                  - type: object
+                    properties:
+                      code:
+                        type: string
+                        enum: [DB_TIMEOUT]
+  /auth/refresh:
+    post:
+      summary: Обновить пару токенов по cookie refresh_token
+      operationId: refreshSession
+      description: >-
+        Токены заменяются атомарно: старый refresh-токен перестаёт действовать сразу после
+        успешного обновления, а срок жизни сессии не продлевается. Требует Origin и
+        X-CSRF-Protection: 1.
+      security:
+        - refreshCookie: []
+      parameters:
+        - name: X-Correlation-Id
+          in: header
+          schema:
+            $ref: '#/components/schemas/CorrelationId'
+        - name: X-CSRF-Protection
+          in: header
+          required: true
+          schema:
+            type: string
+            enum: ['1']
+        - name: Origin
+          in: header
+          required: true
+          schema:
+            type: string
+      responses:
+        '500':
+          $ref: '#/components/responses/DatabaseError'
+        '503':
+          $ref: '#/components/responses/DatabaseError'
+        '504':
+          $ref: '#/components/responses/DatabaseError'
+        '200':
+          description: Оба токена заменены
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+            Set-Cookie:
+              description: Новая HttpOnly cookie refresh_token с оставшимся сроком сессии
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthTokens'
+        '401':
+          description: >-
+            INVALID_TOKEN означает отсутствие, неверный формат, повторное использование,
+            истечение срока или отзыв токена.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Error'
+                  - type: object
+                    properties:
+                      code:
+                        type: string
+                        enum: [INVALID_TOKEN]
+        '403':
+          description: Запрос пришёл с чужого Origin или без заголовка X-CSRF-Protection.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Error'
+                  - type: object
+                    properties:
+                      code:
+                        type: string
+                        enum: [CSRF_VALIDATION_FAILED]
+  /auth/logout:
+    post:
+      summary: Завершить текущую сессию
+      operationId: logout
+      description: >-
+        Отзывает сессию по cookie refresh_token, после чего оба токена перестают действовать.
+        При неизвестной или отсутствующей cookie также возвращает 204. Требует Origin и X-CSRF-Protection: 1.
+      security:
+        - refreshCookie: []
+        - {}
+      parameters:
+        - name: X-Correlation-Id
+          in: header
+          schema:
+            $ref: '#/components/schemas/CorrelationId'
+        - name: X-CSRF-Protection
+          in: header
+          required: true
+          schema:
+            type: string
+            enum: ['1']
+        - name: Origin
+          in: header
+          required: true
+          schema:
+            type: string
+      responses:
+        '500':
+          $ref: '#/components/responses/DatabaseError'
+        '503':
+          $ref: '#/components/responses/DatabaseError'
+        '504':
+          $ref: '#/components/responses/DatabaseError'
+        '204':
+          description: Cookie удалена (Max-Age=0). Сессия отозвана, если предъявлен актуальный токен.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+            Set-Cookie:
+              description: refresh_token=; HttpOnly; SameSite=Strict; Path=/api/v1/auth; Max-Age=0
+              schema:
+                type: string
+        '403':
+          description: Запрос пришёл с чужого Origin или без заголовка X-CSRF-Protection.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Error'
+                  - type: object
+                    properties:
+                      code:
+                        type: string
+                        enum: [CSRF_VALIDATION_FAILED]
+  /auth/me:
+    get:
+      summary: Получить текущего пользователя и его права
+      operationId: currentUser
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: X-Correlation-Id
+          in: header
+          schema:
+            $ref: '#/components/schemas/CorrelationId'
+      responses:
+        '500':
+          $ref: '#/components/responses/DatabaseError'
+        '503':
+          $ref: '#/components/responses/DatabaseError'
+        '504':
+          $ref: '#/components/responses/DatabaseError'
+        '200':
+          description: Данные пользователя
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserProfile'
+        '401':
+          description: Access-токен отсутствует, просрочен, отозван или пользователь заблокирован.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Error'
+                  - type: object
+                    properties:
+                      code:
+                        type: string
+                        enum: [INVALID_TOKEN]
   /demo/echo:
     post:
       summary: Проверить числовой контракт и подключение к PostgreSQL
@@ -275,6 +611,14 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
 components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+    refreshCookie:
+      type: apiKey
+      in: cookie
+      name: refresh_token
   schemas:
     BigInt:
       type: string
@@ -315,6 +659,38 @@ components:
           $ref: '#/components/schemas/Decimal'
         checked_at:
           $ref: '#/components/schemas/Timestamp'
+    AuthTokens:
+      type: object
+      required: [access_token, token_type, expires_in]
+      properties:
+        access_token:
+          type: string
+          description: Opaque-токен доступа; передаётся в заголовке Authorization.
+        token_type:
+          type: string
+          enum: [Bearer]
+        expires_in:
+          type: integer
+          description: Остаток жизни access-токена в секундах.
+          minimum: 1
+    UserProfile:
+      type: object
+      required: [id, email, name, roles, permissions]
+      properties:
+        id:
+          $ref: '#/components/schemas/BigInt'
+        email:
+          type: string
+        name:
+          type: string
+        roles:
+          type: array
+          items:
+            type: string
+        permissions:
+          type: integer
+          format: int32
+          description: Битовая маска прав, объединённых по ролям пользователя.
     Error:
       type: object
       required: [code, message, correlation_id]
@@ -331,6 +707,15 @@ components:
       schema:
         $ref: '#/components/schemas/CorrelationId'
   responses:
+    DatabaseError:
+      description: Внутренняя ошибка, недоступность БД или тайм-аут.
+      headers:
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
     BadRequest:
       description: Неверный JSON или значения полей
       headers:

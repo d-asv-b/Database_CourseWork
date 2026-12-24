@@ -1,5 +1,6 @@
-#include "db/database.hpp"
 #include "test_database.hpp"
+
+#include "db/database.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <future>
@@ -17,8 +18,7 @@ namespace {
 }
 
 TEST_CASE("Postgres transactions reuse the session after rollback", "[postgres]") {
-    exchange::tests::requireTestDatabase();
-    auto config = exchange::app::Config::load().database;
+    auto config = exchange::test::databaseConfig();
     config.timeout = 500ms;
     Database db(config, 1);
     db.connect();
@@ -44,8 +44,7 @@ TEST_CASE("Postgres transactions reuse the session after rollback", "[postgres]"
 }
 
 TEST_CASE("Postgres pool bounds parallel work and rejects overflow", "[postgres]") {
-    exchange::tests::requireTestDatabase();
-    auto config = exchange::app::Config::load().database;
+    auto config = exchange::test::databaseConfig();
     config.pool_size = 2;
     config.queue_size = 1;
     std::binary_semaphore started(0);
@@ -79,8 +78,7 @@ TEST_CASE("Postgres pool bounds parallel work and rejects overflow", "[postgres]
 }
 
 TEST_CASE("A typed database result is withheld if commit fails", "[postgres]") {
-    exchange::tests::requireTestDatabase();
-    const auto config = exchange::app::Config::load().database;
+    const auto config = exchange::test::databaseConfig();
     Database db(config, 1);
     db.connect();
 

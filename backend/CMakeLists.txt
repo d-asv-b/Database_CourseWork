@@ -43,9 +43,16 @@ target_link_libraries(exchange_orders PUBLIC exchange_conversions)
 
 add_library(exchange_identity
     src/db/identity_repository.cpp
+    src/db/session_repository.cpp
     src/identity/password.cpp
+    src/identity/email.cpp
+    src/identity/password_hasher.cpp
     src/identity/registration_input.cpp
     src/identity/registration_service.cpp
+    src/identity/token.cpp
+    src/identity/authentication_service.cpp
+    src/identity/login_rate_limiter.cpp
+    src/identity/session_service.cpp
 )
 target_link_libraries(exchange_identity
     PUBLIC exchange_conversions Trantor::Trantor
@@ -60,7 +67,10 @@ add_executable(exchange_backend
     src/app/logging.cpp
 
     src/api/api.cpp
+    src/api/authentication.cpp
+    src/api/authorization.cpp
     src/api/dto/echo.cpp
+    src/api/dto/login.cpp
     src/api/dto/registration.cpp
     src/api/http.cpp
     src/api/registration.cpp
@@ -114,7 +124,15 @@ if(BUILD_TESTING)
 
     add_executable(identity_tests
         tests/unit/registration.cpp
+        tests/unit/password_hasher.cpp
+        tests/unit/auth.cpp
+        tests/unit/login.cpp
         tests/integration/registration.cpp
+        tests/integration/sessions.cpp
+        tests/integration/auth_http.cpp
+        src/api/authentication.cpp
+        src/api/authorization.cpp
+        src/api/dto/login.cpp
         src/api/dto/registration.cpp
         src/api/http.cpp
         src/api/registration.cpp

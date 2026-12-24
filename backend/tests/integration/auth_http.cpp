@@ -1,0 +1,521 @@
+#include "identity_schema.hpp"
+#include "test_database.hpp"
+
+#include "api/authentication.hpp"
+#include "api/authorization.hpp"
+#include "api/http.hpp"
+#include "api/registration.hpp"
+#include "app/config.hpp"
+#include "conversion/domain_text.hpp"
+#include "db/database.hpp"
+#include "db/identity_repository.hpp"
+#include "db/session_repository.hpp"
+#include "domain/id.hpp"
+#include "identity/auth.hpp"
+#include "identity/authentication_service.hpp"
+#include "identity/password_hasher.hpp"
+#include "identity/registration_service.hpp"
+#include "identity/session_service.hpp"
+#include "identity/token.hpp"
+
+#include <algorithm>
+#include <cctype>
+#include <cstddef>
+#include <exception>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <utility>
+
+#include <catch2/catch_test_macros.hpp>
+#include <drogon/Cookie.h>
+#include <drogon/HttpAppFramework.h>
+#include <drogon/HttpClient.h>
+#include <drogon/HttpRequest.h>
+#include <drogon/HttpResponse.h>
+#include <json/value.h>
+#include <pqxx/pqxx>
+#include <trantor/net/EventLoopThread.h>
+
+using namespace exchange;
+
+namespace {
+    constexpr std::string_view allowedOrigin = "https://exchange.example";
+    constexpr std::string_view loginPath = "/api/v1/auth/login";
+    constexpr std::string_view refreshPath = "/api/v1/auth/refresh";
+    constexpr std::string_view logoutPath = "/api/v1/auth/logout";
+    constexpr std::string_view mePath = "/api/v1/auth/me";
+    constexpr auto cookieName = "refresh_token";
+    constexpr auto adminPath = "/api/v1/test/admin";
+    constexpr auto ownerPath = "/api/v1/test/owner";
+
+    struct RequestData {
+            std::string_view origin = allowedOrigin;
+            std::string_view csrf{};
+            std::string_view body{};
+            std::string_view access{};
+            std::string_view refresh{};
+            std::string_view userId{};
+    };
+
+    drogon::HttpResponsePtr
+    send(const drogon::HttpClientPtr& client, const drogon::HttpRequestPtr& request) {
+        INFO(request->methodString() << " " << request->path());
+        const auto [result, response] = client->sendRequest(request, 5);
+        REQUIRE(result == drogon::ReqResult::Ok);
+        REQUIRE(response);
+        return response;
+    }
+
+    drogon::HttpResponsePtr send(
+        const drogon::HttpClientPtr& client,
+        drogon::HttpMethod method,
+        std::string_view path,
+        const RequestData& data = {}
+    ) {
+        auto request = drogon::HttpRequest::newHttpRequest();
+        request->setMethod(method);
+        request->setPath(std::string(path));
+        if (!data.origin.empty()) {
+            request->addHeader("Origin", std::string(data.origin));
+        }
+        if (!data.csrf.empty()) {
+            request->addHeader("X-CSRF-Protection", std::string(data.csrf));
+        }
+        if (!data.body.empty()) {
+            request->setContentTypeCode(drogon::CT_APPLICATION_JSON);
+            request->setBody(std::string(data.body));
+        }
+        if (!data.access.empty()) {
+            request->addHeader("Authorization", "Bearer " + std::string(data.access));
+        }
+        if (!data.refresh.empty()) {
+            request->addCookie(cookieName, std::string(data.refresh));
+        }
+        if (!data.userId.empty()) {
+            request->setParameter("id", std::string(data.userId));
+        }
+        return send(client, request);
+    }
+
+    const Json::Value& jsonBody(const drogon::HttpResponsePtr& response) {
+        const auto& json = response->getJsonObject();
+        REQUIRE(json);
+        return *json;
+    }
+
+    struct IssuedTokens {
+            std::string access;
+            std::string refresh;
+    };
+
+    void verifyStoredTokens(test::IdentitySchema& schema, const IssuedTokens& tokens) {
+        pqxx::read_transaction tx(schema.admin);
+        const auto matches = tx.exec(
+            "SELECT id FROM user_sessions WHERE access_token_hash = $1 AND refresh_token_hash = $2",
+            pqxx::params{
+                identity::Token::hash(tokens.access),
+                identity::Token::hash(tokens.refresh)
+            }
+        );
+        REQUIRE(matches.size() == 1);
+    }
+
+    IssuedTokens issuedTokens(const drogon::HttpResponsePtr& response, bool rotated = false) {
+        REQUIRE(response->statusCode() == drogon::k200OK);
+        const auto& json = jsonBody(response);
+        REQUIRE(json["access_token"].isString());
+        CHECK(json.size() == 3);
+        CHECK(json["token_type"].asString() == "Bearer");
+        CHECK(json["expires_in"].asInt() == 900);
+        CHECK(response->getHeader("cache-control") == "no-store");
+        CHECK(response->getHeader("access-control-allow-origin") == allowedOrigin);
+        CHECK(response->getHeader("access-control-allow-credentials") == "true");
+
+        const auto& cookie = response->getCookie(cookieName);
+        CHECK(cookie.isHttpOnly());
+        CHECK(cookie.isSecure());
+        CHECK(cookie.path() == "/api/v1/auth");
+        CHECK(cookie.sameSite() == drogon::Cookie::SameSite::kStrict);
+        if (rotated) {
+            CHECK(cookie.maxAge() > 0);
+            CHECK(cookie.maxAge() <= 3600);
+        }
+        else {
+            CHECK(cookie.maxAge() == 604800);
+        }
+        auto access = json["access_token"].asString();
+        REQUIRE(identity::Token::valid(access));
+        REQUIRE(identity::Token::valid(cookie.value()));
+        return {std::move(access), cookie.value()};
+    }
+
+    void registerTestRoutes(identity::SessionService& sessions) {
+        const auto noContent = [](const drogon::HttpRequestPtr&,
+                                  const identity::AuthContext&,
+                                  server::http::Callback&& callback) {
+            auto response = drogon::HttpResponse::newHttpResponse();
+            response->setStatusCode(drogon::k204NoContent);
+            callback(response);
+        };
+        server::http::register_route(
+            "/api/v1/test/role",
+            drogon::Get,
+            server::requireRole(sessions, "ADMIN", noContent)
+        );
+        server::http::register_route(
+            adminPath,
+            drogon::Get,
+            server::requirePermission(sessions, identity::Permission::ManageMarkets, noContent)
+        );
+        server::http::register_route(
+            ownerPath,
+            drogon::Get,
+            server::requireAuthentication(
+                sessions,
+                [noContent](
+                    const drogon::HttpRequestPtr& request,
+                    const identity::AuthContext& auth,
+                    server::http::Callback&& callback
+                ) {
+                    const auto owner =
+                        conversion::Text<types::UserId>::parse(request->getParameter("id"));
+                    if (auth.isOwner(owner)) {
+                        noContent(request, auth, std::move(callback));
+                        return;
+                    }
+                    callback(
+                        server::http::error(
+                            request,
+                            drogon::k403Forbidden,
+                            "FORBIDDEN",
+                            "Access denied."
+                        )
+                    );
+                }
+            )
+        );
+    }
+
+    void verifyPreflight(const drogon::HttpClientPtr& client) {
+        const auto preflight = [&](std::string_view origin) {
+            auto request = drogon::HttpRequest::newHttpRequest();
+            request->setMethod(drogon::Options);
+            request->setPath(std::string(refreshPath));
+            request->addHeader("Origin", std::string(origin));
+            request->addHeader("Access-Control-Request-Method", "POST");
+            request->addHeader(
+                "Access-Control-Request-Headers",
+                "authorization, x-csrf-protection"
+            );
+            return send(client, request);
+        };
+        const auto allowed = preflight(allowedOrigin);
+        CHECK(allowed->statusCode() == drogon::k204NoContent);
+        CHECK(allowed->getHeader("access-control-allow-origin") == allowedOrigin);
+        CHECK(allowed->getHeader("access-control-allow-credentials") == "true");
+        auto headers = allowed->getHeader("access-control-allow-headers");
+        std::ranges::transform(headers, headers.begin(), [](unsigned char c) {
+            return static_cast<char>(std::tolower(c));
+        });
+        CHECK(headers.contains("authorization"));
+        CHECK(headers.contains("x-csrf-protection"));
+        CHECK(allowed->getHeader("access-control-allow-methods").contains("POST"));
+
+        const auto denied = preflight("https://untrusted.example");
+        CHECK(denied->statusCode() == drogon::k403Forbidden);
+        CHECK(denied->getHeader("access-control-allow-origin").empty());
+        CHECK(denied->getHeader("access-control-allow-credentials").empty());
+    }
+
+    void verifyAuthFlow(
+        const drogon::HttpClientPtr& client,
+        test::IdentitySchema& schema,
+        const app::AuthConfig& authConfig
+    ) {
+        constexpr std::string_view traderRegistration =
+            R"({"email":"trader@example.com","name":"Trader","password":"sample trader password"})";
+        constexpr std::string_view adminRegistration =
+            R"({"email":"admin@example.com","name":"Admin","password":"sample admin password"})";
+        constexpr std::string_view traderLogin =
+            R"({"email":"  TRADER@Example.com  ","password":"sample trader password"})";
+        constexpr std::string_view adminLogin =
+            R"({"email":"admin@example.com","password":"sample admin password"})";
+        constexpr std::string_view invalidLogin =
+            R"({"email":"unregistered@example.com","password":"wrong password"})";
+
+        const auto registerUser = [&](std::string_view body) {
+            const auto response =
+                send(client, drogon::Post, "/api/v1/auth/register", {.body = body});
+            REQUIRE(response->statusCode() == drogon::k201Created);
+            REQUIRE(jsonBody(response)["id"].isString());
+            return jsonBody(response)["id"].asString();
+        };
+        const auto traderId = registerUser(traderRegistration);
+        const auto adminId = registerUser(adminRegistration);
+        {
+            pqxx::work tx(schema.admin);
+            tx.exec(
+                "INSERT INTO user_roles (user_id, role_id) "
+                "SELECT $1::bigint, id FROM roles WHERE name = 'ADMIN'",
+                pqxx::params{adminId}
+            );
+            tx.commit();
+        }
+
+        verifyPreflight(client);
+
+        const auto invalidDto = send(
+            client,
+            drogon::Post,
+            loginPath,
+            {.csrf = "1", .body = R"({"email":"trader@example.com"})"}
+        );
+        CHECK(invalidDto->statusCode() == drogon::k400BadRequest);
+        CHECK(jsonBody(invalidDto)["code"].asString() == "INVALID_DTO");
+
+        const auto missingRefresh = send(client, drogon::Post, refreshPath, {.csrf = "1"});
+        CHECK(missingRefresh->statusCode() == drogon::k401Unauthorized);
+        CHECK(jsonBody(missingRefresh)["code"].asString() == "INVALID_TOKEN");
+
+        const auto anonymousLogout = send(client, drogon::Post, logoutPath, {.csrf = "1"});
+        CHECK(anonymousLogout->statusCode() == drogon::k204NoContent);
+        CHECK(anonymousLogout->getCookie(cookieName).maxAge() == 0);
+
+        CHECK(
+            send(
+                client,
+                drogon::Post,
+                loginPath,
+                {.origin = "https://untrusted.example", .csrf = "1", .body = traderLogin}
+            )
+                ->statusCode() == drogon::k403Forbidden
+        );
+        CHECK(
+            send(client, drogon::Post, loginPath, {.origin = {}, .csrf = "1", .body = traderLogin})
+                ->statusCode() == drogon::k403Forbidden
+        );
+        CHECK(
+            send(client, drogon::Post, loginPath, {.body = traderLogin})->statusCode() ==
+            drogon::k403Forbidden
+        );
+
+        const auto expectDenied = [&](std::string_view body) {
+            const auto response =
+                send(client, drogon::Post, loginPath, {.csrf = "1", .body = body});
+            REQUIRE(response->statusCode() == drogon::k401Unauthorized);
+            CHECK(jsonBody(response)["code"].asString() == "INVALID_CREDENTIALS");
+            CHECK(response->getCookie(cookieName).value().empty());
+        };
+        expectDenied(R"({"email":"trader@example.com","password":"wrong password"})");
+        {
+            pqxx::nontransaction db(schema.admin);
+            db.exec("UPDATE users SET status = 'BLOCKED' WHERE email = 'trader@example.com'");
+            expectDenied(traderLogin);
+            CHECK(db.exec("SELECT id FROM user_sessions").empty());
+            db.exec("UPDATE users SET status = 'ACTIVE' WHERE email = 'trader@example.com'");
+        }
+        const auto trader =
+            issuedTokens(send(client, drogon::Post, loginPath, {.csrf = "1", .body = traderLogin}));
+        const auto admin =
+            issuedTokens(send(client, drogon::Post, loginPath, {.csrf = "1", .body = adminLogin}));
+
+        verifyStoredTokens(schema, trader);
+        CHECK(
+            send(client, drogon::Get, "/api/v1/test/role", {.access = trader.access})
+                ->statusCode() == drogon::k403Forbidden
+        );
+        CHECK(
+            send(client, drogon::Get, "/api/v1/test/role", {.access = admin.access})
+                ->statusCode() == drogon::k204NoContent
+        );
+
+        // Граница в 256 байт проходит внутри многобайтного символа.
+        const auto longAgent = std::string(255, 'a') + "Я";
+        client->setUserAgent(longAgent);
+        const auto longAgentLogin =
+            send(client, drogon::Post, loginPath, {.csrf = "1", .body = traderLogin});
+        CHECK(longAgentLogin->statusCode() == drogon::k200OK);
+        {
+            pqxx::nontransaction db(schema.admin);
+            const auto oversized =
+                db.exec("SELECT count(*) FROM user_sessions WHERE length(user_agent) > 256")
+                    .one_row()[0]
+                    .as<std::size_t>();
+            CHECK(oversized == 0);
+            const auto truncated =
+                db.exec("SELECT count(*) FROM user_sessions WHERE length(user_agent) = 256")
+                    .one_row()[0]
+                    .as<std::size_t>();
+            CHECK(truncated == 1);
+        }
+        CHECK(send(client, drogon::Get, mePath)->statusCode() == drogon::k401Unauthorized);
+        const auto profile = send(client, drogon::Get, mePath, {.access = trader.access});
+        REQUIRE(profile->statusCode() == drogon::k200OK);
+        const auto& json = jsonBody(profile);
+        CHECK(json["id"].isString());
+        CHECK(json["id"].asString() == traderId);
+        CHECK(json["email"].asString() == "trader@example.com");
+        CHECK(json["name"].asString() == "Trader");
+        REQUIRE(json["roles"].isArray());
+        REQUIRE(json["roles"].size() == 1);
+        CHECK(json["roles"][0].asString() == "TRADER");
+        CHECK(json["permissions"].isUInt());
+        CHECK(json["permissions"].asUInt() == 0);
+
+        CHECK(
+            send(client, drogon::Get, adminPath, {.access = trader.access})->statusCode() ==
+            drogon::k403Forbidden
+        );
+        CHECK(
+            send(client, drogon::Get, adminPath, {.access = admin.access})->statusCode() ==
+            drogon::k204NoContent
+        );
+        CHECK(
+            send(client, drogon::Get, ownerPath, {.access = trader.access, .userId = traderId})
+                ->statusCode() == drogon::k204NoContent
+        );
+        CHECK(
+            send(client, drogon::Get, ownerPath, {.access = trader.access, .userId = adminId})
+                ->statusCode() == drogon::k403Forbidden
+        );
+
+        CHECK(
+            send(client, drogon::Post, refreshPath, {.csrf = "0", .refresh = trader.refresh})
+                ->statusCode() == drogon::k403Forbidden
+        );
+        {
+            pqxx::nontransaction db(schema.admin);
+            db.exec(
+                "UPDATE user_sessions SET expires_at = now() + INTERVAL '1 hour' "
+                "WHERE access_token_hash = $1",
+                pqxx::params{identity::Token::hash(trader.access)}
+            );
+        }
+        const auto rotated = issuedTokens(
+            send(client, drogon::Post, refreshPath, {.csrf = "1", .refresh = trader.refresh}),
+            true
+        );
+        verifyStoredTokens(schema, rotated);
+        const bool accessRotated = trader.access != rotated.access;
+        const bool refreshRotated = trader.refresh != rotated.refresh;
+        CHECK(accessRotated);
+        CHECK(refreshRotated);
+        CHECK(
+            send(client, drogon::Get, mePath, {.access = trader.access})->statusCode() ==
+            drogon::k401Unauthorized
+        );
+        CHECK(
+            send(client, drogon::Post, refreshPath, {.csrf = "1", .refresh = trader.refresh})
+                ->statusCode() == drogon::k401Unauthorized
+        );
+
+        CHECK(
+            send(
+                client,
+                drogon::Post,
+                logoutPath,
+                {.origin = "https://untrusted.example", .csrf = "1", .refresh = rotated.refresh}
+            )
+                ->statusCode() == drogon::k403Forbidden
+        );
+        CHECK(
+            send(client, drogon::Get, mePath, {.access = rotated.access})->statusCode() ==
+            drogon::k200OK
+        );
+        const auto logout =
+            send(client, drogon::Post, logoutPath, {.csrf = "1", .refresh = rotated.refresh});
+        CHECK(logout->statusCode() == drogon::k204NoContent);
+        CHECK(logout->getCookie(cookieName).maxAge() == 0);
+        CHECK(
+            send(client, drogon::Get, mePath, {.access = rotated.access})->statusCode() ==
+            drogon::k401Unauthorized
+        );
+        CHECK(
+            send(client, drogon::Post, refreshPath, {.csrf = "1", .refresh = rotated.refresh})
+                ->statusCode() == drogon::k401Unauthorized
+        );
+
+        const auto secondSession = issuedTokens(longAgentLogin);
+        CHECK(
+            send(client, drogon::Get, mePath, {.access = secondSession.access})->statusCode() ==
+            drogon::k200OK
+        );
+
+        const auto wrongCredentials = [&] {
+            return send(client, drogon::Post, loginPath, {.csrf = "1", .body = invalidLogin});
+        };
+        for (std::size_t attempt = 0; attempt < authConfig.login_email_limit; ++attempt) {
+            expectDenied(invalidLogin);
+        }
+        const auto throttled = wrongCredentials();
+        CHECK(throttled->statusCode() == drogon::k429TooManyRequests);
+        CHECK_FALSE(throttled->getHeader("retry-after").empty());
+        CHECK(throttled->getHeader("access-control-expose-headers").contains("Retry-After"));
+    }
+}
+
+TEST_CASE(
+    "HTTP authentication creates, guards, rotates and revokes sessions",
+    "[integration][postgres]"
+) {
+    const auto config = test::databaseConfig();
+    test::IdentitySchema schema(config);
+    database::Database db(schema.config, 1);
+    db.connect();
+
+    database::IdentityRepository registrationRepository(db);
+    database::SessionRepository sessionRepository(db);
+    const app::AuthConfig authConfig;
+    auto hasher = std::make_shared<identity::PasswordHasher>(authConfig.password_max_in_flight);
+    identity::RegistrationService registration(registrationRepository, hasher);
+    identity::SessionService sessions(
+        sessionRepository,
+        authConfig.access_ttl,
+        authConfig.refresh_ttl
+    );
+    identity::AuthenticationService
+        authentication(registrationRepository, sessions, *hasher, authConfig);
+
+    app::ServerConfig serverConfig;
+    serverConfig.cors_origin = allowedOrigin;
+    server::http::configure(serverConfig);
+    server::registerIdentityRoute(registration);
+    server::registerAuthenticationRoutes(
+        authentication,
+        sessions,
+        serverConfig,
+        authConfig.secure_cookie
+    );
+    registerTestRoutes(sessions);
+
+    std::jthread worker;
+    std::exception_ptr error;
+    auto& httpApp = drogon::app();
+    httpApp.addListener("127.0.0.1", 0).setThreadNum(1).registerBeginningAdvice([&] {
+        const auto port = httpApp.getListeners().at(0).toPort();
+        httpApp.getLoop()->queueInLoop([&, port] {
+            worker = std::jthread([&, port] {
+                try {
+                    trantor::EventLoopThread clientLoop;
+                    clientLoop.run();
+                    const auto client = drogon::HttpClient::newHttpClient(
+                        "http://127.0.0.1:" + std::to_string(port),
+                        clientLoop.getLoop()
+                    );
+                    verifyAuthFlow(client, schema, authConfig);
+                }
+                catch (...) {
+                    error = std::current_exception();
+                }
+                httpApp.quit();
+            });
+        });
+    });
+    httpApp.run();
+    worker.join();
+    if (error) {
+        std::rethrow_exception(error);
+    }
+}

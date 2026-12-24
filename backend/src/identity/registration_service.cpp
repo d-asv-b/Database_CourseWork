@@ -1,28 +1,36 @@
 #include "registration_service.hpp"
 
-#include <array>
 #include <stdexcept>
 #include <utility>
-
-#include <sodium.h>
 
 namespace exchange::identity {
     RegistrationService::RegistrationService(
         database::IdentityRepository& repository,
         std::ptrdiff_t maxInFlight
     )
-        : _repository(repository) {
+        : RegistrationService(
+              repository,
+              std::make_shared<PasswordHasher>(maxInFlight),
+              maxInFlight
+          ) {}
+
+    RegistrationService::RegistrationService(
+        database::IdentityRepository& repository,
+        std::shared_ptr<PasswordHasher> hasher,
+        std::ptrdiff_t maxInFlight
+    )
+        : _repository(repository), _hasher(std::move(hasher)) {
         if (maxInFlight < 1 || maxInFlight > 16) {
             throw std::invalid_argument("Registration concurrency must be between 1 and 16");
         }
-        _slots = std::make_shared<QueueSlots>(maxInFlight);
-        if (sodium_init() < 0) {
-            throw std::runtime_error("Failed to initialize password hashing");
+        if (!_hasher) {
+            throw std::invalid_argument("Registration requires a password hasher");
         }
+        _slots = std::make_shared<QueueSlots>(maxInFlight);
     }
 
     RegistrationService::~RegistrationService() {
-        _worker.waitAllTasksFinished();
+        _hasher->waitForTasks();
     }
 
     void RegistrationService::registerUser(RegistrationInput input, RegistrationCompletion done) {
@@ -45,31 +53,26 @@ namespace exchange::identity {
             slot.reset();
             done(std::move(result));
         };
-        _worker.runTaskInQueue([this,
-                                input = std::make_shared<RegistrationInput>(std::move(input)),
-                                complete = std::move(complete)]() mutable {
-            std::array<char, crypto_pwhash_STRBYTES> hash{};
-            const auto password = input->password.view();
-            const auto hashed = crypto_pwhash_str_alg(
-                hash.data(),
-                password.data(),
-                password.size(),
-                crypto_pwhash_OPSLIMIT_INTERACTIVE,
-                crypto_pwhash_MEMLIMIT_INTERACTIVE,
-                crypto_pwhash_ALG_ARGON2ID13
-            );
-            input->password.clear();
-
-            if (hashed != 0) {
-                complete(std::unexpected(RegistrationError::HashingFailed));
-                return;
+        _hasher->hash(
+            std::move(input.password),
+            [this,
+             email = std::move(input.email),
+             name = std::move(input.name),
+             complete = std::move(complete)](PasswordHashResult result) mutable {
+                if (!result) {
+                    const auto error = result.error() == PasswordHashError::Overloaded
+                                           ? RegistrationError::Overloaded
+                                           : RegistrationError::HashingFailed;
+                    complete(std::unexpected(error));
+                    return;
+                }
+                _repository.createTrader(
+                    std::move(email),
+                    std::move(name),
+                    std::move(*result),
+                    std::move(complete)
+                );
             }
-            _repository.createTrader(
-                std::move(input->email),
-                std::move(input->name),
-                hash.data(),
-                std::move(complete)
-            );
-        });
+        );
     }
 }
