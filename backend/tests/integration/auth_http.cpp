@@ -1,7 +1,9 @@
+#include "analytics_fixture.hpp"
 #include "identity_schema.hpp"
 #include "test_database.hpp"
 
 #include "api/accounts.hpp"
+#include "api/analytics.hpp"
 #include "api/authentication.hpp"
 #include "api/authorization.hpp"
 #include "api/catalog.hpp"
@@ -950,6 +952,160 @@ namespace {
         read("interval=1d", k400BadRequest);
     }
 
+    void verifyReportBook(const auto& read, pqxx::read_transaction& reference) {
+        const auto book = read("book?market_id=8101");
+        REQUIRE(book.size() == 1);
+        CHECK(book[0]["spread"] == "15");
+        CHECK(book[0]["bid_depth"] == "3");
+        CHECK(book[0]["ask_depth"] == "2");
+
+        constexpr auto bookTotals = R"sql(
+            SELECT trim_scale(ask.price - bid.price) AS spread,
+                trim_scale(bid.quantity - bid.filled_quantity) AS bid_depth,
+                trim_scale(ask.quantity - ask.filled_quantity) AS ask_depth
+            FROM orders AS bid CROSS JOIN orders AS ask
+            WHERE bid.id = 8104 AND ask.id = 8103
+        )sql";
+        const auto depth = reference.exec(bookTotals).one_row();
+        CHECK(book[0]["spread"].asString() == depth["spread"].as<std::string>());
+        CHECK(book[0]["bid_depth"].asString() == depth["bid_depth"].as<std::string>());
+        CHECK(book[0]["ask_depth"].asString() == depth["ask_depth"].as<std::string>());
+
+        const auto bids = read("book?market_id=8102");
+        REQUIRE(bids.size() == 1);
+        CHECK(bids[0]["best_bid"] == "75");
+        CHECK(bids[0]["bid_depth"] == "7");
+        CHECK(bids[0]["best_ask"].isNull());
+        CHECK(bids[0]["ask_depth"] == "0");
+        CHECK(bids[0]["spread"].isNull());
+
+        const auto empty = read("book?market_id=8103");
+        REQUIRE(empty.size() == 1);
+        CHECK(empty[0]["best_bid"].isNull());
+        CHECK(empty[0]["best_ask"].isNull());
+        CHECK(empty[0]["spread"].isNull());
+        CHECK(empty[0]["bid_depth"] == "0");
+        CHECK(empty[0]["ask_depth"] == "0");
+    }
+
+    void verifyReportTrades(
+        const auto& read,
+        pqxx::read_transaction& reference,
+        const std::string& range
+    ) {
+        const auto trades = read("trades" + range);
+        REQUIRE(trades.size() == 2);
+        CHECK(trades[0]["market_id"] == "8101");
+        CHECK(trades[0]["trade_count"] == "2");
+        CHECK(trades[0]["volume"] == "4");
+        CHECK(trades[0]["turnover"] == "430");
+        CHECK(trades[0]["low"] == "100");
+        CHECK(trades[0]["high"] == "110");
+        CHECK(trades[0]["vwap"] == "107.5");
+        CHECK(trades[1]["market_id"] == "8102");
+        CHECK(trades[1]["volume"] == "2");
+        CHECK(trades[1]["vwap"] == "80");
+
+        // Эталон выбирает только известные рассчитанные сделки без соединения с журналом.
+        constexpr auto tradeTotals = R"sql(
+            SELECT COUNT(*) AS trade_count, trim_scale(SUM(quantity)) AS volume,
+                trim_scale(SUM(price * quantity)) AS turnover,
+                trim_scale(MIN(price)) AS low, trim_scale(MAX(price)) AS high,
+                trim_scale(SUM(price * quantity) / SUM(quantity)) AS vwap
+            FROM trades WHERE id IN (8101, 8102)
+        )sql";
+        const auto totals = reference.exec(tradeTotals).one_row();
+        for (const auto& field : totals) {
+            CHECK(trades[0][std::string{field.name()}].asString() == field.as<std::string>());
+        }
+
+        const auto next = read("trades" + range + "&limit=1&offset=1");
+        REQUIRE(next.size() == 1);
+        CHECK(next[0] == trades[1]);
+        const auto filtered = read("trades" + range + "&market_id=8101");
+        REQUIRE(filtered.size() == 1);
+        CHECK(filtered[0] == trades[0]);
+    }
+
+    void verifyReportOrders(
+        const auto& read,
+        pqxx::read_transaction& reference,
+        const std::string& range
+    ) {
+        constexpr auto closedOrders = R"sql(
+            SELECT COUNT(*) AS count, trim_scale(EXTRACT(EPOCH FROM AVG(updated_at - created_at))) AS age
+            FROM orders WHERE id IN (8101, 8102, 8110, 8111)
+        )sql";
+        const auto closed = reference.exec(closedOrders).one_row();
+        const auto orders = read("orders" + range + "&market_id=8101");
+        REQUIRE(orders.size() == 4);
+        CHECK(orders[0]["status"] == "CANCELED");
+        CHECK(orders[0]["avg_lifetime_seconds"] == "4");
+        CHECK(orders[1]["status"] == "FILLED");
+        CHECK(orders[1]["order_count"] == "4");
+        CHECK(orders[1]["avg_lifetime_seconds"] == "11.5");
+        CHECK(orders[1]["order_count"].asString() == closed["count"].as<std::string>());
+        CHECK(orders[1]["avg_lifetime_seconds"].asString() == closed["age"].as<std::string>());
+    }
+
+    void verifyReportTransfers(
+        const auto& read,
+        pqxx::read_transaction& reference,
+        const std::string& range
+    ) {
+        constexpr auto depositTotals = R"sql(
+            SELECT COUNT(*) AS count, trim_scale(SUM(amount)) AS amount
+            FROM fund_transfers WHERE id IN (8101, 8102)
+        )sql";
+        const auto deposits = reference.exec(depositTotals).one_row();
+        const auto transfers = read("transfers" + range);
+        REQUIRE(transfers.size() == 2);
+        CHECK(transfers[0]["asset_id"] == "8101");
+        CHECK(transfers[0]["direction"] == "DEPOSIT");
+        CHECK(transfers[0]["transfer_count"] == "2");
+        CHECK(transfers[0]["amount"] == "8");
+        CHECK(transfers[0]["transfer_count"].asString() == deposits["count"].as<std::string>());
+        CHECK(transfers[0]["amount"].asString() == deposits["amount"].as<std::string>());
+        CHECK(transfers[1]["asset_id"] == "8102");
+        CHECK(transfers[1]["transfer_count"] == "1");
+        CHECK(transfers[1]["amount"] == "9");
+    }
+
+    void verifyAnalytics(
+        const drogon::HttpClientPtr& client,
+        test::IdentitySchema& schema,
+        const IssuedTokens& trader,
+        const IssuedTokens& admin
+    ) {
+        using namespace drogon;
+        test::seedAnalytics(schema.admin);
+        pqxx::read_transaction reference(schema.admin);
+
+        const std::string root = "/api/v1/admin/analytics/";
+        const std::string range = "?interval=1m&from=2022-01-01T00:00:00Z&to=2022-01-01T00:03:00Z";
+        CHECK(send(client, Get, root + "book")->statusCode() == k401Unauthorized);
+        CHECK(
+            send(client, Get, root + "book", {.access = trader.access})->statusCode() ==
+            k403Forbidden
+        );
+        const auto read = [&](const std::string& path, HttpStatusCode expected = k200OK) {
+            const auto response = send(client, Get, root + path, {.access = admin.access});
+            REQUIRE(response->statusCode() == expected);
+            return jsonBody(response)["items"];
+        };
+
+        read("book" + range, k400BadRequest);
+        read("orders", k400BadRequest);
+        read("book?limit=101", k400BadRequest);
+        read("book?offset=-1", k400BadRequest);
+        read("transfers" + range + "&market_id=1", k400BadRequest);
+
+        verifyReportBook(read, reference);
+        verifyReportTrades(read, reference, range);
+        verifyReportOrders(read, reference, range);
+        verifyReportTransfers(read, reference, range);
+    }
+
     void verifyCancellation(
         const drogon::HttpClientPtr& client,
         test::IdentitySchema& schema,
@@ -1297,6 +1453,7 @@ namespace {
         verifyStoredTokens(schema, trader);
         verifyAccounts(client, schema, trader, admin, traderId, adminId);
         verifyTransfers(client, schema, trader, admin);
+        verifyAnalytics(client, schema, trader, admin);
         verifyOrders(client, schema, trader, admin, traderId, adminId);
         verifyMarketData(client, schema, trader, traderId);
         verifyCandles(client, schema, trader);
@@ -1486,6 +1643,7 @@ TEST_CASE(
     server::registerSimulationRoutes(controller, sessions);
     registerTestRoutes(sessions);
     server::registerCatalogRoutes(catalogService, sessions);
+    server::registerAnalyticsRoutes(db, sessions);
     server::registerMarketDataRoutes(db, sessions);
 
     std::jthread worker;

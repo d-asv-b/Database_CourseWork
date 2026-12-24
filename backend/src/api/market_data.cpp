@@ -112,39 +112,6 @@ namespace exchange::server {
             );
         }
 
-        CandleRange parseCandleRange(const HttpRequestPtr& req) {
-            using namespace std::chrono_literals;
-            static const std::map<std::string, std::chrono::seconds> intervals{
-                {"1m", 1min},
-                {"5m", 5min},
-                {"15m", 15min},
-                {"1h", 1h},
-                {"4h", 4h},
-                {"1d", 24h}
-            };
-            const auto interval = intervals.find(req->getParameter("interval"));
-            const auto from = parameter<Timestamp>(req, "from");
-            const auto to = parameter<Timestamp>(req, "to");
-            const bool missingRange = !from || !to;
-            if (missingRange || interval == intervals.end()) {
-                throw std::invalid_argument("Expected from, to and a supported interval.");
-            }
-            if (*from >= *to) {
-                throw std::invalid_argument("Expected a positive time range.");
-            }
-
-            // Считаем и неполные интервалы по краям диапазона, включая даты до эпохи Unix.
-            constexpr int maxCandles = 500;
-            const auto step = interval->second;
-            const auto elapsed = from->time_since_epoch();
-            const auto offset = (elapsed % step + step) % step;
-            const auto firstBucket = *from - offset;
-            if (*to > firstBucket + maxCandles * step) {
-                throw std::invalid_argument("Candle range exceeds 500 intervals.");
-            }
-            return {*from, *to, step};
-        }
-
         Json::Value renderCandles(const std::vector<Candle>& candles) {
             Json::Value items(Json::arrayValue);
             for (const auto& candle : candles) {
@@ -168,7 +135,7 @@ namespace exchange::server {
             const HttpRequestPtr& req,
             http::Callback callback
         ) {
-            const auto range = parseCandleRange(req);
+            const auto range = parseTimeRange(req);
             http::dispatch(
                 req,
                 std::move(callback),
@@ -308,6 +275,39 @@ namespace exchange::server {
                 {Get, Options, HttpOptionsMiddleware::classTypeName()}
             );
         }
+    }
+
+    CandleRange parseTimeRange(const HttpRequestPtr& req) {
+        using namespace std::chrono_literals;
+        static const std::map<std::string, std::chrono::seconds> intervals{
+            {"1m", 1min},
+            {"5m", 5min},
+            {"15m", 15min},
+            {"1h", 1h},
+            {"4h", 4h},
+            {"1d", 24h}
+        };
+        const auto interval = intervals.find(req->getParameter("interval"));
+        const auto from = parameter<Timestamp>(req, "from");
+        const auto to = parameter<Timestamp>(req, "to");
+        const bool missingRange = !from || !to;
+        if (missingRange || interval == intervals.end()) {
+            throw std::invalid_argument("Expected from, to and a supported interval.");
+        }
+        if (*from >= *to) {
+            throw std::invalid_argument("Expected a positive time range.");
+        }
+
+        // Считаем и неполные интервалы по краям диапазона, включая даты до эпохи Unix.
+        constexpr int maxCandles = 500;
+        const auto step = interval->second;
+        const auto elapsed = from->time_since_epoch();
+        const auto offset = (elapsed % step + step) % step;
+        const auto firstBucket = *from - offset;
+        if (*to > firstBucket + maxCandles * step) {
+            throw std::invalid_argument("Time range exceeds 500 intervals.");
+        }
+        return {*from, *to, step};
     }
 
     void registerMarketDataRoutes(Database& db, identity::SessionService& sessions) {
