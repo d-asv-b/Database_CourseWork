@@ -887,6 +887,67 @@ namespace {
         CHECK(read(std::string(trades) + "?to=" + timestamp)["items"].size() < expected.size());
     }
 
+    void verifyCandles(
+        const drogon::HttpClientPtr& client,
+        test::IdentitySchema& schema,
+        const IssuedTokens& trader
+    ) {
+        using namespace drogon;
+        // Две сделки на границе минуты имеют одинаковое время и разные цены.
+        constexpr auto setExecutionTimes = R"sql(
+            WITH history AS (
+                SELECT id, ROW_NUMBER() OVER (ORDER BY id) AS ordinal
+                FROM trades WHERE market_id = 900
+            )
+            UPDATE trades AS t
+            SET executed_at = TIMESTAMPTZ '2025-01-01 00:00:00+00' +
+                CASE
+                    WHEN h.ordinal < 3 THEN INTERVAL '-1 microsecond'
+                    WHEN h.ordinal <= 4 THEN INTERVAL '0 seconds'
+                    WHEN h.ordinal = 5 THEN INTERVAL '2 minutes'
+                    ELSE INTERVAL '3 minutes'
+                END
+            FROM history AS h WHERE t.id = h.id
+        )sql";
+        {
+            pqxx::work tx(schema.admin);
+            REQUIRE(tx.exec(setExecutionTimes).affected_rows() == 6);
+            tx.commit();
+        }
+
+        const auto read = [&](std::string_view query, HttpStatusCode status = k200OK) {
+            const auto path = std::string("/api/v1/markets/900/candles?") + std::string(query);
+            const auto response = send(client, Get, path, {.access = trader.access});
+            REQUIRE(response->statusCode() == status);
+            return jsonBody(response);
+        };
+        const auto bars =
+            read("interval=1m&from=2025-01-01T00:00:00Z&to=2025-01-01T00:03:00Z")["items"];
+        REQUIRE(bars.size() == 2);
+        CHECK(bars[0]["start"] == "2025-01-01T00:00:00.000000Z");
+        CHECK(bars[0]["open"] == "100");
+        CHECK(bars[0]["low"] == "100");
+        CHECK(bars[0]["high"] == "110");
+        CHECK(bars[0]["close"] == "110");
+        CHECK(bars[0]["volume"] == "0.008");
+        CHECK(bars[1]["start"] == "2025-01-01T00:02:00.000000Z");
+        CHECK(bars[1]["volume"] == "0.002");
+
+        const auto partial =
+            read("interval=5m&from=2025-01-01T00:00:01Z&to=2025-01-01T00:03:01Z")["items"];
+        REQUIRE(partial.size() == 1);
+        CHECK(partial[0]["volume"] == "0.007");
+        CHECK(partial[0]["start"] == bars[0]["start"]);
+        CHECK(
+            read("interval=1m&from=2025-01-01T00:01:00Z&to=2025-01-01T00:02:00Z")["items"].empty()
+        );
+        read("interval=1m&from=2025-01-01T00:00:00Z&to=2025-01-01T08:20:00Z");
+        read("interval=1m&from=2025-01-01T00:00:01Z&to=2025-01-01T08:20:01Z", k400BadRequest);
+        read("interval=2m&from=2025-01-01T00:00:00Z&to=2025-01-01T00:01:00Z", k400BadRequest);
+        read("interval=1h&from=2025-01-01T00:00:00Z&to=2025-01-01T00:00:00Z", k400BadRequest);
+        read("interval=1d", k400BadRequest);
+    }
+
     void verifyCancellation(
         const drogon::HttpClientPtr& client,
         test::IdentitySchema& schema,
@@ -1129,6 +1190,7 @@ namespace {
         verifyTransfers(client, schema, trader, admin);
         verifyOrders(client, schema, trader, admin, traderId, adminId);
         verifyMarketData(client, schema, trader, traderId);
+        verifyCandles(client, schema, trader);
         verifyCancellation(client, schema, trader, admin);
         CHECK(
             send(client, drogon::Get, "/api/v1/test/role", {.access = trader.access})

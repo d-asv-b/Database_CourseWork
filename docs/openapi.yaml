@@ -1219,6 +1219,58 @@ paths:
         '500': {$ref: '#/components/responses/DatabaseError'}
         '503': {$ref: '#/components/responses/DatabaseError'}
         '504': {$ref: '#/components/responses/DatabaseError'}
+  /markets/{id}/candles:
+    get:
+      operationId: listCandles
+      summary: Получить свечи OHLCV по подтверждённым сделкам
+      description: >-
+        Интервалы отсчитываются от полуночи UTC. В ответе до 500 интервалов
+        в порядке возрастания времени. Лимит учитывает пустые и неполные интервалы.
+        Пустые интервалы пропускаются. В крайних свечах учитываются только сделки
+        внутри запрошенного диапазона. При одинаковом времени исполнения порядок
+        определяется по возрастанию ID сделки.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/BigInt'
+        - name: interval
+          in: query
+          required: true
+          schema: {type: string, enum: [1m, 5m, 15m, 1h, 4h, 1d]}
+        - name: from
+          in: query
+          required: true
+          description: Начало диапазона включительно.
+          schema: {type: string, format: date-time}
+        - name: to
+          in: query
+          required: true
+          description: Конец диапазона исключительно.
+          schema: {type: string, format: date-time}
+      responses:
+        '200':
+          description: Свечи рынка. При отсутствии сделок массив items пуст.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    maxItems: 500
+                    items:
+                      $ref: '#/components/schemas/Candle'
+        '400': {description: Некорректные параметры или превышен лимит интервалов}
+        '401': {description: Требуется действующий access-токен}
+        '404': {description: Рынок не найден}
+        '500': {$ref: '#/components/responses/DatabaseError'}
+        '503': {$ref: '#/components/responses/DatabaseError'}
+        '504': {$ref: '#/components/responses/DatabaseError'}
   /markets/{id}/trades:
     get:
       operationId: listTrades
@@ -1381,6 +1433,16 @@ components:
           $ref: '#/components/schemas/Decimal'
         min_quantity:
           $ref: '#/components/schemas/Decimal'
+    Candle:
+      type: object
+      required: [start, open, high, low, close, volume]
+      properties:
+        start: {type: string, format: date-time, description: Начало интервала в UTC}
+        open: {type: string}
+        high: {type: string}
+        low: {type: string}
+        close: {type: string}
+        volume: {type: string, description: Суммарный объём в базовом активе}
     MarketQuote:
       type: object
       required: [market_id, best_bid, best_ask, spread, last_price]

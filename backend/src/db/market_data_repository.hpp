@@ -3,6 +3,7 @@
 #include "domain/id.hpp"
 #include "domain/value.hpp"
 
+#include <chrono>
 #include <optional>
 #include <string>
 #include <vector>
@@ -42,8 +43,28 @@ namespace exchange::database {
             bool validCursor;
     };
 
+    struct CandleRange {
+            types::Timestamp from;
+            types::Timestamp to;
+            std::chrono::seconds interval;
+    };
+
+    struct Candle {
+            types::Timestamp start;
+            types::Price open;
+            types::Price high;
+            types::Price low;
+            types::Price close;
+            std::string volume;
+    };
+
     class MarketDataRepository {
         public:
+            static std::optional<std::vector<Candle>> candles(
+                Transaction& tx,
+                types::MarketId market,
+                const CandleRange& range
+            );
             static std::optional<BookSnapshot> book(
                 Transaction& tx,
                 types::MarketId market,
