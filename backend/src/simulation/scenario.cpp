@@ -27,6 +27,7 @@
 #include <string_view>
 #include <utility>
 #include <variant>
+#include <vector>
 
 #include <json/json.h>
 
@@ -90,13 +91,42 @@ namespace {
         throw std::logic_error("Unknown placement error");
     }
 
-    Json::Value record(database::Database& db, oms::MarketQueue& queue, Sequence count) {
+    std::vector<Price> readReferences(const char* path, Sequence count) {
+        std::ifstream input(path);
+        Json::Value prices;
+        input >> prices;
+        const bool validHours = prices.size() == 12 || prices.size() == 24;
+        if (!prices.isArray() || !validHours) {
+            throw std::invalid_argument("Expected 12 or 24 reference prices");
+        }
+        if (count % prices.size() != 0) {
+            throw std::invalid_argument("Expected equal steps per hour");
+        }
+
+        std::vector<Price> references;
+        for (const auto& value : prices) {
+            references.push_back(fromJson<Price>(value));
+        }
+        return references;
+    }
+
+    Json::Value record(
+        database::Database& db,
+        oms::MarketQueue& queue,
+        Sequence count,
+        const std::vector<Price>& references
+    ) {
         simulation::Simulator simulator(db, queue, loadConfig(db));
         simulator.prepare();
         Json::Value journal(Json::arrayValue);
         std::map<OrderId, Sequence> positions;
         for (Sequence index = 0; index < count; ++index) {
-            const auto step = simulator.step();
+            std::optional<Price> reference;
+            if (!references.empty()) {
+                const auto stepsPerHour = count / references.size();
+                reference = references[index / stepsPerHour];
+            }
+            const auto step = simulator.step(reference);
             Json::Value item;
             if (step.cancellation) {
                 const auto& canceled =
@@ -109,6 +139,7 @@ namespace {
             else {
                 const auto& placed = std::get<oms::PlacementResult>(step.outcome).value();
                 item = placement(step.intent.placement);
+                item["accepted"] = placed.has_value();
                 item["result"] = outcome(placed);
                 if (placed) {
                     positions.emplace(placed->id, index);
@@ -150,6 +181,14 @@ namespace {
                     result.set_value(std::move(value));
                 });
                 const auto placed = result.get_future().get().value();
+                if (item.isMember("accepted")) {
+                    const bool accepted = fromJson<bool>(item["accepted"]);
+                    if (accepted != placed.has_value()) {
+                        throw std::runtime_error(
+                            "Different placement acceptance at command " + std::to_string(index)
+                        );
+                    }
+                }
                 status = outcome(placed);
                 if (placed) {
                     orders.emplace(index, placed->id);
@@ -185,7 +224,7 @@ namespace {
 
 int main(int argc, char** argv) {
     try {
-        if (argc != 4) {
+        if (argc != 4 && argc != 5) {
             throw std::invalid_argument("Expected mode, command count and journal path");
         }
         const auto count = std::stoul(argv[2]);
@@ -198,7 +237,12 @@ int main(int argc, char** argv) {
         exchange::oms::MarketQueue queue(8, std::chrono::seconds{5});
         const std::string_view mode = argv[1];
         if (mode == "record") {
-            const auto journal = record(db, queue, static_cast<Json::ArrayIndex>(count));
+            const auto steps = static_cast<Json::ArrayIndex>(count);
+            std::vector<Price> references;
+            if (argc == 5) {
+                references = readReferences(argv[4], steps);
+            }
+            const auto journal = record(db, queue, steps, references);
             std::ofstream output;
             output.exceptions(std::ios::badbit | std::ios::failbit);
             output.open(argv[3]);

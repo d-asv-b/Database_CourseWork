@@ -1,5 +1,6 @@
 #pragma once
 
+#include "domain/value.hpp"
 #include "oms/cancellation.hpp"
 #include "oms/placement.hpp"
 #include "simulation/generator.hpp"
@@ -30,7 +31,7 @@ namespace exchange::simulation {
             void prepare();
 
             [[nodiscard]]
-            StepResult step();
+            StepResult step(std::optional<types::Price> reference = std::nullopt);
 
             // При остановке завершаем уже отправленную команду и прекращаем генерацию.
             void run(std::stop_token stop, const Observer& observe);

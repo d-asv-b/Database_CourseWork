@@ -207,6 +207,10 @@ if(BUILD_TESTING)
     catch_discover_tests(transfer_tests ADD_TAGS_AS_LABELS PROPERTIES TIMEOUT 30)
 
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    add_test(NAME scenario_reference
+        COMMAND "${Python3_EXECUTABLE}" -B
+            "${CMAKE_CURRENT_SOURCE_DIR}/scripts/scenario/test_reference.py"
+    )
     add_test(NAME scenario_archive
         COMMAND "${Python3_EXECUTABLE}" -B
             "${CMAKE_CURRENT_SOURCE_DIR}/scripts/scenario/test_archive.py"
