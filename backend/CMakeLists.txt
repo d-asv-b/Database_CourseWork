@@ -58,6 +58,7 @@ add_library(exchange_orders
     src/db/order_repository.cpp
     src/oms/order.cpp
     src/oms/placement.cpp
+    src/oms/recovery.cpp
     src/oms/settlement.cpp
 )
 target_link_libraries(exchange_orders
@@ -210,7 +211,7 @@ if(BUILD_TESTING)
         src/app/config.cpp
     )
     target_link_libraries(order_repository_tests PRIVATE
-        exchange_orders exchange_market_queue Catch2::Catch2WithMain
+        exchange_orders exchange_market_queue exchange_transfers Catch2::Catch2WithMain
     )
     target_compile_definitions(order_repository_tests PRIVATE
         MIGRATIONS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../database/migrations"

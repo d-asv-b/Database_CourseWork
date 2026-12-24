@@ -30,6 +30,12 @@ namespace exchange::oms {
             using BookStart = std::function<void(BookSlot, database::Completion)>;
             void submitWithBook(types::MarketId market, BookStart start, database::Completion done);
 
+            // Любая ошибка восстановления приостанавливает рынок до уведомления вызывающего кода.
+            void submitRecovery(types::MarketId market, BookStart start, database::Completion done);
+
+            // Вызывается управляющим потоком, когда новые команды не поступают.
+            void waitIdle();
+
             // Вызывается управляющим потоком до остановки Database.
             void stop();
 

@@ -27,4 +27,12 @@ namespace exchange::oms {
         PlaceOrder command,
         std::function<void(PlacementResult)> done
     );
+
+    // Загружает стакан и продолжает только уже принятый ордер. Ошибка останавливает рынок.
+    void recoverMarket(
+        database::Database& db,
+        MarketQueue& queue,
+        types::MarketId market,
+        database::Completion done
+    );
 }
