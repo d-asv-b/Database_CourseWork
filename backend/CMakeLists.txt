@@ -17,6 +17,13 @@ find_package(libpqxx CONFIG REQUIRED)
 find_package(spdlog CONFIG REQUIRED)
 find_package(unofficial-sodium CONFIG REQUIRED)
 
+add_library(exchange_database src/db/database.cpp src/db/writer_lease.cpp)
+target_include_directories(exchange_database PUBLIC src)
+target_link_libraries(exchange_database PUBLIC libpqxx::pqxx spdlog::spdlog)
+
+add_library(exchange_market_queue src/oms/market_queue.cpp)
+target_link_libraries(exchange_market_queue PUBLIC exchange_database)
+
 add_library(exchange_domain
     src/domain/arithmetic.cpp
     src/domain/decimal.cpp
@@ -53,14 +60,14 @@ add_library(exchange_orders
 )
 target_link_libraries(exchange_orders
     PUBLIC exchange_conversions exchange_matching
-    PRIVATE exchange_accounts exchange_ledger
+    PRIVATE exchange_accounts exchange_ledger exchange_database
 )
 
 add_library(exchange_catalog
     src/catalog/catalog_service.cpp
     src/db/catalog_repository.cpp
 )
-target_link_libraries(exchange_catalog PUBLIC exchange_conversions PRIVATE spdlog::spdlog)
+target_link_libraries(exchange_catalog PUBLIC exchange_conversions PRIVATE exchange_market_queue)
 
 add_library(exchange_identity
     src/db/identity_repository.cpp
@@ -100,14 +107,13 @@ add_executable(exchange_backend
     src/api/registration.cpp
     src/api/registration_error.cpp
 
-    src/db/database.cpp
     src/db/demo_repository.cpp
 )
 
 target_link_libraries(exchange_backend PRIVATE spdlog::spdlog)
 target_link_libraries(exchange_backend PRIVATE Drogon::Drogon)
 target_link_libraries(exchange_backend PRIVATE exchange_conversions)
-target_link_libraries(exchange_backend PRIVATE exchange_identity exchange_catalog exchange_accounts)
+target_link_libraries(exchange_backend PRIVATE exchange_identity exchange_catalog exchange_accounts exchange_market_queue)
 
 include(CTest)
 if(BUILD_TESTING)
@@ -118,14 +124,20 @@ if(BUILD_TESTING)
     target_link_libraries(matching_tests PRIVATE exchange_matching Catch2::Catch2WithMain)
     catch_discover_tests(matching_tests)
 
+    add_executable(market_queue_tests
+        tests/unit/market_queue.cpp
+        tests/integration/writer_lease.cpp
+    )
+    target_link_libraries(market_queue_tests PRIVATE exchange_market_queue Catch2::Catch2WithMain)
+    catch_discover_tests(market_queue_tests ADD_TAGS_AS_LABELS PROPERTIES TIMEOUT 30)
+
     add_executable(database_tests
         tests/integration/database.cpp
-        src/db/database.cpp
         src/app/config.cpp
     )
     target_include_directories(database_tests PRIVATE src)
     target_link_libraries(database_tests
-        PRIVATE Catch2::Catch2WithMain libpqxx::pqxx spdlog::spdlog
+        PRIVATE Catch2::Catch2WithMain exchange_database
     )
     catch_discover_tests(database_tests
         PROPERTIES
@@ -135,11 +147,10 @@ if(BUILD_TESTING)
 
     add_executable(ledger_tests
         tests/integration/ledger.cpp
-        src/db/database.cpp
         src/app/config.cpp
     )
     target_link_libraries(ledger_tests PRIVATE
-        exchange_ledger spdlog::spdlog Catch2::Catch2WithMain
+        exchange_ledger exchange_database Catch2::Catch2WithMain
     )
     target_compile_definitions(ledger_tests PRIVATE
         MIGRATIONS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../database/migrations"
@@ -149,11 +160,10 @@ if(BUILD_TESTING)
     add_executable(order_repository_tests
         tests/integration/order_repository.cpp
         tests/integration/settlement.cpp
-        src/db/database.cpp
         src/app/config.cpp
     )
     target_link_libraries(order_repository_tests PRIVATE
-        exchange_orders spdlog::spdlog Catch2::Catch2WithMain
+        exchange_orders exchange_market_queue Catch2::Catch2WithMain
     )
     target_compile_definitions(order_repository_tests PRIVATE
         MIGRATIONS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../database/migrations"
@@ -179,11 +189,10 @@ if(BUILD_TESTING)
         src/api/http.cpp
         src/api/registration.cpp
         src/api/registration_error.cpp
-        src/db/database.cpp
         src/app/config.cpp
     )
     target_link_libraries(identity_tests PRIVATE
-        exchange_identity exchange_catalog exchange_accounts Drogon::Drogon unofficial-sodium::sodium spdlog::spdlog Catch2::Catch2WithMain
+        exchange_identity exchange_catalog exchange_accounts exchange_market_queue Drogon::Drogon unofficial-sodium::sodium spdlog::spdlog Catch2::Catch2WithMain
     )
     target_compile_definitions(identity_tests PRIVATE
         MIGRATIONS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../database/migrations"

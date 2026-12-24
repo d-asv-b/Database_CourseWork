@@ -15,9 +15,11 @@
 namespace exchange::app {
     App::App(const Config& config)
         : _config(config),
-          _db(config.database, config.execution.worker_threads),
+          _writer(config.database),
+          _db(config.database, config.execution.worker_threads, &_writer),
+          _marketQueue(config.execution.market_queue_size, config.execution.market_queue_timeout),
           _demo(_db),
-          _catalog(_db, _catalogRepository),
+          _catalog(_db, _catalogRepository, _marketQueue),
           _identityRepository(_db),
           _sessionRepository(_db),
           _hasher(
@@ -35,12 +37,14 @@ namespace exchange::app {
     App::~App() {
         // Колбэк БД может запустить проверку пароля. После disconnect новые запросы
         // к БД получат отказ, пока сервисы ещё живы.
+        _marketQueue.stop();
         _db.disconnect();
         _hasher->waitForTasks();
     }
 
     void App::initialize() {
         spdlog::info("Connecting to PostgreSQL...");
+        _writer.acquire();
         _db.connect();
         spdlog::info("Database connection established.");
 

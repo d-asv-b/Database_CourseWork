@@ -4,6 +4,7 @@
 #include "db/catalog_repository.hpp"
 #include "db/database.hpp"
 #include "domain/arithmetic.hpp"
+#include "oms/market_queue.hpp"
 
 #include <algorithm>
 #include <stdexcept>
@@ -12,9 +13,8 @@
 
 namespace exchange::catalog {
     namespace {
-        template <typename T, typename Query>
-        void submit(database::Database& db, Query query, Completion<T> done) {
-            db.query(std::move(query), [done = std::move(done)](auto result) {
+        template <typename T> auto complete(Completion<T> done) {
+            return [done = std::move(done)](auto result) {
                 if (!result) {
                     done(std::unexpected(Failure{result.error()}));
                 }
@@ -24,7 +24,12 @@ namespace exchange::catalog {
                 else {
                     done(std::move(**result));
                 }
-            });
+            };
+        }
+
+        template <typename T, typename Query>
+        void submit(database::Database& db, Query query, Completion<T> done) {
+            db.query(std::move(query), complete(std::move(done)));
         }
 
         bool validSymbol(std::string_view symbol) {
@@ -77,9 +82,10 @@ namespace exchange::catalog {
 
     CatalogService::CatalogService(
         database::Database& db,
-        const database::CatalogRepository& repository
+        const database::CatalogRepository& repository,
+        oms::MarketQueue& marketQueue
     )
-        : _db(db), _repository(repository) {}
+        : _db(db), _repository(repository), _marketQueue(marketQueue) {}
 
     void CatalogService::listAssets(
         std::optional<types::AssetId> after,
@@ -175,8 +181,9 @@ namespace exchange::catalog {
         TradingParameters parameters,
         Completion<Market> done
     ) {
-        submit(
+        _marketQueue.query(
             _db,
+            id,
             [this, id, parameters = std::move(parameters)](database::Transaction& tx)
                 -> std::expected<Market, Error> {
                 const auto market = _repository.lockMarket(tx, id);
@@ -209,7 +216,7 @@ namespace exchange::catalog {
 
                 return _repository.updateParameters(tx, id, parameters);
             },
-            std::move(done)
+            complete(std::move(done))
         );
     }
 
@@ -222,8 +229,9 @@ namespace exchange::catalog {
             done(std::unexpected(Failure{Error::InvalidStatus}));
             return;
         }
-        submit(
+        _marketQueue.query(
             _db,
+            id,
             [this, id, status](database::Transaction& tx) -> std::expected<Market, Error> {
                 const auto market = _repository.lockMarket(tx, id);
                 if (!market) {
@@ -240,7 +248,7 @@ namespace exchange::catalog {
 
                 return _repository.updateStatus(tx, id, status);
             },
-            std::move(done)
+            complete(std::move(done))
         );
     }
 }

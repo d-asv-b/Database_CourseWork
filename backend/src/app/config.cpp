@@ -175,6 +175,12 @@ namespace exchange::app {
 
         config.execution.worker_threads = load_number("WORKER_THREADS", config.execution.worker_threads);
 
+        config.execution.market_queue_size =
+            load_number("MARKET_QUEUE_SIZE", config.execution.market_queue_size);
+        config.execution.market_queue_timeout = std::chrono::milliseconds{
+            load_number("MARKET_QUEUE_TIMEOUT_MS", config.execution.market_queue_timeout.count())
+        };
+
         config.auth = load_auth();
 
         config.validate();

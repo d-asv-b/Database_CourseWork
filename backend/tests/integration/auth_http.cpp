@@ -21,9 +21,11 @@
 #include "identity/registration_service.hpp"
 #include "identity/session_service.hpp"
 #include "identity/token.hpp"
+#include "oms/market_queue.hpp"
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cstddef>
 #include <exception>
 #include <memory>
@@ -710,7 +712,8 @@ TEST_CASE(
     database::IdentityRepository registrationRepository(db);
     database::SessionRepository sessionRepository(db);
     database::CatalogRepository catalogRepository;
-    catalog::CatalogService catalogService(db, catalogRepository);
+    oms::MarketQueue marketQueue(16, std::chrono::seconds(5));
+    catalog::CatalogService catalogService(db, catalogRepository, marketQueue);
     const app::AuthConfig authConfig;
     auto hasher = std::make_shared<identity::PasswordHasher>(authConfig.password_max_in_flight);
     identity::RegistrationService registration(registrationRepository, hasher);

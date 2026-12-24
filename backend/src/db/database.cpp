@@ -1,5 +1,8 @@
 #include "database.hpp"
 
+#include "db/connection.hpp"
+#include "db/writer_lease.hpp"
+
 #include <chrono>
 #include <algorithm>
 #include <unordered_map>
@@ -42,9 +45,8 @@ namespace exchange::database {
         }
     }
 
-    Database::Database(const app::DatabaseConfig& config, std::size_t workers)
-        : _config(config), _size(std::min(workers, config.pool_size))
-    {
+    Database::Database(const app::DatabaseConfig& config, std::size_t workers, WriterLease* writer)
+        : _config(config), _size(std::min(workers, config.pool_size)), _writer(writer) {
         if (
             !_size ||
             !config.queue_size ||
@@ -56,25 +58,25 @@ namespace exchange::database {
 
     Database::~Database() { disconnect(); }
 
-    Database::Connection Database::open() const {
-        if (!_config.connection_string.empty()) {
-            auto connection = std::make_unique<pqxx::connection>(_config.connection_string);
+    std::unique_ptr<pqxx::connection> openConnection(const app::DatabaseConfig& config) {
+        if (!config.connection_string.empty()) {
+            auto connection = std::make_unique<pqxx::connection>(config.connection_string);
             pqxx::nontransaction setup(*connection);
-            setup.exec("SET statement_timeout = " + std::to_string(_config.timeout.count()));
-            if (!_config.schema.empty()) {
-                setup.exec("SET search_path TO " + setup.quote_name(_config.schema));
+            setup.exec("SET statement_timeout = " + std::to_string(config.timeout.count()));
+            if (!config.schema.empty()) {
+                setup.exec("SET search_path TO " + setup.quote_name(config.schema));
             }
             return connection;
         }
 
         std::unordered_map<std::string, std::string> options{
-            {"host", _config.host},
-            {"port", std::to_string(_config.port)},
-            {"user", _config.user},
-            {"password", _config.password},
-            {"dbname", _config.name},
-            {"connect_timeout", std::to_string(_config.connect_timeout.count())},
-            {"options", "-c statement_timeout=" + std::to_string(_config.timeout.count())}
+            {"host", config.host},
+            {"port", std::to_string(config.port)},
+            {"user", config.user},
+            {"password", config.password},
+            {"dbname", config.name},
+            {"connect_timeout", std::to_string(config.connect_timeout.count())},
+            {"options", "-c statement_timeout=" + std::to_string(config.timeout.count())}
         };
 
         return std::make_unique<pqxx::connection>(options);
@@ -90,7 +92,7 @@ namespace exchange::database {
         try {
             // У каждого рабочего потока своё соединение с PostgreSQL.
             for (std::size_t i = 0; i < _size; ++i) {
-                _workers.emplace_back(&Database::serve, this, open());
+                _workers.emplace_back(&Database::serve, this, openConnection(_config));
             }
 
             _running = true;
@@ -121,7 +123,8 @@ namespace exchange::database {
         {
             std::lock_guard lock(_mutex);
 
-            if (_running && _queue.size() < _config.queue_size) {
+            const bool available = _running && (!_writer || _writer->active());
+            if (available && _queue.size() < _config.queue_size) {
                 _queue.push_back(
                     {
                         std::move(work),
@@ -135,10 +138,7 @@ namespace exchange::database {
                 return;
             }
 
-            rejection =
-                _running ?
-                    Status::Overloaded :
-                    Status::Unavailable;
+            rejection = available ? Status::Overloaded : Status::Unavailable;
         }
 
         complete(done, rejection);
@@ -175,11 +175,17 @@ namespace exchange::database {
             }
 
             if (!lease || !lease->is_open()) {
-                lease = open();
+                lease = openConnection(_config);
             }
 
             Transaction tx(*lease);
+            if (_writer && !_writer->fence(tx)) {
+                return Status::Unavailable;
+            }
             job.work(tx);
+            if (_writer && !_writer->active()) {
+                return Status::Unavailable;
+            }
             tx._work.commit();
 
             return Status::OK;

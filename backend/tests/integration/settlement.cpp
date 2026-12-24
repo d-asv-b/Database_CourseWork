@@ -1,7 +1,12 @@
 #include "oms/settlement.hpp"
 #include "matching/order_book.hpp"
+#include "oms/market_queue.hpp"
 #include "order_fixture.hpp"
 
+#include <array>
+#include <chrono>
+#include <future>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 
@@ -349,4 +354,133 @@ TEST_CASE(
             .one_row()[0]
             .as<bool>();
     }));
+}
+
+TEST_CASE("One market command owns admission and two separately committed fills", "[postgres]") {
+    using database::Status;
+    using namespace std::chrono_literals;
+
+    Fixture fixture;
+    const auto makers = fixture.run([&](Transaction& tx) {
+        fundAccounts(tx);
+        auto ask = limit();
+        ask.quantity = quantity("0.01");
+        ask.price = price("30000");
+        const auto first = acceptOrder(tx, ask);
+        (void)fixture.orders.rest(tx, activeMarket, first.id);
+        ask.price = price("30100");
+        const auto second = acceptOrder(tx, ask);
+        (void)fixture.orders.rest(tx, activeMarket, second.id);
+        return std::array{first, second};
+    });
+    database::Database db(fixture.scopedConfig(), 1);
+    db.connect();
+    oms::MarketQueue queue(8, 10s);
+
+    using Admission = std::expected<oms::AcceptedOrder, oms::AdmissionError>;
+    struct Started {
+            Admission accepted;
+            database::Completion finish;
+    };
+    auto place = std::make_shared<std::promise<Started>>();
+    auto placed = place->get_future();
+    auto finished = std::make_shared<std::promise<Status>>();
+    auto finishedResult = finished->get_future();
+    queue.submit(
+        activeMarket,
+        [&db, place](database::Completion finish) {
+            db.query(
+                [](Transaction& tx) {
+                    return AdmissionService::accept(
+                        tx,
+                        {buyer,
+                         activeMarket,
+                         OrderSide::Buy,
+                         OrderType::Limit,
+                         quantity("0.02"),
+                         price("30100"),
+                         std::nullopt}
+                    );
+                },
+                [place,
+                 finish = std::move(finish)](std::expected<Admission, Status> result) mutable {
+                    if (result) {
+                        place->set_value({std::move(*result), std::move(finish)});
+                    }
+                    else {
+                        finish(result.error());
+                    }
+                }
+            );
+        },
+        [finished](Status status) { finished->set_value(status); }
+    );
+    REQUIRE(placed.wait_for(5s) == std::future_status::ready);
+    auto command = placed.get();
+    REQUIRE(command.accepted);
+    CHECK(command.accepted->order.createdAt >= makers[1].createdAt);
+    CHECK(command.accepted->order.id > makers[1].id);
+
+    auto after = std::make_shared<std::promise<std::expected<int, Status>>>();
+    auto afterResult = after->get_future();
+    queue.query(
+        db,
+        activeMarket,
+        [](Transaction& tx) {
+            const database::OrderRepository orders;
+            (void)orders.lockMarket(tx, activeMarket);
+            return tx.exec("SELECT count(*) FROM trades").one_row_ref()[0].as<int>();
+        },
+        [after](auto result) { after->set_value(std::move(result)); }
+    );
+
+    auto other = std::make_shared<std::promise<std::expected<MarketStatus, Status>>>();
+    auto otherResult = other->get_future();
+    queue.query(
+        db,
+        inactiveMarket,
+        [](Transaction& tx) {
+            return database::OrderRepository{}.lockMarket(tx, inactiveMarket).status;
+        },
+        [other](auto result) { other->set_value(std::move(result)); }
+    );
+    REQUIRE(otherResult.wait_for(5s) == std::future_status::ready);
+    CHECK(otherResult.get() == MarketStatus::Inactive);
+    CHECK(afterResult.wait_for(0ms) == std::future_status::timeout);
+
+    const auto runFill = [&](matching::Fill fill) {
+        auto result = std::make_shared<std::promise<SettlementService::Result>>();
+        auto pending = result->get_future();
+        SettlementService::settleCommitted(db, activeMarket, fill, [result](auto value) {
+            result->set_value(std::move(value));
+        });
+        REQUIRE(pending.wait_for(5s) == std::future_status::ready);
+        return pending.get();
+    };
+    const auto taker = command.accepted->order.id;
+    const auto first = fillAt(makers[0].id, taker, "30000", "0.01");
+    REQUIRE(runFill(first));
+    CHECK(afterResult.wait_for(0ms) == std::future_status::timeout);
+    checkLedger(fixture, 1);
+    const auto observed = fixture.run([&](Transaction& tx) {
+        return SettlementService::confirmCommitted(tx, activeMarket, first);
+    });
+    REQUIRE(observed);
+    CHECK(observed->taker.progress.status == OrderStatus::PartiallyFilled);
+    const auto absent = fixture.run([&](Transaction& tx) {
+        return SettlementService::confirmCommitted(
+            tx,
+            activeMarket,
+            fillAt(makers[1].id, taker, "30100", "0.01")
+        );
+    });
+    CHECK_FALSE(absent);
+
+    REQUIRE(runFill(fillAt(makers[1].id, taker, "30100", "0.01")));
+    command.finish(Status::OK);
+    REQUIRE(finishedResult.wait_for(5s) == std::future_status::ready);
+    CHECK(finishedResult.get() == Status::OK);
+    REQUIRE(afterResult.wait_for(5s) == std::future_status::ready);
+    CHECK(afterResult.get() == 2);
+    checkLedger(fixture, 2);
 }

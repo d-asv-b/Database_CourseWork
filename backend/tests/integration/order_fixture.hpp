@@ -126,6 +126,12 @@ namespace exchange::test::orders {
                 tx.commit();
             }
 
+            app::DatabaseConfig scopedConfig() const {
+                auto config = testConfig();
+                config.schema = _schema;
+                return config;
+            }
+
             bool waitsFor(int blocker) {
                 pqxx::nontransaction monitor(_admin);
                 const auto deadline = std::chrono::steady_clock::now() + 3s;
