@@ -3,13 +3,17 @@ import { Button } from '@/shared/ui/button'
 import { useAuth } from './useAuth'
 
 interface SessionBoundaryProps {
+    allowPending?: boolean
     allowRestoreError?: boolean
 }
 
-export function SessionBoundary({ allowRestoreError = false }: SessionBoundaryProps) {
+export function SessionBoundary({
+    allowPending = false,
+    allowRestoreError = false,
+}: SessionBoundaryProps) {
     const auth = useAuth()
 
-    if (auth.status === 'initializing') {
+    if (auth.status === 'initializing' && !allowPending) {
         return (
             <main className="grid min-h-dvh place-items-center">
                 <p role="status" className="text-sm text-muted-foreground">

@@ -3,6 +3,16 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <script>
+      // Применяем тему до первой отрисовки, пока React ещё не загружен.
+      try {
+        if (localStorage.getItem('exchange.theme') === 'light') {
+          document.documentElement.classList.remove('dark')
+        }
+      } catch {
+        // Если хранилище недоступно, оставляем тёмную тему.
+      }
+    </script>
   </head>
   <body>
     <div id="root"></div>

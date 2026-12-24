@@ -104,13 +104,14 @@ test('restores the session on reload and clears it on logout without exposing to
     expect(new Set(secrets).size).toBe(secrets.length)
     await page.getByRole('button', { name: 'Меню пользователя' }).click()
     await page.getByRole('menuitem', { name: 'Выйти' }).click()
-    await expect(page).toHaveURL('/login')
-    await page.goto('/trade')
+    await expect(page.getByText('Гость', { exact: true })).toBeVisible()
+    await expectTerminal(page)
+    await page.goto('/wallet')
     await expect(page).toHaveURL('/login')
     expect(messages.some((line) => secrets.some((secret) => line.includes(secret)))).toBe(false)
 })
 
-test('returns to login when the server rejects an expired refresh token', async ({ page }) => {
+test('keeps the public terminal open when the refresh token expires', async ({ page }) => {
     const { email, password } = await register(page)
     await submitLogin(page, password)
     await expectTerminal(page)
@@ -119,7 +120,8 @@ test('returns to login when the server rejects an expired refresh token', async 
     const refresh = page.waitForResponse('**/auth/refresh')
     await page.reload()
     expect((await refresh).status()).toBe(401)
-    await expect(page).toHaveURL('/login')
+    await expectTerminal(page)
+    await expect(page.getByText('Гость', { exact: true })).toBeVisible()
 })
 
 test('refreshes an expired access token and retries the protected request once', async ({
@@ -149,4 +151,86 @@ test('refreshes an expired access token and retries the protected request once',
         '/api/v1/auth/me 200',
         '/api/v1/accounts 200',
     ])
+})
+
+test('keeps the selected theme and opens settings and wallet from the user menu', async ({
+    page,
+}) => {
+    await page.goto('/login')
+    const background = () =>
+        page.locator('body').evaluate((body) => getComputedStyle(body).backgroundColor)
+    await expect(page.getByRole('button', { name: 'Включить светлую тему' })).toBeVisible()
+    const dark = await background()
+    await page.getByRole('button', { name: 'Включить светлую тему' }).press('Enter')
+    await expect(page.locator('html')).toHaveCSS('color-scheme', 'light')
+    expect(await background()).not.toBe(dark)
+
+    const { password } = await register(page)
+    await submitLogin(page, password)
+    await expectTerminal(page)
+    await expect(page.locator('html')).toHaveCSS('color-scheme', 'light')
+    await expect(page.getByRole('navigation').getByText('Кошелёк')).toHaveCount(0)
+
+    const menu = page.getByRole('button', { name: 'Меню пользователя' })
+    const brand = page.getByRole('link', { name: 'Биржа — главная' })
+    for (const width of [1920, 320]) {
+        await page.setViewportSize({ width, height: 800 })
+        expect(
+            await brand.evaluate((link) => link.getBoundingClientRect().left),
+        ).toBeLessThanOrEqual(16)
+        expect(
+            await menu.evaluate((button) => innerWidth - button.getBoundingClientRect().right),
+        ).toBeLessThanOrEqual(16)
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width)
+    }
+
+    await menu.click()
+    await page.getByRole('menuitem', { name: 'Настройки' }).click()
+    await expect(page).toHaveURL('/settings')
+    const themeSwitch = page.getByRole('switch', { name: 'Тёмная тема' })
+    await expect(themeSwitch).not.toBeChecked()
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await themeSwitch.evaluate((element) => {
+        element.style.zoom = '0.8'
+    })
+
+    for (const checked of [false, true]) {
+        if (checked) {
+            await themeSwitch.press('Space')
+        }
+
+        const track = await themeSwitch.boundingBox()
+        const thumb = await themeSwitch.locator('circle').boundingBox()
+        if (!track || !thumb) {
+            throw new Error('Переключатель темы не виден')
+        }
+
+        const top = thumb.y - track.y
+        const bottom = track.height - thumb.height - top
+        const left = thumb.x - track.x
+        const right = track.width - thumb.width - left
+        expect(top).toBeGreaterThanOrEqual(2)
+        expect(bottom).toBeCloseTo(top, 1)
+        expect(checked ? right : left).toBeCloseTo(top, 1)
+    }
+
+    await expect(page.getByRole('button', { name: 'Включить светлую тему' })).toBeVisible()
+    await page.reload()
+    await expect(themeSwitch).toBeChecked()
+
+    const name = page.getByLabel('Имя', { exact: true })
+    await expect(name).toHaveValue('Трейдер')
+    await expect(name).toBeDisabled()
+    for (const label of ['Текущий пароль', 'Новый пароль', 'Повторите новый пароль']) {
+        const field = page.getByLabel(label, { exact: true })
+        await expect(field).toHaveAttribute('type', 'password')
+        await expect(field).toBeDisabled()
+    }
+
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
+    expect(await background()).toBe(dark)
+
+    await menu.click()
+    await page.getByRole('menuitem', { name: 'Кошелёк' }).click()
+    await expect(page).toHaveURL('/wallet')
 })

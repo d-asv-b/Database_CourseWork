@@ -4,6 +4,7 @@ import { SessionBoundary } from '@/features/auth/session/SessionBoundary'
 import { AuthLayout } from '@/layouts/AuthLayout'
 import { MainLayout } from '@/layouts/MainLayout'
 import { ConnectionPage } from '@/pages/ConnectionPage'
+import { SettingsPage } from '@/pages/SettingsPage'
 import { SectionPage } from '@/pages/SectionPage'
 import { canAccessAdmin } from '@/features/auth/permissions'
 import { RequireAuth, RequireGuest, RequirePermission } from './guards'
@@ -14,15 +15,29 @@ const RegisterPage = lazy(() => import('@/pages/RegisterPage'))
 export function AppRoutes() {
     return (
         <Routes>
+            <Route index element={<Navigate to="/trade" replace />} />
+            <Route element={<SessionBoundary allowPending />}>
+                <Route element={<MainLayout />}>
+                    <Route
+                        path="trade"
+                        element={
+                            <SectionPage
+                                title="Торговый терминал"
+                                description="Здесь появятся график, стакан и управление ордерами."
+                            />
+                        }
+                    />
+                </Route>
+            </Route>
             <Route element={<SessionBoundary allowRestoreError />}>
                 <Route element={<MainLayout />}>
                     <Route path="server" element={<ConnectionPage />} />
                 </Route>
             </Route>
             <Route element={<SessionBoundary />}>
-                <Route element={<MainLayout />}>
-                    <Route element={<RequireAuth />}>
-                        <Route index element={<Navigate to="/trade" replace />} />
+                <Route element={<RequireAuth />}>
+                    <Route element={<MainLayout />}>
+                        <Route path="settings" element={<SettingsPage />} />
                         <Route element={<RequirePermission check={canAccessAdmin} />}>
                             <Route
                                 path="admin"
@@ -35,15 +50,6 @@ export function AppRoutes() {
                             />
                         </Route>
                         <Route
-                            path="trade"
-                            element={
-                                <SectionPage
-                                    title="Торговый терминал"
-                                    description="Здесь появятся график, стакан и управление ордерами."
-                                />
-                            }
-                        />
-                        <Route
                             path="wallet"
                             element={
                                 <SectionPage
@@ -53,6 +59,8 @@ export function AppRoutes() {
                             }
                         />
                     </Route>
+                </Route>
+                <Route element={<MainLayout />}>
                     <Route
                         path="403"
                         element={

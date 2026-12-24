@@ -53,15 +53,22 @@ afterEach(() => {
     vi.unstubAllGlobals()
 })
 
-it.each(['/', '/trade', '/wallet', '/admin'])(
-    'redirects a guest from %s to login',
-    async (path) => {
-        setup(path)
+it.each(['/', '/trade'])('opens the public terminal for a guest at %s', async (path) => {
+    const { user } = setup(path)
 
-        await screen.findByRole('heading', { name: 'Вход' })
-        expect(location.pathname).toBe('/login')
-    },
-)
+    await screen.findByRole('heading', { name: 'Торговый терминал' })
+    await user.click(await screen.findByRole('button', { name: 'Меню пользователя' }))
+    expect(location.pathname).toBe('/trade')
+    expect(screen.getByRole('menuitem', { name: 'Войти' }).getAttribute('href')).toBe('/login')
+    expect(screen.queryByRole('menuitem', { name: 'Кошелёк' })).toBeNull()
+})
+
+it.each(['/wallet', '/settings', '/admin'])('redirects a guest from %s to login', async (path) => {
+    setup(path)
+
+    await screen.findByRole('heading', { name: 'Вход' })
+    expect(location.pathname).toBe('/login')
+})
 
 it.each(['/', '/login', '/register'])(
     'redirects a signed-in user from %s to trade',
