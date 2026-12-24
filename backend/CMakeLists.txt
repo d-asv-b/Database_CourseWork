@@ -107,6 +107,8 @@ add_executable(exchange_backend
     src/api/api.cpp
     src/api/authentication.cpp
     src/api/authorization.cpp
+    src/api/market_data.cpp
+    src/db/market_data_repository.cpp
     src/api/catalog.cpp
     src/api/dto/catalog.cpp
     src/api/dto/echo.cpp
@@ -206,6 +208,8 @@ if(BUILD_TESTING)
         tests/integration/auth_http.cpp
         src/api/authentication.cpp
         src/api/authorization.cpp
+        src/api/market_data.cpp
+        src/db/market_data_repository.cpp
         src/api/catalog.cpp
         src/api/dto/catalog.cpp
         src/api/dto/login.cpp
