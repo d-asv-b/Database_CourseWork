@@ -246,9 +246,11 @@ namespace {
         {
             pqxx::work tx(schema.admin);
             tx.exec("INSERT INTO assets VALUES (1,'BTC','Bitcoin',8),(2,'USD','Dollar',2)");
-            tx.exec("INSERT INTO accounts(user_id,asset_id,account_type,balance) VALUES "
-                    "($1,1,'USER',1.25),($2,1,'USER',7),(NULL,1,'SYSTEM',20)",
-                    pqxx::params{traderId, adminId});
+            tx.exec(
+                "INSERT INTO accounts(user_id,asset_id,account_type,balance) VALUES "
+                "($1,1,'USER',1.25),($2,1,'USER',7),(NULL,1,'SYSTEM',20)",
+                pqxx::params{traderId, adminId}
+            );
             tx.commit();
         }
         auto get = [&](const std::string& access, const std::string& owner) {

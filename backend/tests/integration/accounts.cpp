@@ -51,8 +51,10 @@ TEST_CASE("Concurrent opening returns one user or system account", "[integration
     auto first = open();
     auto second = open();
     const auto deadline = std::chrono::steady_clock::now() + 5s;
-    while (lock.exec("SELECT count(*) FROM pg_locks WHERE relation='accounts'::regclass "
-                     "AND mode='RowExclusiveLock' AND NOT granted")
+    while (lock.exec(
+                   "SELECT count(*) FROM pg_locks WHERE relation='accounts'::regclass "
+                   "AND mode='RowExclusiveLock' AND NOT granted"
+           )
                .one_row()[0]
                .as<int>() < 2) {
         REQUIRE(std::chrono::steady_clock::now() < deadline);

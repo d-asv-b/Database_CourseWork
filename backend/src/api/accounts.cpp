@@ -50,24 +50,28 @@ namespace exchange::server {
                         const auto end = text.data() + text.size();
                         const auto [ptr, error] = std::from_chars(text.data(), end, id);
                         if (error != std::errc{} || ptr != end || id <= 0) {
-                            callback(http::error(
-                                request,
-                                drogon::k400BadRequest,
-                                "INVALID_USER_ID",
-                                "Expected a positive user_id."
-                            ));
+                            callback(
+                                http::error(
+                                    request,
+                                    drogon::k400BadRequest,
+                                    "INVALID_USER_ID",
+                                    "Expected a positive user_id."
+                                )
+                            );
                             return;
                         }
                         owner = types::UserId{id};
                     }
                     if (!auth.isOwner(owner) &&
                         !auth.hasPermission(identity::Permission::ReadAnyAccount)) {
-                        callback(http::error(
-                            request,
-                            drogon::k403Forbidden,
-                            "FORBIDDEN",
-                            "Access denied."
-                        ));
+                        callback(
+                            http::error(
+                                request,
+                                drogon::k403Forbidden,
+                                "FORBIDDEN",
+                                "Access denied."
+                            )
+                        );
                         return;
                     }
 
