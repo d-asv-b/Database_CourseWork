@@ -119,15 +119,12 @@ namespace exchange::oms {
                 work();
                 return;
             }
-            catch (const std::exception&) {
+            catch (...) {
                 spdlog::error(
                     "Placement failed market={} correlation_id={}",
                     market.value(),
                     metrics::correlationId()
                 );
-            }
-            catch (...) {
-                spdlog::error("Unknown placement exception on market {}", market.value());
             }
 
             finish(Status::CommitUnknown);
@@ -227,10 +224,11 @@ namespace exchange::oms {
 
                 void fail(const char* stage, Status status) {
                     spdlog::error(
-                        "Order {} failed during {} (database status {})",
+                        "Order {} failed during {} status={} correlation_id={}",
                         prepared.order.id.value(),
                         stage,
-                        static_cast<int>(status)
+                        metrics::statusName(status),
+                        metrics::correlationId()
                     );
                     finish(Status::CommitUnknown);
                 }

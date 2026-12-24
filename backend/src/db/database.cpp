@@ -41,7 +41,10 @@ namespace exchange::database {
                 done(status);
             }
             catch (...) {
-                spdlog::error("Database completion callback failed");
+                spdlog::error(
+                    "Database completion callback failed correlation_id={}",
+                    metrics::correlationId()
+                );
             }
         }
     }
@@ -162,6 +165,7 @@ namespace exchange::database {
             const auto wait = started - (job.deadline - _config.timeout);
             const auto status = run(lease, job);
             const auto elapsed = metrics::Clock::now() - started;
+            metrics::workerBusy(false);
             const auto outcome = metrics::outcome(status);
             metrics::observe(
                 metrics::Stage::DatabaseWait,
@@ -179,7 +183,6 @@ namespace exchange::database {
                 );
             }
             complete(job.done, status);
-            metrics::workerBusy(false);
         }
     }
 

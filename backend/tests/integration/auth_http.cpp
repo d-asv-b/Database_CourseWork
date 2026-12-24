@@ -1139,6 +1139,9 @@ namespace {
         const auto report = send(client, drogon::Get, metricsPath, {.access = admin.access});
         REQUIRE(report->statusCode() == drogon::k200OK);
         const auto& metricsData = jsonBody(report);
+        CHECK(metricsData["db_pool"]["capacity"].asUInt64() == 1);
+        CHECK(metricsData["db_pool"]["busy"].asUInt64() == 0);
+        CHECK(metricsData["db_pool"]["saturation"].asDouble() == 0.0);
         CHECK(metricsData["placement"]["total"]["success"].asUInt64() > 0);
         CHECK(metricsData["placement"]["total"]["rejected"].asUInt64() > 0);
         CHECK(metricsData["cancellation"]["total"]["rejected"].asUInt64() > 0);

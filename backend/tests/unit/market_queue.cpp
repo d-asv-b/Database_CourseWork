@@ -1,4 +1,5 @@
 #include "oms/market_queue.hpp"
+#include "app/metrics.hpp"
 
 #include <atomic>
 #include <barrier>
@@ -6,6 +7,7 @@
 #include <cstddef>
 #include <future>
 #include <memory>
+#include <string>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -18,6 +20,10 @@ using database::Status;
 using types::MarketId;
 
 namespace {
+    auto waitErrors() {
+        return metrics::snapshot()["market_queue"]["total"]["error"].asUInt64();
+    }
+
     struct Result {
             std::shared_ptr<std::promise<Status>> promise =
                 std::make_shared<std::promise<Status>>();
@@ -109,8 +115,10 @@ TEST_CASE("Uncertain commits pause only the affected market") {
     queue.submit(MarketId{2}, immediate, different.done());
     CHECK(different.get() == Status::OK);
     CHECK(blocked.future.wait_for(0ms) == std::future_status::timeout);
+    const auto beforePause = waitErrors();
     finish(Status::CommitUnknown);
     CHECK(first.get() == Status::CommitUnknown);
+    CHECK(waitErrors() == beforePause + 1);
     CHECK(blocked.get() == Status::Unavailable);
 
     Result rejected;
@@ -229,6 +237,7 @@ TEST_CASE("Shutdown rejects queued work and waits for the admitted command") {
     REQUIRE(starter.wait_for(3s) == std::future_status::ready);
     const auto finish = starter.get();
     queue.submit(market, [](database::Completion done) { done(Status::OK); }, queued.done());
+    const auto beforeStop = waitErrors();
     auto stopped = std::async(std::launch::async, [&queue] {
         queue.stop();
         queue.waitIdle();
@@ -239,6 +248,7 @@ TEST_CASE("Shutdown rejects queued work and waits for the admitted command") {
     CHECK(stillWaiting == std::future_status::timeout);
     REQUIRE(rejected == std::future_status::ready);
     CHECK(queued.get() == Status::Unavailable);
+    CHECK(waitErrors() == beforeStop + 1);
     CHECK(inflight.get() == Status::OK);
     stopped.get();
 }
@@ -301,4 +311,40 @@ TEST_CASE("Recovery failures before execution pause only the affected market") {
     queue.submit(other, succeed, unaffected.done());
     CHECK(after.get() == Status::Unavailable);
     CHECK(unaffected.get() == Status::OK);
+}
+
+TEST_CASE("Failed recovery counts every waiting command once with its own trace") {
+    oms::MarketQueue queue(3, 5s);
+    constexpr MarketId market{1};
+    std::promise<database::Completion> started;
+    auto starter = started.get_future();
+    Result recovery;
+    queue.submitRecovery(
+        market,
+        [&](auto, database::Completion finish) { started.set_value(std::move(finish)); },
+        recovery.done()
+    );
+    REQUIRE(starter.wait_for(3s) == std::future_status::ready);
+    auto finish = starter.get();
+    const auto before = waitErrors();
+    auto enqueue = [&](const std::string& id) {
+        metrics::Trace trace(id);
+        auto reply = std::make_shared<std::promise<std::string>>();
+        auto future = reply->get_future();
+        queue.submit(
+            market,
+            [](auto done) { done(Status::OK); },
+            [reply](Status status) {
+                reply->set_value(status == Status::Unavailable ? metrics::correlationId() : "");
+            }
+        );
+        return future;
+    };
+    auto first = enqueue("first");
+    auto second = enqueue("second");
+    finish(Status::Internal);
+    CHECK(recovery.get() == Status::Internal);
+    CHECK(first.get() == "first");
+    CHECK(second.get() == "second");
+    CHECK(waitErrors() == before + 2);
 }
