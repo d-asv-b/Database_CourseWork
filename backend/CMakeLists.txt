@@ -208,6 +208,7 @@ if(BUILD_TESTING)
     add_executable(order_repository_tests
         tests/integration/order_repository.cpp
         tests/integration/settlement.cpp
+        tests/integration/reconciliation.cpp
         src/app/config.cpp
     )
     target_link_libraries(order_repository_tests PRIVATE
