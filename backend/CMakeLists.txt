@@ -60,6 +60,8 @@ target_link_libraries(exchange_identity
 )
 
 add_executable(exchange_backend
+    src/api/accounts.cpp
+    src/db/account_repository.cpp
     src/main.cpp
 
     src/app/app.cpp
@@ -123,6 +125,9 @@ if(BUILD_TESTING)
     catch_discover_tests(order_repository_tests PROPERTIES LABELS integration TIMEOUT 30)
 
     add_executable(identity_tests
+        src/api/accounts.cpp
+        src/db/account_repository.cpp
+        tests/integration/accounts.cpp
         tests/unit/registration.cpp
         tests/unit/password_hasher.cpp
         tests/unit/auth.cpp
