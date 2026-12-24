@@ -1,5 +1,7 @@
 #include "database.hpp"
 
+#include "app/metrics.hpp"
+
 #include "db/connection.hpp"
 #include "db/writer_lease.hpp"
 
@@ -70,6 +72,7 @@ namespace exchange::database {
                 _workers.emplace_back(&Database::serve, this, openConnection(_config));
             }
 
+            metrics::poolCapacity(_size, true);
             _running = true;
         }
         catch (...) {
@@ -81,8 +84,10 @@ namespace exchange::database {
     }
 
     void Database::disconnect() {
+        bool connected;
         {
             std::lock_guard lock(_mutex);
+            connected = _running;
             _running = false;
         }
 
@@ -90,6 +95,9 @@ namespace exchange::database {
 
         // Ждём, пока рабочие потоки обработают принятые задачи и завершатся.
         _workers.clear();
+        if (connected) {
+            metrics::poolCapacity(_size, false);
+        }
     }
 
     void Database::submit(Work work, Completion done) {
@@ -101,11 +109,10 @@ namespace exchange::database {
             const bool available = _running && (!_writer || _writer->active());
             if (available && _queue.size() < _config.queue_size) {
                 _queue.push_back(
-                    {
-                        std::move(work),
-                        std::move(done),
-                        std::chrono::steady_clock::now() + _config.timeout
-                    }
+                    {std::move(work),
+                     std::move(done),
+                     std::chrono::steady_clock::now() + _config.timeout,
+                     metrics::correlationId()}
                 );
 
                 _wake.notify_one();
@@ -116,6 +123,16 @@ namespace exchange::database {
             rejection = available ? Status::Overloaded : Status::Unavailable;
         }
 
+        metrics::observe(
+            metrics::Stage::DatabaseWait,
+            metrics::Clock::duration::zero(),
+            metrics::outcome(rejection)
+        );
+        spdlog::warn(
+            "db_submission status={} correlation_id={}",
+            metrics::statusName(rejection),
+            metrics::correlationId()
+        );
         complete(done, rejection);
     }
 
@@ -139,7 +156,30 @@ namespace exchange::database {
 
             lock.unlock();
 
-            complete(job.done, run(lease, job));
+            metrics::Trace trace(std::move(job.correlation));
+            metrics::workerBusy(true);
+            const auto started = metrics::Clock::now();
+            const auto wait = started - (job.deadline - _config.timeout);
+            const auto status = run(lease, job);
+            const auto elapsed = metrics::Clock::now() - started;
+            const auto outcome = metrics::outcome(status);
+            metrics::observe(
+                metrics::Stage::DatabaseWait,
+                wait,
+                started >= job.deadline ? metrics::Outcome::Error : metrics::Outcome::Success
+            );
+            metrics::observe(metrics::Stage::Transaction, elapsed, outcome);
+            if (status != Status::OK) {
+                spdlog::error(
+                    "transaction status={} wait_ms={:.3f} duration_ms={:.3f} correlation_id={}",
+                    metrics::statusName(status),
+                    std::chrono::duration<double, std::milli>(wait).count(),
+                    std::chrono::duration<double, std::milli>(elapsed).count(),
+                    metrics::correlationId()
+                );
+            }
+            complete(job.done, status);
+            metrics::workerBusy(false);
         }
     }
 
@@ -176,12 +216,7 @@ namespace exchange::database {
         catch (const pqxx::failure& e) {
             return classify(e.sqlstate());
         }
-        catch (const std::exception& e) {
-            spdlog::error("Database operation failed: {}", e.what());
-            return Status::Internal;
-        }
         catch (...) {
-            spdlog::error("Unknown database operation error");
             return Status::Internal;
         }
     }

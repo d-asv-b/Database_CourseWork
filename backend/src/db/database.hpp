@@ -3,17 +3,18 @@
 #include "../app/config.hpp"
 #include "status.hpp"
 
-#include <deque>
-#include <mutex>
-#include <memory>
-#include <thread>
-#include <vector>
-#include <functional>
 #include <condition_variable>
+#include <deque>
 #include <expected>
+#include <functional>
+#include <memory>
+#include <mutex>
 #include <optional>
+#include <string>
+#include <thread>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 #include <pqxx/pqxx>
 
@@ -46,6 +47,7 @@ namespace exchange::database {
                 Work work;
                 Completion done;
                 std::chrono::steady_clock::time_point deadline;
+                std::string correlation;
             };
 
             app::DatabaseConfig _config;

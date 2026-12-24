@@ -1,5 +1,7 @@
 #include "settlement.hpp"
 
+#include "app/metrics.hpp"
+
 #include "db/account_repository.hpp"
 #include "db/database.hpp"
 #include "db/domain_sql.hpp"
@@ -232,6 +234,12 @@ namespace exchange::oms {
         matching::Fill fill,
         std::function<void(Result)> done
     ) {
+        done = [started = metrics::Clock::now(), callback = std::move(done)](Result result) {
+            const auto outcome =
+                result ? metrics::Outcome::Success : metrics::outcome(result.error());
+            metrics::observe(metrics::Stage::Settlement, metrics::Clock::now() - started, outcome);
+            callback(std::move(result));
+        };
         db.query(
             [market, fill](database::Transaction& tx) { return settle(tx, market, fill); },
             [&db, market, fill, done = std::move(done)](Result result) mutable {

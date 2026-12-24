@@ -1,5 +1,7 @@
 #include "recovery.hpp"
 
+#include "app/metrics.hpp"
+
 #include "db/database.hpp"
 #include "db/domain_sql.hpp"
 #include "db/status.hpp"
@@ -71,6 +73,9 @@ namespace exchange::oms {
         using MarketList = std::vector<types::MarketId>;
         using ScanResult = std::expected<MarketList, Status>;
 
+        metrics::Trace trace("startup-recovery");
+        const auto started = metrics::Clock::now();
+        spdlog::info("recovery started correlation_id={}", metrics::correlationId());
         auto scanned = std::make_shared<std::promise<ScanResult>>();
         auto scope = scanned->get_future();
         db.query(
@@ -100,23 +105,37 @@ namespace exchange::oms {
 
         auto markets = scope.get();
         if (!markets) {
+            metrics::observe(
+                metrics::Stage::Recovery,
+                metrics::Clock::now() - started,
+                metrics::Outcome::Error
+            );
+            spdlog::error(
+                "recovery scan failed status={} correlation_id={}",
+                metrics::statusName(markets.error()),
+                metrics::correlationId()
+            );
             throw std::runtime_error("Cannot verify accounts and enumerate markets for recovery");
         }
 
         // Последовательная сверка при старте не переполняет очередь при большом числе рынков.
         for (const auto market : *markets) {
+            const auto marketStarted = metrics::Clock::now();
             auto done = std::make_shared<std::promise<Status>>();
             auto recovered = done->get_future();
             recoverMarket(db, queue, market, [done](Status status) { done->set_value(status); });
             const auto status = recovered.get();
             queue.waitIdle();
-            if (status != Status::OK) {
-                spdlog::error(
-                    "Market {} remains paused after recovery (status {})",
-                    market.value(),
-                    static_cast<int>(status)
-                );
-            }
+            const auto elapsed = metrics::Clock::now() - marketStarted;
+            metrics::observe(metrics::Stage::Recovery, elapsed, metrics::outcome(status));
+            spdlog::log(
+                status == Status::OK ? spdlog::level::info : spdlog::level::err,
+                "recovery market={} status={} duration_ms={:.3f} correlation_id={}",
+                market.value(),
+                metrics::statusName(status),
+                std::chrono::duration<double, std::milli>(elapsed).count(),
+                metrics::correlationId()
+            );
         }
     }
 }

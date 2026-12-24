@@ -1,5 +1,7 @@
 #include "password_hasher.hpp"
 
+#include "app/metrics.hpp"
+
 #include <array>
 #include <memory>
 #include <stdexcept>
@@ -69,10 +71,12 @@ namespace exchange::identity {
 
         auto slot =
             std::shared_ptr<QueueSlots>(&_slots, [](QueueSlots* slots) { slots->release(); });
-        _worker.runTaskInQueue([slot = std::move(slot),
+        _worker.runTaskInQueue([id = metrics::correlationId(),
+                                slot = std::move(slot),
                                 password = std::make_shared<Password>(std::move(password)),
                                 operation = std::move(operation),
                                 done = std::move(done)]() mutable {
+            metrics::Trace trace(id);
             auto result = operation(password->view());
             password->clear();
             slot.reset();

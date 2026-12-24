@@ -1,5 +1,7 @@
 #include "cancellation.hpp"
 
+#include "app/metrics.hpp"
+
 #include "db/database.hpp"
 #include "db/ledger_repository.hpp"
 #include "db/order_repository.hpp"
@@ -29,6 +31,22 @@ namespace exchange::oms {
         std::function<void(std::expected<Cancellation, Status>)> done
     ) {
         // До очереди определяем только маршрут. Состояние и владельца проверяем под блокировкой.
+        done = [started = metrics::Clock::now(),
+                callback = std::move(done)](std::expected<Cancellation, Status> result) {
+            auto outcome = metrics::Outcome::Success;
+            if (!result) {
+                outcome = metrics::outcome(result.error());
+            }
+            else if (!*result) {
+                outcome = metrics::Outcome::Rejected;
+            }
+            metrics::observe(
+                metrics::Stage::Cancellation,
+                metrics::Clock::now() - started,
+                outcome
+            );
+            callback(std::move(result));
+        };
         db.query(
             [id](Transaction& tx) { return OrderRepository{}.find(tx, id); },
             [&db, &queue, id, owner, done = std::move(done)](auto found) mutable {

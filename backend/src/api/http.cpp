@@ -1,5 +1,7 @@
 #include "api/http.hpp"
 
+#include "app/metrics.hpp"
+
 #include <drogon/HttpAppFramework.h>
 #include <drogon/HttpMiddleware.h>
 #include <drogon/utils/Utilities.h>
@@ -120,6 +122,10 @@ namespace exchange::server::http {
         }
     }
 
+    const std::string& correlationId(const drogon::HttpRequestPtr& request) {
+        return context(request).id;
+    }
+
     void configure(const app::ServerConfig& config) {
         drogon::app()
             .registerMiddleware(std::make_shared<drogon::HttpOptionsMiddleware>())
@@ -176,6 +182,14 @@ namespace exchange::server::http {
                 );
                 const auto route = request->matchedPathPattern();
                 const auto status = static_cast<int>(response->statusCode());
+                auto outcome = metrics::Outcome::Success;
+                if (status >= 500) {
+                    outcome = metrics::Outcome::Error;
+                }
+                else if (status >= 400) {
+                    outcome = metrics::Outcome::Rejected;
+                }
+                metrics::observe(metrics::Stage::Http, Clock::now() - info.started, outcome);
                 spdlog::log(status >= 500 ? spdlog::level::err : spdlog::level::info,
                             "http method={} route={} status={} duration_ms={} correlation_id={}",
                             request->methodString(), route.empty() ? "<unmatched>" : route,
@@ -186,7 +200,10 @@ namespace exchange::server::http {
     void register_route(const std::string& path, drogon::HttpMethod method, Handler handler) {
         drogon::app().registerHandler(
             path,
-            std::move(handler),
+            [handler = std::move(handler)](const drogon::HttpRequestPtr& req, Callback&& reply) {
+                metrics::Trace trace(correlationId(req));
+                handler(req, std::move(reply));
+            },
             {method, drogon::Options, drogon::HttpOptionsMiddleware::classTypeName()}
         );
     }

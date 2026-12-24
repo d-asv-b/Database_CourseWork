@@ -1260,6 +1260,39 @@ paths:
         '500': {$ref: '#/components/responses/DatabaseError'}
         '503': {$ref: '#/components/responses/DatabaseError'}
         '504': {$ref: '#/components/responses/DatabaseError'}
+  /metrics:
+    get:
+      summary: Метрики текущего процесса для ADMIN
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Счётчики с запуска, скорости за 60 секунд и задержки в миллисекундах
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  http: {$ref: '#/components/schemas/StageMetrics'}
+                  db_queue: {$ref: '#/components/schemas/StageMetrics'}
+                  transaction: {$ref: '#/components/schemas/StageMetrics'}
+                  market_queue: {$ref: '#/components/schemas/StageMetrics'}
+                  matching: {$ref: '#/components/schemas/StageMetrics'}
+                  settlement: {$ref: '#/components/schemas/StageMetrics'}
+                  placement: {$ref: '#/components/schemas/StageMetrics'}
+                  cancellation: {$ref: '#/components/schemas/StageMetrics'}
+                  recovery: {$ref: '#/components/schemas/StageMetrics'}
+                  db_pool:
+                    type: object
+                    properties:
+                      capacity: {type: integer}
+                      busy: {type: integer}
+                      saturation: {type: number}
+                      saturated_total: {type: integer}
+        '401': {description: Требуется действующий access-токен}
+        '403': {description: Требуется роль ADMIN}
+        '503': {$ref: '#/components/responses/DatabaseError'}
+        '504': {$ref: '#/components/responses/DatabaseError'}
 components:
   securitySchemes:
     bearerAuth:
@@ -1270,6 +1303,25 @@ components:
       in: cookie
       name: refresh_token
   schemas:
+    StageMetrics:
+      type: object
+      properties:
+        p50_ms: {type: number, nullable: true}
+        p95_ms: {type: number, nullable: true}
+        p99_ms: {type: number, nullable: true}
+        error_rate: {type: number, minimum: 0, maximum: 1}
+        total:
+          type: object
+          properties:
+            success: {type: integer}
+            rejected: {type: integer}
+            error: {type: integer}
+        per_second:
+          type: object
+          properties:
+            success: {type: number}
+            rejected: {type: number}
+            error: {type: number}
     Order:
       type: object
       required: [id, market_id, side, order_type, status, quantity, filled_quantity,

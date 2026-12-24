@@ -1,5 +1,7 @@
 #include "placement.hpp"
 
+#include "app/metrics.hpp"
+
 #include "db/database.hpp"
 #include "db/order_repository.hpp"
 #include "db/reservation_repository.hpp"
@@ -117,8 +119,12 @@ namespace exchange::oms {
                 work();
                 return;
             }
-            catch (const std::exception& error) {
-                spdlog::error("Placement failed on market {}: {}", market.value(), error.what());
+            catch (const std::exception&) {
+                spdlog::error(
+                    "Placement failed market={} correlation_id={}",
+                    market.value(),
+                    metrics::correlationId()
+                );
             }
             catch (...) {
                 spdlog::error("Unknown placement exception on market {}", market.value());
@@ -255,11 +261,13 @@ namespace exchange::oms {
                         return;
                     }
 
+                    const auto started = metrics::Clock::now();
                     const auto decision =
                         order.type == OrderType::Limit
                             ? book->value().planLimit(restingOrder(order))
                             : book->value().planMarket(marketOrder(), prepared.rules);
 
+                    metrics::observe(metrics::Stage::Matching, metrics::Clock::now() - started);
                     if (const auto* fill = std::get_if<matching::Fill>(&decision)) {
                         settle(*fill);
                         return;
@@ -409,7 +417,16 @@ namespace exchange::oms {
                     }
                 );
             },
-            [result, done = std::move(done)](Status status) {
+            [result, started = metrics::Clock::now(), done = std::move(done)](Status status) {
+                auto outcome = metrics::outcome(status);
+                if (status == Status::OK && !result->value()) {
+                    outcome = metrics::Outcome::Rejected;
+                }
+                metrics::observe(
+                    metrics::Stage::Placement,
+                    metrics::Clock::now() - started,
+                    outcome
+                );
                 if (status == Status::OK) {
                     done(std::move(result->value()));
                 }

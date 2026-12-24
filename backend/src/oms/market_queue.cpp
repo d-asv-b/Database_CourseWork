@@ -1,5 +1,7 @@
 #include "market_queue.hpp"
 
+#include "app/metrics.hpp"
+
 #include <atomic>
 #include <condition_variable>
 #include <deque>
@@ -21,6 +23,7 @@ namespace exchange::oms {
                 MarketQueue::Start start;
                 Completion done;
                 Clock::time_point deadline;
+                std::string correlation;
         };
 
         void notify(const Completion& done, Status status) {
@@ -67,7 +70,12 @@ namespace exchange::oms {
 
                 auto& lane = markets[market];
                 const bool firstWaiting = lane.waiting.empty();
-                lane.waiting.push_back({std::move(start), std::move(done), Clock::now() + timeout});
+                lane.waiting.push_back(
+                    {std::move(start),
+                     std::move(done),
+                     Clock::now() + timeout,
+                     metrics::correlationId()}
+                );
                 ++outstanding;
 
                 if (firstWaiting) {
@@ -178,6 +186,12 @@ namespace exchange::oms {
                         state->idle.notify_all();
                         lock.unlock();
 
+                        metrics::Trace trace(expired.correlation);
+                        metrics::observe(
+                            metrics::Stage::MarketWait,
+                            Clock::now() - (expired.deadline - state->timeout),
+                            metrics::Outcome::Error
+                        );
                         notify(expired.done, Status::Timeout);
                         continue;
                     }
@@ -201,6 +215,14 @@ namespace exchange::oms {
                     lane.running = true;
                     lock.unlock();
 
+                    metrics::Trace trace(job.correlation);
+                    const auto started = Clock::now();
+                    const bool expired = started >= job.deadline;
+                    metrics::observe(
+                        metrics::Stage::MarketWait,
+                        started - (job.deadline - state->timeout),
+                        expired ? metrics::Outcome::Error : metrics::Outcome::Success
+                    );
                     auto completed = std::make_shared<std::atomic_flag>();
                     const auto finish =
                         [state, market, completed, done = std::move(job.done)](Status status) {
@@ -210,7 +232,7 @@ namespace exchange::oms {
                             }
                         };
 
-                    if (Clock::now() >= job.deadline) {
+                    if (expired) {
                         finish(Status::Timeout);
                         continue;
                     }
@@ -218,8 +240,11 @@ namespace exchange::oms {
                     try {
                         job.start(finish);
                     }
-                    catch (const std::exception& error) {
-                        spdlog::error("Market {} command failed: {}", market.value(), error.what());
+                    catch (const std::exception&) {
+                        spdlog::error(
+                            "Market command failed correlation_id={}",
+                            metrics::correlationId()
+                        );
                         finish(Status::CommitUnknown);
                     }
                     catch (...) {
@@ -245,8 +270,17 @@ namespace exchange::oms {
     }
 
     void MarketQueue::submit(MarketId market, Start start, Completion done) {
+        done = [id = metrics::correlationId(), callback = std::move(done)](Status status) {
+            metrics::Trace trace(id);
+            callback(status);
+        };
         const auto status = _state->enqueue(market, start, done);
         if (status != Status::OK) {
+            metrics::observe(
+                metrics::Stage::MarketWait,
+                Clock::duration::zero(),
+                metrics::outcome(status)
+            );
             notify(done, status);
         }
     }

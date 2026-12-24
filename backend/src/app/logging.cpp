@@ -14,7 +14,8 @@ namespace exchange::app {
 
         logger->set_level(config.level);
         logger->set_pattern(
-            "[%Y-%m-%d %H:%M:%S.%e] [%^%l%$] [thread %t] %v"
+            "[%Y-%m-%dT%H:%M:%S.%eZ] [%^%l%$] [thread %t] %v",
+            spdlog::pattern_time_type::utc
         );
 
         spdlog::set_default_logger(logger);
@@ -25,7 +26,7 @@ namespace exchange::app {
             );
         }
 
-        trantor::Logger::setLogLevel(trantor::Logger::kTrace);
+        trantor::Logger::setLogLevel(trantor::Logger::kWarn);
         trantor::Logger::enableSpdLog(logger);
     }
 }
