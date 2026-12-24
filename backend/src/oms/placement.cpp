@@ -46,7 +46,7 @@ namespace exchange::oms {
         };
 
         struct PendingOrder {};
-        using Preparation = std::variant<PreparedOrder, PlacementError, PendingOrder>;
+        using Preparation = std::variant<PreparedOrder, Order, PlacementError, PendingOrder>;
         using PreparedResult = std::expected<Preparation, Status>;
 
         matching::OrderBook loadResting(Transaction& tx, MarketId market) {
@@ -83,6 +83,15 @@ namespace exchange::oms {
         }
 
         Preparation prepare(Transaction& tx, const PlaceOrder& command, bool loadBook) {
+            if (command.requestKey) {
+                auto previous = OrderRepository::lockRequest(tx, command);
+                if (previous) {
+                    if (!previous->matches) {
+                        return PlacementError::RequestConflict;
+                    }
+                    return std::move(previous->order);
+                }
+            }
             auto accepted = AdmissionService::acceptForPlacement(tx, command);
             if (!accepted) {
                 switch (accepted.error()) {
@@ -321,6 +330,12 @@ namespace exchange::oms {
 
             if (const auto* error = std::get_if<PlacementError>(&*prepared)) {
                 result->emplace(std::unexpected(*error));
+                finish(Status::OK);
+                return;
+            }
+
+            if (auto* replay = std::get_if<Order>(&*prepared)) {
+                result->emplace(std::move(*replay));
                 finish(Status::OK);
                 return;
             }

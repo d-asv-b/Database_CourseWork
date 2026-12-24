@@ -60,6 +60,15 @@ namespace exchange::database {
             oms::Order insertAccepted(Transaction& tx, const oms::PlaceOrder& command) const;
 
         public:
+            struct PreviousRequest {
+                    oms::Order order;
+                    bool matches;
+            };
+            static std::optional<PreviousRequest> lockRequest(
+                Transaction& tx,
+                const oms::PlaceOrder& command
+            );
+
             [[nodiscard]]
             OrderMarket lockMarket(Transaction& tx, types::MarketId id) const;
 

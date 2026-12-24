@@ -15,6 +15,7 @@ namespace exchange::oms {
 
     enum class PlacementError {
         MarketNotFound,
+        RequestConflict,
         InvalidOrder,
         InsufficientFunds
     };

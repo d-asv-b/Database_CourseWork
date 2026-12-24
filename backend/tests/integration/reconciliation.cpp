@@ -1,8 +1,10 @@
 #include "order_fixture.hpp"
 
+#include "oms/admission.hpp"
 #include "oms/cancellation.hpp"
 #include "oms/market_queue.hpp"
 #include "oms/placement.hpp"
+#include "oms/recovery.hpp"
 #include "transfers/transfer_service.hpp"
 
 #include <chrono>
@@ -18,6 +20,7 @@
 #include <utility>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <pqxx/pqxx>
 
 namespace {
@@ -512,5 +515,68 @@ TEST_CASE(
     CHECK(buy->value().progress.status == OrderStatus::Filled);
     CHECK(bid->value().progress.status == OrderStatus::Open);
 
+    CHECK(violations(fixture).empty());
+}
+
+TEST_CASE(
+    "Order keys survive lost admission replies and concurrent retries",
+    "[postgres][reconciliation]"
+) {
+    Fixture fixture;
+    initialize(fixture);
+    auto command = limit();
+    command.requestKey = "same-order";
+    std::optional<OrderId> committed;
+    const bool lostReply = GENERATE(false, true);
+    if (lostReply) {
+        committed = fixture.run([&](Transaction& tx) {
+            return oms::AdmissionService::acceptForPlacement(tx, command).value().order.id;
+        });
+    }
+    database::Database db(fixture.scopedConfig(), 2);
+    db.connect();
+    oms::MarketQueue queue(4, 5s);
+    if (committed) {
+        oms::recoverMarkets(db, queue);
+    }
+
+    auto first = place(db, queue, command);
+    auto second = place(db, queue, command);
+    const auto original = first.get();
+    const auto replay = second.get();
+    REQUIRE(original);
+    REQUIRE(*original);
+    REQUIRE(replay);
+    REQUIRE(*replay);
+    CHECK(original->value().id == replay->value().id);
+    CHECK_FALSE(replay->value().progress.matchingPending);
+    if (committed) {
+        CHECK(original->value().id == *committed);
+    }
+
+    const auto executed = place(db, queue, marketBuy()).get();
+    REQUIRE(executed);
+    REQUIRE(*executed);
+    const auto filled = place(db, queue, command).get();
+    REQUIRE(filled);
+    REQUIRE(*filled);
+    CHECK(filled->value().id == original->value().id);
+    CHECK(filled->value().progress.status == OrderStatus::Filled);
+
+    command.marketId = inactiveMarket;
+    const auto conflict = place(db, queue, command).get();
+    REQUIRE(conflict);
+    REQUIRE_FALSE(*conflict);
+    CHECK(conflict->error() == oms::PlacementError::RequestConflict);
+    queue.waitIdle();
+    const bool unique = fixture.run([](Transaction& tx) {
+        constexpr auto counts = R"sql(
+            SELECT (SELECT COUNT(*) FROM orders) = 2
+               AND (SELECT COUNT(*) FROM reservations) = 2
+               AND (SELECT COUNT(*) FROM trades) = 1
+        )sql";
+        return tx.exec(counts).one_row()[0].as<bool>();
+    });
+    CHECK(unique);
     CHECK(violations(fixture).empty());
 }

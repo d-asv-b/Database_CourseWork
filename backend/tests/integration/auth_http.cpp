@@ -625,12 +625,30 @@ namespace {
 
         const auto empty = post(
             buyer.access,
-            R"({"market_id":"900","side":"BUY","order_type":"MARKET","quantity":"0.02","max_quote_amount":"2"})",
+            R"({"market_id":"900","side":"BUY","order_type":"MARKET","quantity":"0.02","max_quote_amount":"2","request_key":"ioc-1"})",
             k201Created
         );
         CHECK(empty["status"].asString() == "CANCELED");
         CHECK_FALSE(empty["matching_pending"].asBool());
 
+        const auto replay = post(
+            buyer.access,
+            R"({"market_id":"900","side":"BUY","order_type":"MARKET","quantity":"0.020","max_quote_amount":"2.00","request_key":"ioc-1"})",
+            k201Created
+        );
+        CHECK(replay["id"] == empty["id"]);
+        CHECK(replay["status"].asString() == "CANCELED");
+        const auto conflict = post(
+            buyer.access,
+            R"({"market_id":"900","side":"BUY","order_type":"MARKET","quantity":"0.02","max_quote_amount":"3","request_key":"ioc-1"})",
+            k409Conflict
+        );
+        CHECK(conflict["code"].asString() == "ORDER_REQUEST_CONFLICT");
+        post(
+            buyer.access,
+            R"({"market_id":"900","side":"BUY","order_type":"MARKET","quantity":"0.02","max_quote_amount":"2","request_key":""})",
+            k400BadRequest
+        );
         const auto rejected = post(
             buyer.access,
             R"({"market_id":"900","side":"BUY","order_type":"LIMIT","quantity":"0.5","price":"100"})",
@@ -640,7 +658,7 @@ namespace {
 
         const auto ask = post(
             seller.access,
-            R"({"market_id":"900","side":"SELL","order_type":"LIMIT","quantity":"0.02","price":"100"})",
+            R"({"market_id":"900","side":"SELL","order_type":"LIMIT","quantity":"0.02","price":"100","request_key":"ioc-1"})",
             k201Created
         );
         CHECK(ask["status"].asString() == "OPEN");
