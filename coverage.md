@@ -1,4 +1,4 @@
-## Покрытие строк backend — 83.4% (2428 из 2913)
+## Покрытие строк backend — 83.8% (2519 из 3006)
 
 | Файл в `backend/src` | Покрыто строк | Покрытие |
 |---|---:|---:|
@@ -29,14 +29,14 @@
 | `conversion/utf8.hpp` | 28/36 | 77.8% |
 | `db/account_repository.cpp` | 26/30 | 86.7% |
 | `db/catalog_repository.cpp` | 87/90 | 96.7% |
-| `db/database.cpp` | 92/128 | 71.9% |
+| `db/database.cpp` | 96/128 | 75.0% |
 | `db/database.hpp` | 13/13 | 100.0% |
 | `db/demo_repository.cpp` | 0/15 | 0.0% |
 | `db/domain_sql.hpp` | 16/16 | 100.0% |
 | `db/identity_repository.cpp` | 43/43 | 100.0% |
 | `db/ledger_repository.cpp` | 95/102 | 93.1% |
-| `db/order_repository.cpp` | 147/155 | 94.8% |
-| `db/reservation_repository.cpp` | 51/52 | 98.1% |
+| `db/order_repository.cpp` | 151/158 | 95.6% |
+| `db/reservation_repository.cpp` | 53/54 | 98.1% |
 | `db/session_repository.cpp` | 71/74 | 95.9% |
 | `domain/arithmetic.cpp` | 81/81 | 100.0% |
 | `domain/decimal.cpp` | 99/99 | 100.0% |
@@ -60,3 +60,4 @@
 | `matching/order_book.hpp` | 6/6 | 100.0% |
 | `oms/admission.cpp` | 19/19 | 100.0% |
 | `oms/order.cpp` | 59/59 | 100.0% |
+| `oms/settlement.cpp` | 81/88 | 92.0% |
