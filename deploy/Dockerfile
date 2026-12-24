@@ -34,6 +34,7 @@ ENTRYPOINT ["bash", "start.sh"]
 
 FROM node:24-bookworm-slim AS ui
 WORKDIR /ui
+COPY docs/openapi.yaml /docs/openapi.yaml
 COPY frontend/package*.json ./
 RUN npm ci
 COPY frontend/ ./

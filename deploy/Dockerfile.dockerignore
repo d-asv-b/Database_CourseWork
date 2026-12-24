@@ -9,6 +9,7 @@
 !deploy/*.sh
 !deploy/*.sql
 !deploy/Caddyfile
+!docs/openapi.yaml
 !frontend/**
 frontend/node_modules
 frontend/dist
