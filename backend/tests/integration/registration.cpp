@@ -2,6 +2,7 @@
 #include "api/http.hpp"
 #include "db/database.hpp"
 #include "identity/registration_service.hpp"
+#include "test_database.hpp"
 
 #include <array>
 #include <chrono>
@@ -120,6 +121,7 @@ TEST_CASE(
     "Registration normalizes email and stores a verified hash and TRADER role",
     "[integration][postgres]"
 ) {
+    exchange::tests::requireTestDatabase();
     const auto config = app::Config::load().database;
     RegistrationSchema schema(config);
     database::Database db(config, 1);
@@ -171,6 +173,7 @@ TEST_CASE(
     "Concurrent registrations of the same email create one trader",
     "[integration][postgres]"
 ) {
+    exchange::tests::requireTestDatabase();
     auto config = app::Config::load().database;
     config.timeout = 10s;
     RegistrationSchema schema(config);
@@ -224,6 +227,7 @@ TEST_CASE(
     "Registration holds its capacity while the database transaction waits",
     "[integration][postgres]"
 ) {
+    exchange::tests::requireTestDatabase();
     auto config = app::Config::load().database;
     config.timeout = 10s;
     RegistrationSchema schema(config);
@@ -263,6 +267,7 @@ TEST_CASE(
     "Registration HTTP endpoint validates, registers and throttles requests",
     "[integration][postgres]"
 ) {
+    exchange::tests::requireTestDatabase();
     const auto config = app::Config::load().database;
     RegistrationSchema schema(config);
     database::Database db(config, 1);

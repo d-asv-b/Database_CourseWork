@@ -1,23 +1,19 @@
 #include "db/domain_sql.hpp"
+#include "test_database.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <pqxx/connection>
 #include <pqxx/transaction>
 
 #include <chrono>
-#include <cstdlib>
 #include <optional>
 
 namespace {
     using namespace exchange::types;
 
     TEST_CASE("PostgreSQL roundtrip through params and field::as", "[integration]") {
-        const char* connectionString = std::getenv("EXCHANGE_TEST_DATABASE_URL");
-        if (!connectionString || !*connectionString) {
-            SKIP("Set EXCHANGE_TEST_DATABASE_URL to run the PostgreSQL test");
-        }
-
-        pqxx::connection connection{connectionString};
+        exchange::tests::requireTestDatabase();
+        pqxx::connection connection{"connect_timeout=5"};
         pqxx::work transaction{connection};
         transaction.exec("SET LOCAL DateStyle TO ISO");
         transaction.exec("SET LOCAL TIME ZONE 'Asia/Kathmandu'");

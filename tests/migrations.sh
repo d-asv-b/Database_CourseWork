@@ -8,6 +8,16 @@ db="migration_test_$$"
 createdb "$db"
 trap 'dropdb "$db"; rm -rf "$tmp"' EXIT
 export PGDATABASE="$db"
+# Проверяем прямой запуск psql без внешнего ON_ERROR_STOP в отдельной пустой БД.
+for script in seed replay; do
+    if EXCHANGE_TEST_DB=exchange_test_1_2_3 psql -X -f "$tests_dir/$script.sql" > "$tmp/log" 2>&1 ||
+        ! grep -Fq 'Run tests/with_database.sh first' "$tmp/log" ||
+        grep -Eq '^(BEGIN|CREATE FUNCTION)' "$tmp/log"; then
+        cat "$tmp/log" >&2
+        exit 1
+    fi
+done
+
 cp -R database "$tmp/"
 cd "$tmp/database"
 
