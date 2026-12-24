@@ -106,6 +106,8 @@ target_link_libraries(exchange_identity
 )
 
 add_executable(exchange_backend
+    src/api/analytics.cpp
+    src/db/analytics.cpp
     src/api/accounts.cpp
     src/api/orders.cpp
     src/main.cpp
@@ -220,6 +222,8 @@ if(BUILD_TESTING)
     catch_discover_tests(order_repository_tests PROPERTIES LABELS integration TIMEOUT 30)
 
     add_executable(identity_tests
+        src/api/analytics.cpp
+        src/db/analytics.cpp
         src/api/accounts.cpp
         src/api/orders.cpp
         tests/integration/accounts.cpp

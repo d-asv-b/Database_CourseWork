@@ -2,6 +2,7 @@
 #include "test_database.hpp"
 
 #include "api/accounts.hpp"
+#include "api/analytics.hpp"
 #include "api/authentication.hpp"
 #include "api/authorization.hpp"
 #include "api/catalog.hpp"
@@ -948,6 +949,74 @@ namespace {
         read("interval=1d", k400BadRequest);
     }
 
+    void verifyAnalytics(
+        const drogon::HttpClientPtr& client,
+        test::IdentitySchema& schema,
+        const IssuedTokens& trader,
+        const IssuedTokens& admin
+    ) {
+        using namespace drogon;
+        const std::string root = "/api/v1/admin/analytics/";
+        const std::string range = "?interval=1m&from=2025-01-01T00:00:00Z&to=2025-01-01T00:03:00Z";
+        CHECK(send(client, Get, root + "book")->statusCode() == k401Unauthorized);
+        CHECK(
+            send(client, Get, root + "book", {.access = trader.access})->statusCode() ==
+            k403Forbidden
+        );
+        const auto read = [&](const std::string& path, HttpStatusCode expected = k200OK) {
+            const auto response = send(client, Get, root + path, {.access = admin.access});
+            REQUIRE(response->statusCode() == expected);
+            return jsonBody(response)["items"];
+        };
+
+        read("book" + range, k400BadRequest);
+        read("orders", k400BadRequest);
+        read("book?limit=101", k400BadRequest);
+        read("book?offset=-1", k400BadRequest);
+        read("transfers" + range + "&market_id=1", k400BadRequest);
+        const auto book = read("book?market_id=901");
+        REQUIRE(book.size() == 1);
+        CHECK(book[0]["spread"] == "11");
+        CHECK(book[0]["bid_depth"] == "0.033");
+        CHECK(book[0]["ask_depth"] == "0.02");
+
+        const auto trades = read("trades" + range + "&market_id=900&limit=1");
+        REQUIRE(trades.size() == 1);
+        CHECK(trades[0]["trade_count"] == "2");
+        CHECK(trades[0]["volume"] == "0.008");
+        CHECK(trades[0]["turnover"] == "0.83");
+        CHECK(trades[0]["vwap"] == "103.75");
+        const auto next = read("trades" + range + "&market_id=900&offset=1");
+        REQUIRE(next.size() == 1);
+        CHECK(next[0]["volume"] == "0.002");
+
+        constexpr auto dateOrders = R"sql(
+            UPDATE orders SET created_at = TIMESTAMPTZ '2025-01-01 00:00:00+00',
+                updated_at = TIMESTAMPTZ '2025-01-01 00:00:12+00'
+            WHERE market_id = 901 AND status = 'CANCELED'
+        )sql";
+        constexpr auto dateDeposit = R"sql(
+            UPDATE fund_transfers SET created_at = TIMESTAMPTZ '2025-01-01 00:00:00+00',
+                completed_at = TIMESTAMPTZ '2025-01-01 00:00:01+00'
+            WHERE request_key = 'payment' AND status = 'COMPLETED'
+        )sql";
+        {
+            pqxx::work tx(schema.admin);
+            REQUIRE(tx.exec(dateOrders).affected_rows() == 2);
+            REQUIRE(tx.exec(dateDeposit).affected_rows() == 1);
+            tx.commit();
+        }
+        const auto orders = read("orders" + range + "&market_id=901");
+        REQUIRE(orders.size() == 1);
+        CHECK(orders[0]["status"] == "CANCELED");
+        CHECK(orders[0]["order_count"] == "2");
+        CHECK(orders[0]["avg_lifetime_seconds"] == "12");
+        const auto transfers = read("transfers" + range);
+        REQUIRE(transfers.size() == 1);
+        CHECK(transfers[0]["direction"] == "DEPOSIT");
+        CHECK(transfers[0]["amount"] == "5");
+    }
+
     void verifyCancellation(
         const drogon::HttpClientPtr& client,
         test::IdentitySchema& schema,
@@ -1191,6 +1260,7 @@ namespace {
         verifyOrders(client, schema, trader, admin, traderId, adminId);
         verifyMarketData(client, schema, trader, traderId);
         verifyCandles(client, schema, trader);
+        verifyAnalytics(client, schema, trader, admin);
         verifyCancellation(client, schema, trader, admin);
         CHECK(
             send(client, drogon::Get, "/api/v1/test/role", {.access = trader.access})
@@ -1366,6 +1436,7 @@ TEST_CASE(
     server::registerOrderRoutes(db, marketQueue, sessions);
     registerTestRoutes(sessions);
     server::registerCatalogRoutes(catalogService, sessions);
+    server::registerAnalyticsRoutes(db, sessions);
     server::registerMarketDataRoutes(db, sessions);
 
     std::jthread worker;
