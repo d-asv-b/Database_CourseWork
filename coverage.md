@@ -1,4 +1,4 @@
-## Покрытие строк backend — 83.9% (2929 из 3492)
+## Покрытие строк backend — 83.6% (3216 из 3845)
 
 | Файл в `backend/src` | Покрыто строк | Покрытие |
 |---|---:|---:|
@@ -17,10 +17,11 @@
 | `api/dto/transfer.cpp` | 21/30 | 70.0% |
 | `api/http.cpp` | 119/155 | 76.8% |
 | `api/http.hpp` | 22/24 | 91.7% |
+| `api/orders.cpp` | 124/155 | 80.0% |
 | `api/registration.cpp` | 42/43 | 97.7% |
 | `api/registration_error.cpp` | 11/11 | 100.0% |
 | `api/transfers.cpp` | 61/82 | 74.4% |
-| `app/app.cpp` | 0/44 | 0.0% |
+| `app/app.cpp` | 0/45 | 0.0% |
 | `app/config.cpp` | 16/135 | 11.9% |
 | `app/config.hpp` | 5/5 | 100.0% |
 | `app/logging.cpp` | 0/12 | 0.0% |
@@ -63,9 +64,10 @@
 | `main.cpp` | 0/13 | 0.0% |
 | `matching/order_book.cpp` | 90/100 | 90.0% |
 | `matching/order_book.hpp` | 6/6 | 100.0% |
-| `oms/admission.cpp` | 19/19 | 100.0% |
-| `oms/market_queue.cpp` | 114/125 | 91.2% |
+| `oms/admission.cpp` | 34/40 | 85.0% |
+| `oms/market_queue.cpp` | 133/149 | 89.3% |
 | `oms/market_queue.hpp` | 15/16 | 93.8% |
 | `oms/order.cpp` | 59/59 | 100.0% |
-| `oms/settlement.cpp` | 119/129 | 92.2% |
+| `oms/placement.cpp` | 125/152 | 82.2% |
+| `oms/settlement.cpp` | 123/129 | 95.3% |
 | `transfers/transfer_service.cpp` | 49/58 | 84.5% |
