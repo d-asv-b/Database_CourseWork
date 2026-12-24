@@ -3,17 +3,35 @@
 #include "app/config.hpp"
 
 #include <cstdlib>
-#include <stdexcept>
+#include <string_view>
+
+#include <catch2/catch_test_macros.hpp>
+
+namespace exchange::tests {
+    inline void requireTestDatabase() {
+        const auto* expected = std::getenv("EXCHANGE_TEST_DB");
+        if (!expected) {
+            SKIP("Run backend/test.sh --integration to create an isolated database");
+        }
+
+        const std::string_view name{expected};
+        const auto* pgDatabase = std::getenv("PGDATABASE");
+        const auto* postgresDb = std::getenv("POSTGRES_DB");
+        REQUIRE(name.starts_with("exchange_test_"));
+        REQUIRE(pgDatabase != nullptr);
+        REQUIRE(postgresDb != nullptr);
+        REQUIRE(name == pgDatabase);
+        REQUIRE(name == postgresDb);
+    }
+}
 
 namespace exchange::test {
     inline app::DatabaseConfig databaseConfig() {
-        const auto* url = std::getenv("EXCHANGE_TEST_DATABASE_URL");
-        if (!url || !*url) {
-            throw std::runtime_error("Run backend/test.sh or set EXCHANGE_TEST_DATABASE_URL");
-        }
+        tests::requireTestDatabase();
 
+        // libpq получает PGHOST, PGPORT, PGUSER и PGDATABASE от with_database.sh.
         app::DatabaseConfig config;
-        config.connection_string = url;
+        config.connection_string = "connect_timeout=5";
         return config;
     }
 }
