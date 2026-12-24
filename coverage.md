@@ -1,4 +1,4 @@
-## Покрытие строк backend — 83.6% (3216 из 3845)
+## Покрытие строк backend — 83.6% (3287 из 3930)
 
 | Файл в `backend/src` | Покрыто строк | Покрытие |
 |---|---:|---:|
@@ -17,7 +17,7 @@
 | `api/dto/transfer.cpp` | 21/30 | 70.0% |
 | `api/http.cpp` | 119/155 | 76.8% |
 | `api/http.hpp` | 22/24 | 91.7% |
-| `api/orders.cpp` | 124/155 | 80.0% |
+| `api/orders.cpp` | 143/177 | 80.8% |
 | `api/registration.cpp` | 42/43 | 97.7% |
 | `api/registration_error.cpp` | 11/11 | 100.0% |
 | `api/transfers.cpp` | 61/82 | 74.4% |
@@ -26,7 +26,7 @@
 | `app/config.hpp` | 5/5 | 100.0% |
 | `app/logging.cpp` | 0/12 | 0.0% |
 | `catalog/catalog.hpp` | 2/4 | 50.0% |
-| `catalog/catalog_service.cpp` | 116/126 | 92.1% |
+| `catalog/catalog_service.cpp` | 122/133 | 91.7% |
 | `conversion/domain_text.cpp` | 76/78 | 97.4% |
 | `conversion/domain_text.hpp` | 16/16 | 100.0% |
 | `conversion/utf8.hpp` | 28/36 | 77.8% |
@@ -39,7 +39,7 @@
 | `db/domain_sql.hpp` | 16/16 | 100.0% |
 | `db/identity_repository.cpp` | 43/43 | 100.0% |
 | `db/ledger_repository.cpp` | 95/102 | 93.1% |
-| `db/order_repository.cpp` | 151/158 | 95.6% |
+| `db/order_repository.cpp` | 167/176 | 94.9% |
 | `db/reservation_repository.cpp` | 53/54 | 98.1% |
 | `db/session_repository.cpp` | 71/74 | 95.9% |
 | `db/transfer_repository.cpp` | 46/48 | 95.8% |
@@ -65,9 +65,10 @@
 | `matching/order_book.cpp` | 90/100 | 90.0% |
 | `matching/order_book.hpp` | 6/6 | 100.0% |
 | `oms/admission.cpp` | 34/40 | 85.0% |
+| `oms/cancellation.cpp` | 23/29 | 79.3% |
 | `oms/market_queue.cpp` | 133/149 | 89.3% |
-| `oms/market_queue.hpp` | 15/16 | 93.8% |
+| `oms/market_queue.hpp` | 23/28 | 82.1% |
 | `oms/order.cpp` | 59/59 | 100.0% |
-| `oms/placement.cpp` | 125/152 | 82.2% |
-| `oms/settlement.cpp` | 123/129 | 95.3% |
+| `oms/placement.cpp` | 123/149 | 82.6% |
+| `oms/settlement.cpp` | 124/129 | 96.1% |
 | `transfers/transfer_service.cpp` | 49/58 | 84.5% |
