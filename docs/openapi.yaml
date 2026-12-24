@@ -1165,6 +1165,101 @@ paths:
                 $ref: '#/components/schemas/Order'
         '401': {description: Требуется действующий access-токен}
         '404': {description: Заявка недоступна}
+  /markets/{id}/order-book:
+    get:
+      operationId: getOrderBook
+      summary: Получить уровни стакана
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/BigInt'
+        - name: depth
+          in: query
+          description: Максимальное число уровней на каждой стороне. BID отсортированы по убыванию цены, ASK по возрастанию.
+          schema: {type: integer, minimum: 1, maximum: 100, default: 20}
+      responses:
+        '200':
+          description: Подтверждённые данные из одного снимка PostgreSQL.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderBook'
+        '400': {description: Некорректный идентификатор или параметр запроса}
+        '401': {description: Требуется действующий access-токен}
+        '404': {description: Рынок не найден}
+        '500': {$ref: '#/components/responses/DatabaseError'}
+        '503': {$ref: '#/components/responses/DatabaseError'}
+        '504': {$ref: '#/components/responses/DatabaseError'}
+  /markets/{id}/ticker:
+    get:
+      operationId: getTicker
+      summary: Получить текущие котировки
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/BigInt'
+      responses:
+        '200':
+          description: Подтверждённые данные из одного снимка PostgreSQL.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MarketQuote'
+        '400': {description: Некорректный идентификатор или параметр запроса}
+        '401': {description: Требуется действующий access-токен}
+        '404': {description: Рынок не найден}
+        '500': {$ref: '#/components/responses/DatabaseError'}
+        '503': {$ref: '#/components/responses/DatabaseError'}
+        '504': {$ref: '#/components/responses/DatabaseError'}
+  /markets/{id}/trades:
+    get:
+      operationId: listTrades
+      summary: Получить историю сделок
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/BigInt'
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 100, default: 50}
+        - name: before
+          in: query
+          description: ID из next_before предыдущей страницы. Передавайте те же from и to.
+          schema:
+            $ref: '#/components/schemas/BigInt'
+        - name: from
+          in: query
+          description: Начало интервала включительно.
+          schema: {type: string, format: date-time}
+        - name: to
+          in: query
+          description: Конец интервала исключительно.
+          schema: {type: string, format: date-time}
+      responses:
+        '200':
+          description: Подтверждённые сделки в порядке убывания времени и ID.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TradePage'
+        '400': {description: Некорректный идентификатор или параметр запроса}
+        '401': {description: Требуется действующий access-токен}
+        '404': {description: Рынок не найден}
+        '500': {$ref: '#/components/responses/DatabaseError'}
+        '503': {$ref: '#/components/responses/DatabaseError'}
+        '504': {$ref: '#/components/responses/DatabaseError'}
 components:
   securitySchemes:
     bearerAuth:
@@ -1286,6 +1381,62 @@ components:
           $ref: '#/components/schemas/Decimal'
         min_quantity:
           $ref: '#/components/schemas/Decimal'
+    MarketQuote:
+      type: object
+      required: [market_id, best_bid, best_ask, spread, last_price]
+      properties:
+        market_id:
+          $ref: '#/components/schemas/BigInt'
+        best_bid: {type: string, nullable: true}
+        best_ask: {type: string, nullable: true}
+        spread:
+          type: string
+          nullable: true
+          description: Разность best_ask и best_bid. Если одной стороны нет, возвращается null.
+        last_price:
+          type: string
+          nullable: true
+          description: Цена последней подтверждённой сделки. До первой сделки возвращается null.
+    OrderBook:
+      allOf:
+        - $ref: '#/components/schemas/MarketQuote'
+        - type: object
+          required: [bids, asks]
+          properties:
+            bids:
+              type: array
+              items:
+                $ref: '#/components/schemas/PriceLevel'
+            asks:
+              type: array
+              items:
+                $ref: '#/components/schemas/PriceLevel'
+    PriceLevel:
+      type: object
+      required: [price, quantity]
+      properties:
+        price: {type: string}
+        quantity:
+          type: string
+          description: Сумма открытых остатков на уровне цены.
+    TradePage:
+      type: object
+      required: [items, next_before]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/TradeSummary'
+        next_before: {type: string, nullable: true}
+    TradeSummary:
+      type: object
+      required: [id, price, quantity, executed_at]
+      properties:
+        id:
+          $ref: '#/components/schemas/BigInt'
+        price: {type: string}
+        quantity: {type: string}
+        executed_at: {type: string, format: date-time, description: Время исполнения в UTC}
     MarketStatus:
       type: string
       enum: [ACTIVE, INACTIVE]

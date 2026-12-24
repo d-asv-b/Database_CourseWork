@@ -3,6 +3,7 @@
 #include "api/accounts.hpp"
 #include "api/authentication.hpp"
 #include "api/catalog.hpp"
+#include "api/market_data.hpp"
 #include "api/orders.hpp"
 #include "api/registration.hpp"
 #include "api/transfers.hpp"
@@ -53,6 +54,7 @@ namespace exchange::app {
         spdlog::info("Initializing API...");
         _api.initialize();
         server::registerCatalogRoutes(_catalog, _sessions);
+        server::registerMarketDataRoutes(_db, _sessions);
         server::registerIdentityRoute(_registration);
         server::registerAccountRoute(_db, _sessions);
         server::registerTransferRoutes(_db, _sessions);

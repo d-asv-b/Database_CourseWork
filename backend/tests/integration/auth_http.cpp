@@ -6,6 +6,7 @@
 #include "api/authorization.hpp"
 #include "api/catalog.hpp"
 #include "api/http.hpp"
+#include "api/market_data.hpp"
 #include "api/orders.hpp"
 #include "api/registration.hpp"
 #include "api/transfers.hpp"
@@ -756,6 +757,136 @@ namespace {
         }
     }
 
+    void verifyMarketData(
+        const drogon::HttpClientPtr& client,
+        test::IdentitySchema& schema,
+        const IssuedTokens& trader,
+        const std::string& traderId
+    ) {
+        using namespace drogon;
+        constexpr auto market = "/api/v1/markets/900";
+        constexpr auto otherMarket = "/api/v1/markets/901/order-book";
+        constexpr auto trades = "/api/v1/markets/900/trades";
+        auto read = [&](const std::string& path, HttpStatusCode expected = k200OK) {
+            const auto response = send(client, Get, path, {.access = trader.access});
+            REQUIRE(response->statusCode() == expected);
+            return jsonBody(response);
+        };
+
+        CHECK(send(client, Get, trades)->statusCode() == k401Unauthorized);
+        CHECK(read("/api/v1/markets/10000/ticker", k404NotFound)["code"] == "MARKET_NOT_FOUND");
+        CHECK(
+            read(std::string(market) + "/order-book?depth=101", k400BadRequest)["code"] ==
+            "INVALID_QUERY"
+        );
+
+        const auto empty = read(std::string(market) + "/order-book");
+        CHECK(empty["bids"].isArray());
+        CHECK(empty["asks"].isArray());
+        CHECK(empty["bids"].empty());
+        CHECK(empty["asks"].empty());
+        CHECK(empty["best_bid"].isNull());
+        CHECK(empty["best_ask"].isNull());
+        CHECK(empty["spread"].isNull());
+
+        constexpr auto createBookMarket = R"sql(
+            INSERT INTO markets VALUES (901, 901, 900, 0.01, 0.001, 0.005, 'ACTIVE')
+        )sql";
+        constexpr auto createBookOrders = R"sql(
+            INSERT INTO orders (user_id, market_id, side, order_type, status, quantity,
+                filled_quantity, price, matching_pending)
+            VALUES
+                ($1, 901, 'BUY', 'LIMIT', 'OPEN', 0.010, 0, 90, false),
+                ($1, 901, 'BUY', 'LIMIT', 'OPEN', 0.015, 0, 95, false),
+                ($1, 901, 'BUY', 'LIMIT', 'PARTIALLY_FILLED', 0.010, 0.002, 95, false),
+                ($1, 901, 'SELL', 'LIMIT', 'OPEN', 0.020, 0, 105, false),
+                ($1, 901, 'SELL', 'LIMIT', 'OPEN', 0.020, 0, 106, false),
+                ($1, 901, 'SELL', 'LIMIT', 'OPEN', 0.007, 0, 96, true),
+                ($1, 901, 'SELL', 'LIMIT', 'CANCELED', 0.007, 0, 99, false)
+        )sql";
+        {
+            pqxx::work tx(schema.admin);
+            tx.exec(createBookMarket);
+            tx.exec(createBookOrders, pqxx::params{traderId});
+            tx.commit();
+        }
+
+        constexpr auto cancelBestAsk = R"sql(
+            UPDATE orders SET status = 'CANCELED' WHERE market_id = 901 AND price = 105
+        )sql";
+        {
+            pqxx::work tx(schema.admin);
+            tx.exec(cancelBestAsk);
+            const auto book = read(std::string(otherMarket) + "?depth=1");
+            REQUIRE(book["bids"].size() == 1);
+            REQUIRE(book["asks"].size() == 1);
+            CHECK(book["bids"][0]["price"] == "95");
+            CHECK(book["bids"][0]["quantity"] == "0.023");
+            CHECK(book["asks"][0]["price"] == "105");
+            CHECK(book["best_bid"] == "95");
+            CHECK(book["best_ask"] == "105");
+            CHECK(book["spread"] == "10");
+            CHECK(book["last_price"].isNull());
+            tx.commit();
+        }
+
+        const auto afterCancel = read(otherMarket);
+        REQUIRE(afterCancel["bids"].size() == 2);
+        CHECK(afterCancel["bids"][1]["price"] == "90");
+        REQUIRE(afterCancel["asks"].size() == 1);
+        CHECK(afterCancel["asks"][0]["price"] == "106");
+        CHECK(read("/api/v1/markets/901/ticker")["spread"] == "11");
+        // Даже записанная строка сделки не попадает в выдачу без расчёта Ledger.
+        constexpr auto insertUnsettledTrade = R"sql(
+            INSERT INTO trades (market_id, buy_order_id, sell_order_id, price, quantity)
+            SELECT 901, bid.id, ask.id, 106, 0.005
+            FROM orders AS bid
+            CROSS JOIN orders AS ask
+            WHERE bid.market_id = 901 AND bid.price = 90
+                AND ask.market_id = 901 AND ask.price = 106
+        )sql";
+        {
+            pqxx::work tx(schema.admin);
+            REQUIRE(tx.exec(insertUnsettledTrade).affected_rows() == 1);
+            tx.commit();
+        }
+
+        CHECK(read("/api/v1/markets/901/ticker")["last_price"].isNull());
+        CHECK(read("/api/v1/markets/901/trades")["items"].empty());
+
+        const auto first = read(std::string(trades) + "?limit=2");
+        REQUIRE(first["items"].size() == 2);
+        REQUIRE(first["next_before"].isString());
+        const auto cursor = first["next_before"].asString();
+        const auto second = read(std::string(trades) + "?before=" + cursor);
+        REQUIRE(second["items"].size() == 4);
+        CHECK(second["next_before"].isNull());
+        CHECK(
+            read(std::string(trades) + "?before=999999", k400BadRequest)["code"] == "INVALID_CURSOR"
+        );
+
+        constexpr auto sqlHistory = R"sql(
+            SELECT id::text, trim_scale(price)::text, trim_scale(quantity)::text
+            FROM trades WHERE market_id = 900 ORDER BY executed_at DESC, id DESC
+        )sql";
+        pqxx::nontransaction tx(schema.admin);
+        const auto expected = tx.exec(sqlHistory);
+        REQUIRE(expected.size() == 6);
+        Json::ArrayIndex i = 0;
+        for (const auto row : expected) {
+            const auto& item = i < 2 ? first["items"][i] : second["items"][i - 2];
+            CHECK(item["id"] == row[0].as<std::string>());
+            CHECK(item["price"] == row[1].as<std::string>());
+            CHECK(item["quantity"] == row[2].as<std::string>());
+            ++i;
+        }
+        const auto& latest = first["items"][0];
+        CHECK(read(std::string(market) + "/ticker")["last_price"] == latest["price"]);
+        const auto timestamp = latest["executed_at"].asString();
+        CHECK_FALSE(read(std::string(trades) + "?from=" + timestamp)["items"].empty());
+        CHECK(read(std::string(trades) + "?to=" + timestamp)["items"].size() < expected.size());
+    }
+
     void verifyCancellation(
         const drogon::HttpClientPtr& client,
         test::IdentitySchema& schema,
@@ -997,6 +1128,7 @@ namespace {
         verifyAccounts(client, schema, trader, admin, traderId, adminId);
         verifyTransfers(client, schema, trader, admin);
         verifyOrders(client, schema, trader, admin, traderId, adminId);
+        verifyMarketData(client, schema, trader, traderId);
         verifyCancellation(client, schema, trader, admin);
         CHECK(
             send(client, drogon::Get, "/api/v1/test/role", {.access = trader.access})
@@ -1172,6 +1304,7 @@ TEST_CASE(
     server::registerOrderRoutes(db, marketQueue, sessions);
     registerTestRoutes(sessions);
     server::registerCatalogRoutes(catalogService, sessions);
+    server::registerMarketDataRoutes(db, sessions);
 
     std::jthread worker;
     std::exception_ptr error;
