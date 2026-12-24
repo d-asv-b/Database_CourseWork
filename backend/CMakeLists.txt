@@ -83,6 +83,11 @@ target_link_libraries(exchange_simulation
     PRIVATE exchange_database exchange_market_queue exchange_transfers spdlog::spdlog
 )
 
+add_executable(exchange_scenario src/simulation/scenario.cpp src/api/domain_json.cpp)
+target_link_libraries(exchange_scenario PRIVATE
+    exchange_simulation exchange_database exchange_market_queue exchange_conversions
+)
+
 add_library(exchange_catalog
     src/catalog/catalog_service.cpp
     src/db/catalog_repository.cpp
@@ -196,6 +201,16 @@ if(BUILD_TESTING)
         MIGRATIONS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../database/migrations"
     )
     catch_discover_tests(transfer_tests ADD_TAGS_AS_LABELS PROPERTIES TIMEOUT 30)
+
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    add_test(NAME scenario_archive
+        COMMAND "${Python3_EXECUTABLE}" -B
+            "${CMAKE_CURRENT_SOURCE_DIR}/scripts/scenario/test_archive.py"
+            $<TARGET_FILE:exchange_scenario>
+    )
+    set_tests_properties(scenario_archive PROPERTIES
+        LABELS integration TIMEOUT 120 SKIP_RETURN_CODE 77
+    )
 
     add_executable(simulation_tests
         tests/unit/simulation.cpp
