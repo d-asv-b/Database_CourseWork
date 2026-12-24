@@ -41,6 +41,12 @@ add_library(exchange_orders
 )
 target_link_libraries(exchange_orders PUBLIC exchange_conversions)
 
+add_library(exchange_catalog
+    src/catalog/catalog_service.cpp
+    src/db/catalog_repository.cpp
+)
+target_link_libraries(exchange_catalog PUBLIC exchange_conversions PRIVATE spdlog::spdlog)
+
 add_library(exchange_identity
     src/db/identity_repository.cpp
     src/db/session_repository.cpp
@@ -69,6 +75,8 @@ add_executable(exchange_backend
     src/api/api.cpp
     src/api/authentication.cpp
     src/api/authorization.cpp
+    src/api/catalog.cpp
+    src/api/dto/catalog.cpp
     src/api/dto/echo.cpp
     src/api/dto/login.cpp
     src/api/dto/registration.cpp
@@ -83,7 +91,7 @@ add_executable(exchange_backend
 target_link_libraries(exchange_backend PRIVATE spdlog::spdlog)
 target_link_libraries(exchange_backend PRIVATE Drogon::Drogon)
 target_link_libraries(exchange_backend PRIVATE exchange_conversions)
-target_link_libraries(exchange_backend PRIVATE exchange_identity)
+target_link_libraries(exchange_backend PRIVATE exchange_identity exchange_catalog)
 
 include(CTest)
 if(BUILD_TESTING)
@@ -132,6 +140,8 @@ if(BUILD_TESTING)
         tests/integration/auth_http.cpp
         src/api/authentication.cpp
         src/api/authorization.cpp
+        src/api/catalog.cpp
+        src/api/dto/catalog.cpp
         src/api/dto/login.cpp
         src/api/dto/registration.cpp
         src/api/http.cpp
@@ -141,7 +151,7 @@ if(BUILD_TESTING)
         src/app/config.cpp
     )
     target_link_libraries(identity_tests PRIVATE
-        exchange_identity Drogon::Drogon unofficial-sodium::sodium spdlog::spdlog Catch2::Catch2WithMain
+        exchange_identity exchange_catalog Drogon::Drogon unofficial-sodium::sodium spdlog::spdlog Catch2::Catch2WithMain
     )
     target_compile_definitions(identity_tests PRIVATE
         MIGRATIONS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../database/migrations"

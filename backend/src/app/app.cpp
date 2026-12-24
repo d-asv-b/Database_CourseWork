@@ -1,6 +1,7 @@
 #include "app.hpp"
 
 #include "api/authentication.hpp"
+#include "api/catalog.hpp"
 #include "api/registration.hpp"
 #include "config.hpp"
 
@@ -15,6 +16,7 @@ namespace exchange::app {
         : _config(config),
           _db(config.database, config.execution.worker_threads),
           _demo(_db),
+          _catalog(_db, _catalogRepository),
           _identityRepository(_db),
           _sessionRepository(_db),
           _hasher(
@@ -43,6 +45,7 @@ namespace exchange::app {
 
         spdlog::info("Initializing API...");
         _api.initialize();
+        server::registerCatalogRoutes(_catalog, _sessions);
         server::registerIdentityRoute(_registration);
         server::registerAuthenticationRoutes(
             _authentication,

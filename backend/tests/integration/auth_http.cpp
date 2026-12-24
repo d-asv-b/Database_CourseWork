@@ -3,10 +3,13 @@
 
 #include "api/authentication.hpp"
 #include "api/authorization.hpp"
+#include "api/catalog.hpp"
 #include "api/http.hpp"
 #include "api/registration.hpp"
 #include "app/config.hpp"
+#include "catalog/catalog_service.hpp"
 #include "conversion/domain_text.hpp"
+#include "db/catalog_repository.hpp"
 #include "db/database.hpp"
 #include "db/identity_repository.hpp"
 #include "db/session_repository.hpp"
@@ -229,6 +232,195 @@ namespace {
         CHECK(denied->getHeader("access-control-allow-credentials").empty());
     }
 
+    void verifyCatalog(
+        const drogon::HttpClientPtr& client,
+        test::IdentitySchema& schema,
+        const std::string& traderId,
+        std::string_view traderToken,
+        std::string_view adminToken
+    ) {
+        const auto call = [&](drogon::HttpMethod method,
+                              std::string_view path,
+                              std::string_view body,
+                              drogon::HttpStatusCode status,
+                              std::string_view token) {
+            const auto response = send(client, method, path, {.body = body, .access = token});
+            REQUIRE(response->statusCode() == status);
+            return jsonBody(response);
+        };
+        const auto admin = [&](drogon::HttpMethod method,
+                               std::string_view path,
+                               std::string_view body,
+                               drogon::HttpStatusCode status) {
+            return call(method, path, body, status, adminToken);
+        };
+        using namespace drogon;
+        constexpr auto assetsPath = "/api/v1/assets";
+        constexpr auto marketsPath = "/api/v1/markets";
+        constexpr auto btc = R"({"symbol":"BTC","name":"Bitcoin","decimals":8})";
+        constexpr auto parameters =
+            R"({"tick_size":"0.1","quantity_step":"0.001","min_quantity":"0.001"})";
+        constexpr auto inactive = R"({"status":"INACTIVE"})";
+        constexpr auto active = R"({"status":"ACTIVE"})";
+
+        call(Get, marketsPath, {}, k401Unauthorized, {});
+        CHECK(call(Get, marketsPath, {}, k200OK, traderToken)["items"].empty());
+        call(Post, assetsPath, btc, k403Forbidden, traderToken);
+        CHECK(
+            admin(
+                Post,
+                assetsPath,
+                R"({"symbol":"bad","name":"Bad","decimals":21})",
+                k422UnprocessableEntity
+            )["code"]
+                .asString() == "INVALID_ASSET"
+        );
+        const auto base = admin(Post, assetsPath, btc, k201Created)["id"].asString();
+        admin(Post, assetsPath, btc, k409Conflict);
+        const auto quote = admin(
+                               Post,
+                               assetsPath,
+                               R"({"symbol":"USDT","name":"Tether","decimals":6})",
+                               k201Created
+        )["id"]
+                               .asString();
+        const auto basePath = std::string(assetsPath) + "/" + base;
+        const auto quotePath = std::string(assetsPath) + "/" + quote;
+        admin(Put, quotePath, R"({"name":"Tether","decimals":2})", k200OK);
+
+        const auto marketInput = [&](const std::string& quoteId, std::string_view minimum) {
+            return "{\"base_asset_id\":\"" + base + "\",\"quote_asset_id\":\"" + quoteId +
+                   "\",\"tick_size\":\"0.01\",\"quantity_step\":\"0.001\",\"min_quantity\":\"" +
+                   std::string(minimum) + "\"}";
+        };
+        admin(Post, marketsPath, marketInput(base, "0.001"), k422UnprocessableEntity);
+        admin(Post, marketsPath, marketInput("999999", "0.001"), k404NotFound);
+        admin(Post, marketsPath, marketInput(quote, "0.001"), k422UnprocessableEntity);
+        admin(Put, quotePath, R"({"name":"Tether","decimals":6})", k200OK);
+        admin(Post, marketsPath, marketInput(quote, "0.0011"), k422UnprocessableEntity);
+        admin(Post, marketsPath, marketInput(quote, "0.001000000000000000001"), k400BadRequest);
+        call(Post, marketsPath, marketInput(quote, "0.001"), k403Forbidden, traderToken);
+
+        const auto market = admin(Post, marketsPath, marketInput(quote, "0.001"), k201Created);
+        const auto id = market["id"].asString();
+        CHECK(market["status"].asString() == "INACTIVE");
+        admin(Post, marketsPath, marketInput(quote, "0.001"), k409Conflict);
+        admin(Put, basePath, R"({"name":"Bitcoin","decimals":7})", k409Conflict);
+        CHECK(
+            admin(Put, basePath, R"({"name":"Bitcoin renamed","decimals":8})", k200OK)["symbol"]
+                .asString() == "BTC"
+        );
+        const auto paramsPath = std::string(marketsPath) + "/" + id + "/parameters";
+        const auto statusPath = std::string(marketsPath) + "/" + id + "/status";
+
+        call(Put, statusPath, active, k403Forbidden, traderToken);
+        admin(Put, "/api/v1/markets/invalid/status", active, k400BadRequest);
+        admin(Put, paramsPath, parameters, k200OK);
+        admin(Put, statusPath, active, k200OK);
+        admin(
+            Put,
+            paramsPath,
+            R"({"tick_size":"0.2","quantity_step":"0.001","min_quantity":"0.001"})",
+            k409Conflict
+        );
+
+        {
+            pqxx::work tx(schema.admin);
+            tx.exec(
+                "INSERT INTO orders (user_id, market_id, side, order_type, quantity, price, matching_pending) "
+                "VALUES ($1, $2, 'SELL', 'LIMIT', 0.002, 10, false)",
+                pqxx::params{traderId, id}
+            );
+            tx.commit();
+        }
+        CHECK(
+            admin(Put, statusPath, inactive, k409Conflict)["code"].asString() ==
+            "MARKET_HAS_OPEN_ORDERS"
+        );
+        {
+            pqxx::work tx(schema.admin);
+            tx.exec("UPDATE markets SET status = 'INACTIVE' WHERE id = $1", pqxx::params{id});
+            tx.commit();
+        }
+        CHECK(
+            admin(
+                Put,
+                paramsPath,
+                R"({"tick_size":"3","quantity_step":"0.001","min_quantity":"0.003"})",
+                k409Conflict
+            )["code"]
+                .asString() == "MARKET_HAS_OPEN_ORDERS"
+        );
+        {
+            pqxx::work tx(schema.admin);
+            tx.exec("UPDATE orders SET status = 'CANCELED' WHERE market_id = $1", pqxx::params{id});
+            tx.commit();
+        }
+        admin(
+            Put,
+            paramsPath,
+            R"({"tick_size":"3","quantity_step":"0.001","min_quantity":"0.003"})",
+            k200OK
+        );
+
+        const auto listed = call(Get, marketsPath, {}, k200OK, traderToken);
+        REQUIRE(listed["items"].size() == 1);
+        CHECK(listed["items"][0]["id"].asString() == id);
+        CHECK(listed["items"][0]["base_asset_id"].asString() == base);
+        CHECK(listed["items"][0]["quote_asset_id"].asString() == quote);
+        CHECK(listed["items"][0]["tick_size"].asString() == "3");
+        CHECK(listed["next_after"].isNull());
+        auto nextRequest = drogon::HttpRequest::newHttpRequest();
+        nextRequest->setMethod(Get);
+        nextRequest->setPath(marketsPath);
+        nextRequest->setParameter("after", id);
+        nextRequest->addHeader("Authorization", "Bearer " + std::string(traderToken));
+        const auto next = send(client, nextRequest);
+        REQUIRE(next->statusCode() == k200OK);
+        CHECK(jsonBody(next)["items"].empty());
+        {
+            pqxx::read_transaction tx(schema.admin);
+            const auto historical =
+                tx.exec("SELECT price, quantity FROM orders WHERE market_id = $1", pqxx::params{id})
+                    .one_row();
+            CHECK(historical[0].as<std::string>().starts_with("10.000"));
+            CHECK(historical[1].as<std::string>().starts_with("0.002"));
+        }
+
+        {
+            pqxx::work tx(schema.admin);
+            tx.exec(
+                "INSERT INTO assets (symbol, name, decimals) "
+                "SELECT 'TEST' || n, 'Test asset', 6 FROM generate_series(1, 99) AS n"
+            );
+            tx.exec(
+                "INSERT INTO accounts (asset_id, account_type) "
+                "SELECT id, 'SYSTEM' FROM assets WHERE symbol = 'TEST99'"
+            );
+            tx.commit();
+        }
+        const auto assetPage = call(Get, assetsPath, {}, k200OK, traderToken);
+        REQUIRE(assetPage["items"].size() == 100);
+        CHECK(assetPage["next_after"] == assetPage["items"][99]["id"]);
+        auto nextAssets = drogon::HttpRequest::newHttpRequest();
+        nextAssets->setMethod(Get);
+        nextAssets->setPath(assetsPath);
+        nextAssets->setParameter("after", assetPage["next_after"].asString());
+        nextAssets->addHeader("Authorization", "Bearer " + std::string(traderToken));
+        const auto lastPage = send(client, nextAssets);
+        REQUIRE(lastPage->statusCode() == k200OK);
+        const auto& last = jsonBody(lastPage);
+        REQUIRE(last["items"].size() == 1);
+        CHECK(last["items"][0]["symbol"].asString() == "TEST99");
+        CHECK(last["next_after"].isNull());
+        admin(
+            Put,
+            std::string(assetsPath) + "/" + last["items"][0]["id"].asString(),
+            R"({"name":"Account asset","decimals":4})",
+            k409Conflict
+        );
+    }
+
     void verifyAuthFlow(
         const drogon::HttpClientPtr& client,
         test::IdentitySchema& schema,
@@ -321,6 +513,7 @@ namespace {
         const auto admin =
             issuedTokens(send(client, drogon::Post, loginPath, {.csrf = "1", .body = adminLogin}));
 
+        verifyCatalog(client, schema, traderId, trader.access, admin.access);
         verifyStoredTokens(schema, trader);
         CHECK(
             send(client, drogon::Get, "/api/v1/test/role", {.access = trader.access})
@@ -462,11 +655,21 @@ TEST_CASE(
 ) {
     const auto config = test::databaseConfig();
     test::IdentitySchema schema(config);
+    {
+        pqxx::work tx(schema.admin);
+        test::IdentitySchema::apply(
+            tx,
+            {"0003_trading.sql", "0005_finance.sql", "0008_open_orders_by_market.sql"}
+        );
+        tx.commit();
+    }
     database::Database db(schema.config, 1);
     db.connect();
 
     database::IdentityRepository registrationRepository(db);
     database::SessionRepository sessionRepository(db);
+    database::CatalogRepository catalogRepository;
+    catalog::CatalogService catalogService(db, catalogRepository);
     const app::AuthConfig authConfig;
     auto hasher = std::make_shared<identity::PasswordHasher>(authConfig.password_max_in_flight);
     identity::RegistrationService registration(registrationRepository, hasher);
@@ -489,6 +692,7 @@ TEST_CASE(
         authConfig.secure_cookie
     );
     registerTestRoutes(sessions);
+    server::registerCatalogRoutes(catalogService, sessions);
 
     std::jthread worker;
     std::exception_ptr error;

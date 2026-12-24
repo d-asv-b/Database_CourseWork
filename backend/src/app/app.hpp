@@ -1,6 +1,8 @@
 #pragma once
 
 #include "../api/api.hpp"
+#include "../catalog/catalog_service.hpp"
+#include "../db/catalog_repository.hpp"
 #include "../db/database.hpp"
 #include "../db/demo_repository.hpp"
 #include "../db/identity_repository.hpp"
@@ -19,6 +21,8 @@ namespace exchange::app {
             Config _config;
             database::Database _db;
             database::DemoRepository _demo;
+            database::CatalogRepository _catalogRepository;
+            catalog::CatalogService _catalog;
             database::IdentityRepository _identityRepository;
             database::SessionRepository _sessionRepository;
             std::shared_ptr<identity::PasswordHasher> _hasher;

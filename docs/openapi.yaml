@@ -610,6 +610,302 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /assets:
+    get:
+      summary: Список активов
+      operationId: listAssets
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: after
+          in: query
+          description: Курсор next_after из предыдущего ответа.
+          schema:
+            $ref: '#/components/schemas/BigInt'
+      responses:
+        '200':
+          description: До 100 записей по возрастанию ID.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_after]
+                properties:
+                  items:
+                    type: array
+                    maxItems: 100
+                    items:
+                      $ref: '#/components/schemas/Asset'
+                  next_after:
+                    type: string
+                    nullable: true
+                    description: ID последней записи или null в конце списка.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/CatalogUnauthorized'
+        '503':
+          $ref: '#/components/responses/DatabaseError'
+        '504':
+          $ref: '#/components/responses/DatabaseError'
+        '500':
+          $ref: '#/components/responses/DatabaseError'
+    post:
+      summary: Создать актив
+      operationId: createAsset
+      security:
+        - bearerAuth: []
+      description: Требуется право ManageAssets.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NewAsset'
+      responses:
+        '201':
+          description: Актуальная запись справочника.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Asset'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/CatalogUnauthorized'
+        '403':
+          $ref: '#/components/responses/CatalogForbidden'
+        '404':
+          $ref: '#/components/responses/CatalogNotFound'
+        '409':
+          $ref: '#/components/responses/CatalogConflict'
+        '415':
+          $ref: '#/components/responses/CatalogContentType'
+        '422':
+          $ref: '#/components/responses/CatalogInvalid'
+        '503':
+          $ref: '#/components/responses/DatabaseError'
+        '504':
+          $ref: '#/components/responses/DatabaseError'
+        '500':
+          $ref: '#/components/responses/DatabaseError'
+  /assets/{id}:
+    put:
+      summary: Изменить имя или точность актива
+      operationId: updateAsset
+      security:
+        - bearerAuth: []
+      description: Требуется право ManageAssets.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/BigInt'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AssetDetails'
+      responses:
+        '200':
+          description: Актуальная запись справочника.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Asset'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/CatalogUnauthorized'
+        '403':
+          $ref: '#/components/responses/CatalogForbidden'
+        '404':
+          $ref: '#/components/responses/CatalogNotFound'
+        '409':
+          $ref: '#/components/responses/CatalogConflict'
+        '415':
+          $ref: '#/components/responses/CatalogContentType'
+        '422':
+          $ref: '#/components/responses/CatalogInvalid'
+        '503':
+          $ref: '#/components/responses/DatabaseError'
+        '504':
+          $ref: '#/components/responses/DatabaseError'
+        '500':
+          $ref: '#/components/responses/DatabaseError'
+  /markets:
+    get:
+      summary: Список рынков
+      operationId: listMarkets
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: after
+          in: query
+          description: Курсор next_after из предыдущего ответа.
+          schema:
+            $ref: '#/components/schemas/BigInt'
+      responses:
+        '200':
+          description: До 100 записей по возрастанию ID.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_after]
+                properties:
+                  items:
+                    type: array
+                    maxItems: 100
+                    items:
+                      $ref: '#/components/schemas/Market'
+                  next_after:
+                    type: string
+                    nullable: true
+                    description: ID последней записи или null в конце списка.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/CatalogUnauthorized'
+        '503':
+          $ref: '#/components/responses/DatabaseError'
+        '504':
+          $ref: '#/components/responses/DatabaseError'
+        '500':
+          $ref: '#/components/responses/DatabaseError'
+    post:
+      summary: Создать неактивный рынок
+      operationId: createMarket
+      security:
+        - bearerAuth: []
+      description: Требуется право ManageMarkets.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NewMarket'
+      responses:
+        '201':
+          description: Актуальная запись справочника.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Market'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/CatalogUnauthorized'
+        '403':
+          $ref: '#/components/responses/CatalogForbidden'
+        '404':
+          $ref: '#/components/responses/CatalogNotFound'
+        '409':
+          $ref: '#/components/responses/CatalogConflict'
+        '415':
+          $ref: '#/components/responses/CatalogContentType'
+        '422':
+          $ref: '#/components/responses/CatalogInvalid'
+        '503':
+          $ref: '#/components/responses/DatabaseError'
+        '504':
+          $ref: '#/components/responses/DatabaseError'
+        '500':
+          $ref: '#/components/responses/DatabaseError'
+  /markets/{id}/parameters:
+    put:
+      summary: Изменить торговые параметры неактивного рынка
+      operationId: updateMarket
+      security:
+        - bearerAuth: []
+      description: Требуется право ManageMarkets.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/BigInt'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TradingParameters'
+      responses:
+        '200':
+          description: Актуальная запись справочника.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Market'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/CatalogUnauthorized'
+        '403':
+          $ref: '#/components/responses/CatalogForbidden'
+        '404':
+          $ref: '#/components/responses/CatalogNotFound'
+        '409':
+          $ref: '#/components/responses/CatalogConflict'
+        '415':
+          $ref: '#/components/responses/CatalogContentType'
+        '422':
+          $ref: '#/components/responses/CatalogInvalid'
+        '503':
+          $ref: '#/components/responses/DatabaseError'
+        '504':
+          $ref: '#/components/responses/DatabaseError'
+        '500':
+          $ref: '#/components/responses/DatabaseError'
+  /markets/{id}/status:
+    put:
+      summary: Изменить статус рынка без открытых ордеров
+      operationId: setMarketStatus
+      security:
+        - bearerAuth: []
+      description: Требуется право ManageMarkets.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/BigInt'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MarketStatusInput'
+      responses:
+        '200':
+          description: Актуальная запись справочника.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Market'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/CatalogUnauthorized'
+        '403':
+          $ref: '#/components/responses/CatalogForbidden'
+        '404':
+          $ref: '#/components/responses/CatalogNotFound'
+        '409':
+          $ref: '#/components/responses/CatalogConflict'
+        '415':
+          $ref: '#/components/responses/CatalogContentType'
+        '422':
+          $ref: '#/components/responses/CatalogInvalid'
+        '503':
+          $ref: '#/components/responses/DatabaseError'
+        '504':
+          $ref: '#/components/responses/DatabaseError'
+        '500':
+          $ref: '#/components/responses/DatabaseError'
 components:
   securitySchemes:
     bearerAuth:
@@ -620,6 +916,101 @@ components:
       in: cookie
       name: refresh_token
   schemas:
+    AssetDetails:
+      type: object
+      additionalProperties: false
+      required: [name, decimals]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 64
+        decimals:
+          type: integer
+          minimum: 0
+          maximum: 20
+    NewAsset:
+      type: object
+      additionalProperties: false
+      required: [symbol, name, decimals]
+      properties:
+        symbol:
+          type: string
+          pattern: '^[A-Z0-9]{1,16}$'
+        name:
+          type: string
+          minLength: 1
+          maxLength: 64
+        decimals:
+          type: integer
+          minimum: 0
+          maximum: 20
+    Asset:
+      type: object
+      required: [id, symbol, name, decimals]
+      properties:
+        id:
+          $ref: '#/components/schemas/BigInt'
+        symbol:
+          type: string
+        name:
+          type: string
+        decimals:
+          type: integer
+    TradingParameters:
+      type: object
+      additionalProperties: false
+      required: [tick_size, quantity_step, min_quantity]
+      properties:
+        tick_size:
+          $ref: '#/components/schemas/Decimal'
+        quantity_step:
+          $ref: '#/components/schemas/Decimal'
+        min_quantity:
+          $ref: '#/components/schemas/Decimal'
+    NewMarket:
+      type: object
+      additionalProperties: false
+      required: [base_asset_id, quote_asset_id, tick_size, quantity_step, min_quantity]
+      properties:
+        base_asset_id:
+          $ref: '#/components/schemas/BigInt'
+        quote_asset_id:
+          $ref: '#/components/schemas/BigInt'
+        tick_size:
+          $ref: '#/components/schemas/Decimal'
+        quantity_step:
+          $ref: '#/components/schemas/Decimal'
+        min_quantity:
+          $ref: '#/components/schemas/Decimal'
+    MarketStatus:
+      type: string
+      enum: [ACTIVE, INACTIVE]
+    MarketStatusInput:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status:
+          $ref: '#/components/schemas/MarketStatus'
+    Market:
+      type: object
+      required: [id, base_asset_id, quote_asset_id, tick_size, quantity_step, min_quantity, status]
+      properties:
+        id:
+          $ref: '#/components/schemas/BigInt'
+        base_asset_id:
+          $ref: '#/components/schemas/BigInt'
+        quote_asset_id:
+          $ref: '#/components/schemas/BigInt'
+        tick_size:
+          $ref: '#/components/schemas/Decimal'
+        quantity_step:
+          $ref: '#/components/schemas/Decimal'
+        min_quantity:
+          $ref: '#/components/schemas/Decimal'
+        status:
+          $ref: '#/components/schemas/MarketStatus'
     BigInt:
       type: string
       pattern: '^-?[0-9]+$'
@@ -721,6 +1112,42 @@ components:
       headers:
         X-Correlation-Id:
           $ref: '#/components/headers/CorrelationId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    CatalogUnauthorized:
+      description: Отсутствует действующая сессия.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    CatalogForbidden:
+      description: Недостаточно прав.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    CatalogNotFound:
+      description: Актив или рынок отсутствует.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    CatalogConflict:
+      description: Дубликат, точность используется, рынок активен или имеются открытые ордера.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    CatalogContentType:
+      description: Требуется несжатый application/json.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    CatalogInvalid:
+      description: Параметры актива или рынка нарушают ограничения.
       content:
         application/json:
           schema:
