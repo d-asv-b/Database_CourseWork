@@ -1312,6 +1312,76 @@ paths:
         '500': {$ref: '#/components/responses/DatabaseError'}
         '503': {$ref: '#/components/responses/DatabaseError'}
         '504': {$ref: '#/components/responses/DatabaseError'}
+  /simulation/start:
+    post:
+      operationId: startSimulation
+      summary: Запустить симуляцию из STOPPED
+      description: Требуется ManageSimulation. Используются настройки сервера и существующие счета ботов.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          $ref: '#/components/responses/SimulationState'
+        '401': {description: Требуется авторизация}
+        '403': {description: Недостаточно прав}
+        '409': {description: Недопустимый переход состояния}
+        '422': {description: Недопустимая конфигурация ботов}
+        '503': {description: Очередь заполнена или симулятор недоступен}
+  /simulation/pause:
+    post:
+      operationId: pauseSimulation
+      summary: Приостановить работающий генератор
+      description: Требуется ManageSimulation. Уже принятая команда завершается до ответа.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          $ref: '#/components/responses/SimulationState'
+        '401': {description: Требуется авторизация}
+        '403': {description: Недостаточно прав}
+        '409': {description: Недопустимый переход состояния}
+        '503': {description: Очередь заполнена или симулятор недоступен}
+  /simulation/resume:
+    post:
+      operationId: resumeSimulation
+      summary: Возобновить генерацию из PAUSED
+      description: Требуется ManageSimulation. После перезапуска требуется явное возобновление администратором.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          $ref: '#/components/responses/SimulationState'
+        '401': {description: Требуется авторизация}
+        '403': {description: Недостаточно прав}
+        '409': {description: Недопустимый переход состояния}
+        '422': {description: Недопустимая конфигурация ботов}
+        '503': {description: Очередь заполнена или симулятор недоступен}
+  /simulation/stop:
+    post:
+      operationId: stopSimulation
+      summary: Остановить симуляцию
+      description: Требуется ManageSimulation. Повтор безопасен. Уже принятая команда завершается, сделки и открытые заявки сохраняются.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          $ref: '#/components/responses/SimulationState'
+        '401': {description: Требуется авторизация}
+        '403': {description: Недостаточно прав}
+        '503': {description: Очередь заполнена или симулятор недоступен}
+  /simulation/state:
+    get:
+      operationId: getSimulationState
+      summary: Получить состояние симуляции
+      description: Требуется ManageSimulation. После перезапуска RUNNING переходит в PAUSED.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          $ref: '#/components/responses/SimulationState'
+        '401': {description: Требуется авторизация}
+        '403': {description: Недостаточно прав}
+        '503': {description: Очередь заполнена или симулятор недоступен}
 components:
   securitySchemes:
     bearerAuth:
@@ -1614,6 +1684,15 @@ components:
       schema:
         $ref: '#/components/schemas/CorrelationId'
   responses:
+    SimulationState:
+      description: Состояние после выполнения команды
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [state]
+            properties:
+              state: {type: string, enum: [STOPPED, RUNNING, PAUSED]}
     TransferError:
       description: >-
         Ошибка доступа, неизвестный актив, несовпадение тела для существующего ключа,

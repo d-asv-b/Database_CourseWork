@@ -37,13 +37,18 @@ namespace exchange::simulation {
             for (const auto& market : markets) {
                 const auto current = orders.lockMarket(tx, market.market);
                 if (current.status != MarketStatus::Active) {
-                    throw std::invalid_argument("Simulation requires active markets");
+                    return false;
                 }
 
-                current.rules.validatePrice(market.tick);
-                current.rules.validatePrice(market.referencePrice);
-                current.rules.validateFillQuantity(market.quantityStep);
-                current.rules.validateOrderQuantity(market.minimumQuantity);
+                try {
+                    current.rules.validatePrice(market.tick);
+                    current.rules.validatePrice(market.referencePrice);
+                    current.rules.validateFillQuantity(market.quantityStep);
+                    current.rules.validateOrderQuantity(market.minimumQuantity);
+                }
+                catch (const std::invalid_argument&) {
+                    return false;
+                }
             }
 
             constexpr auto isActiveUser =
@@ -51,7 +56,7 @@ namespace exchange::simulation {
             for (const auto& bot : config.bots) {
                 const auto found = tx.exec(isActiveUser, pqxx::params{bot.user});
                 if (!found.one_row()[0].as<bool>()) {
-                    throw std::invalid_argument("Simulation bot must use an active user");
+                    return false;
                 }
             }
 
@@ -91,7 +96,10 @@ namespace exchange::simulation {
             );
         });
         if (!valid) {
-            throw std::runtime_error(
+            throw std::runtime_error("Could not validate simulation settings");
+        }
+        if (!*valid) {
+            throw std::invalid_argument(
                 "Simulation market or bot configuration does not match the database"
             );
         }

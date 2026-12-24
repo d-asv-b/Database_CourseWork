@@ -9,6 +9,7 @@
 #include "api/market_data.hpp"
 #include "api/orders.hpp"
 #include "api/registration.hpp"
+#include "api/simulation.hpp"
 #include "api/transfers.hpp"
 #include "app/config.hpp"
 #include "catalog/catalog_service.hpp"
@@ -25,6 +26,7 @@
 #include "identity/session_service.hpp"
 #include "identity/token.hpp"
 #include "oms/market_queue.hpp"
+#include "simulation/controller.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -1092,6 +1094,113 @@ namespace {
         CHECK(check.exec(verifyStopped).one_row()[0].as<bool>());
     }
 
+    void verifySimulation(
+        const drogon::HttpClientPtr& client,
+        test::IdentitySchema& schema,
+        const IssuedTokens& trader,
+        const IssuedTokens& admin
+    ) {
+        using namespace drogon;
+        using namespace std::chrono_literals;
+        const auto call =
+            [&](const std::string& action, const IssuedTokens& tokens, HttpStatusCode expected) {
+                const auto method = action == "state" ? Get : Post;
+                const auto response =
+                    send(client, method, "/api/v1/simulation/" + action, {.access = tokens.access});
+                REQUIRE(response->statusCode() == expected);
+                return jsonBody(response);
+            };
+
+        for (const auto action : {"state", "start", "pause", "resume", "stop"}) {
+            call(action, trader, k403Forbidden);
+        }
+
+        CHECK(call("state", admin, k200OK)["state"] == "PAUSED");
+        call("start", admin, k409Conflict);
+
+        {
+            constexpr auto configure = R"sql(
+                INSERT INTO users (id, email, name, pwd_hash)
+                VALUES (950, 'bot@simulation.test', 'Bot', '!');
+                INSERT INTO accounts (user_id, asset_id, account_type, balance)
+                VALUES (950, 900, 'USER', 1);
+                UPDATE markets SET status = 'INACTIVE' WHERE id = 900;
+                INSERT INTO simulation_markets (market_id, reference_price) VALUES (900, 100);
+                INSERT INTO simulation_bots (user_id, market_id, strategy, buy_weight)
+                VALUES (950, 900, 'MAKER', 0);
+            )sql";
+            pqxx::work tx(schema.admin);
+            tx.exec(configure);
+            tx.commit();
+        }
+
+        pqxx::nontransaction tx(schema.admin);
+        const auto count = [&] {
+            constexpr auto orders = "SELECT COUNT(*) FROM orders WHERE user_id = 950";
+            return tx.exec(orders).one_row()[0].as<int>();
+        };
+        const auto waitForOrder = [&](int previous) {
+            const auto deadline = std::chrono::steady_clock::now() + 3s;
+            while (count() == previous && std::chrono::steady_clock::now() < deadline) {
+                std::this_thread::sleep_for(10ms);
+            }
+            REQUIRE(count() > previous);
+        };
+
+        call("resume", admin, k422UnprocessableEntity);
+        CHECK(call("state", admin, k200OK)["state"] == "PAUSED");
+
+        constexpr auto activateMarket = "UPDATE markets SET status = 'ACTIVE' WHERE id = 900";
+        constexpr auto blockBot = "UPDATE users SET status = 'BLOCKED' WHERE id = 950";
+        constexpr auto activateBot = "UPDATE users SET status = 'ACTIVE' WHERE id = 950";
+        tx.exec(activateMarket);
+        tx.exec(blockBot);
+        call("resume", admin, k422UnprocessableEntity);
+        tx.exec(activateBot);
+
+        CHECK(count() == 0);
+        CHECK(call("resume", admin, k200OK)["state"] == "RUNNING");
+        waitForOrder(0);
+        call("resume", admin, k409Conflict);
+
+        CHECK(call("pause", admin, k200OK)["state"] == "PAUSED");
+        const auto paused = count();
+        std::this_thread::sleep_for(250ms);
+        CHECK(count() == paused);
+
+        CHECK(call("resume", admin, k200OK)["state"] == "RUNNING");
+        waitForOrder(paused);
+
+        CHECK(call("stop", admin, k200OK)["state"] == "STOPPED");
+        const auto stopped = count();
+        CHECK(call("stop", admin, k200OK)["state"] == "STOPPED");
+        call("pause", admin, k409Conflict);
+        call("resume", admin, k409Conflict);
+        std::this_thread::sleep_for(250ms);
+        CHECK(count() == stopped);
+
+        tx.exec(blockBot);
+        call("start", admin, k422UnprocessableEntity);
+        CHECK(call("state", admin, k200OK)["state"] == "STOPPED");
+        tx.exec(activateBot);
+
+        constexpr auto longInterval = "UPDATE simulation_control SET interval_ms = 3600000";
+        constexpr auto shortInterval = "UPDATE simulation_control SET interval_ms = 100";
+        tx.exec(longInterval);
+        CHECK(call("start", admin, k200OK)["state"] == "RUNNING");
+        waitForOrder(stopped);
+        CHECK(call("stop", admin, k200OK)["state"] == "STOPPED");
+
+        const auto afterLongInterval = count();
+        tx.exec(shortInterval);
+        CHECK(call("start", admin, k200OK)["state"] == "RUNNING");
+        waitForOrder(afterLongInterval);
+        CHECK(call("stop", admin, k200OK)["state"] == "STOPPED");
+
+        constexpr auto persisted = "SELECT state FROM simulation_control";
+        CHECK(tx.exec(persisted).one_row()[0].as<std::string>() == "STOPPED");
+    }
+
     void verifyAuthFlow(
         const drogon::HttpClientPtr& client,
         test::IdentitySchema& schema,
@@ -1192,6 +1301,7 @@ namespace {
         verifyMarketData(client, schema, trader, traderId);
         verifyCandles(client, schema, trader);
         verifyCancellation(client, schema, trader, admin);
+        verifySimulation(client, schema, trader, admin);
         CHECK(
             send(client, drogon::Get, "/api/v1/test/role", {.access = trader.access})
                 ->statusCode() == drogon::k403Forbidden
@@ -1339,6 +1449,15 @@ TEST_CASE(
     database::SessionRepository sessionRepository(db);
     database::CatalogRepository catalogRepository;
     oms::MarketQueue marketQueue(16, std::chrono::seconds(5));
+    {
+        pqxx::work tx(schema.admin);
+        constexpr auto interrupted =
+            "UPDATE simulation_control SET state = 'RUNNING', interval_ms = 100";
+        tx.exec(interrupted);
+        tx.commit();
+    }
+    simulation::Controller controller(db, marketQueue);
+    controller.initialize();
     catalog::CatalogService catalogService(db, catalogRepository, marketQueue);
     const app::AuthConfig authConfig;
     auto hasher = std::make_shared<identity::PasswordHasher>(authConfig.password_max_in_flight);
@@ -1364,6 +1483,7 @@ TEST_CASE(
     server::registerAccountRoute(db, sessions);
     server::registerTransferRoutes(db, sessions);
     server::registerOrderRoutes(db, marketQueue, sessions);
+    server::registerSimulationRoutes(controller, sessions);
     registerTestRoutes(sessions);
     server::registerCatalogRoutes(catalogService, sessions);
     server::registerMarketDataRoutes(db, sessions);
