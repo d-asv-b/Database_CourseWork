@@ -37,6 +37,8 @@ namespace exchange::types {
             // Минимальный объём проверяется только при приёме заявки.
             void validateOrderQuantity(const Quantity& quantity) const;
 
+            void validateFillQuantity(const Quantity& quantity) const;
+
             // Начальный бюджет MARKET BUY должен быть положительным и кратным единице котируемого актива.
             void validateBudget(const Amount& budget) const;
 

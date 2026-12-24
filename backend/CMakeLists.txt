@@ -35,6 +35,12 @@ target_link_libraries(exchange_conversions PUBLIC exchange_domain JsonCpp::JsonC
 add_library(exchange_matching src/matching/order_book.cpp)
 target_link_libraries(exchange_matching PUBLIC exchange_domain)
 
+add_library(exchange_orders
+    src/db/order_repository.cpp
+    src/oms/order.cpp
+)
+target_link_libraries(exchange_orders PUBLIC exchange_conversions)
+
 add_library(exchange_identity
     src/db/identity_repository.cpp
     src/identity/password.cpp
@@ -92,6 +98,19 @@ if(BUILD_TESTING)
             LABELS integration
             TIMEOUT 30
     )
+
+    add_executable(order_repository_tests
+        tests/integration/order_repository.cpp
+        src/db/database.cpp
+        src/app/config.cpp
+    )
+    target_link_libraries(order_repository_tests PRIVATE
+        exchange_orders spdlog::spdlog Catch2::Catch2WithMain
+    )
+    target_compile_definitions(order_repository_tests PRIVATE
+        MIGRATIONS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../database/migrations"
+    )
+    catch_discover_tests(order_repository_tests PROPERTIES LABELS integration TIMEOUT 30)
 
     add_executable(identity_tests
         tests/unit/registration.cpp
