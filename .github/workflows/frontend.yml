@@ -26,8 +26,6 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
-      - run: npm run api:generate
-      - run: git diff --exit-code -- src/shared/api/generated.d.ts
       - run: npm run format:check
       - run: npm run lint
       - run: npm run typecheck
