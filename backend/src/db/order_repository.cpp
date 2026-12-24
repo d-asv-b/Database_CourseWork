@@ -168,12 +168,6 @@ namespace exchange::database {
         };
     }
 
-    oms::Order OrderRepository::create(Transaction& tx, const oms::PlaceOrder& command) const {
-        const auto market = lockMarket(tx, command.marketId);
-        oms::validateOrderAdmission(command, market.status, market.rules);
-        return insertAccepted(tx, command);
-    }
-
     oms::Order OrderRepository::insertAccepted(
         Transaction& tx,
         const oms::PlaceOrder& command

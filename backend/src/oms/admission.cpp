@@ -11,6 +11,7 @@ namespace exchange::oms {
         const PlaceOrder& command
     ) {
         using database::ReservationRepository;
+
         const database::OrderRepository orders;
         const auto market = orders.lockMarket(tx, command.marketId);
         validateOrderAdmission(command, market.status, market.rules);
@@ -21,14 +22,21 @@ namespace exchange::oms {
                             : command.type == types::OrderType::Limit
                                 ? types::notional(*command.price, command.quantity)
                                 : *command.maxQuoteAmount;
-        const auto account =
-            ReservationRepository::lockFundedAccount(tx, command.userId, asset, amount);
+
+        const auto account = ReservationRepository::lockFundedAccount(
+            tx,
+            command.userId,
+            asset,
+            amount
+        );
+
         if (!account) {
             return std::unexpected(AdmissionError::InsufficientFunds);
         }
 
         auto order = orders.insertAccepted(tx, command);
         auto reservation = ReservationRepository::create(tx, *account, order.id, amount);
+
         return AcceptedOrder{std::move(order), std::move(reservation)};
     }
 }

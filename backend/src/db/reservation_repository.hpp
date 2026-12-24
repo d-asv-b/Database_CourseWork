@@ -46,6 +46,7 @@ namespace exchange::database {
             // OMS предварительно блокирует рынок, ордера и счета по возрастанию ID.
             [[nodiscard]]
             static Reservation lock(Transaction& tx, types::OrderId order);
+
             [[nodiscard]]
             static Reservation consume(
                 Transaction& tx,
@@ -53,6 +54,7 @@ namespace exchange::database {
                 const types::Amount& spent,
                 const types::Amount& left
             );
+
             [[nodiscard]]
             static Reservation release(Transaction& tx, const Reservation& locked);
     };

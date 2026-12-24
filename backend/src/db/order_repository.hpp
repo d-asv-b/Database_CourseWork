@@ -38,8 +38,6 @@ namespace exchange::database {
         public:
             [[nodiscard]]
             OrderMarket lockMarket(Transaction& tx, types::MarketId id) const;
-            [[nodiscard]]
-            oms::Order create(Transaction& tx, const oms::PlaceOrder& command) const;
 
             // Сохраняет структурно корректную заявку, отклонённую по бизнес-правилу.
             [[nodiscard]]

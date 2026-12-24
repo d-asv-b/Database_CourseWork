@@ -34,8 +34,14 @@ namespace exchange::database {
                     AND status = 'ACTIVE' AND remaining_amount = $6
                 RETURNING *
             )sql",
-                pqxx::
-                    params{left, status, locked.id, locked.account, locked.order, locked.remaining}
+                pqxx::params{
+                    left,
+                    status,
+                    locked.id,
+                    locked.account,
+                    locked.order,
+                    locked.remaining
+                }
             ));
         }
     }
@@ -59,20 +65,20 @@ namespace exchange::database {
         const auto id = account.one_row()[0].as<AccountId>();
         // Новый снимок READ COMMITTED после ожидания конкурентного резерва.
         const auto available = tx.exec(
-                                     R"sql(
-            SELECT balance - COALESCE((
-                SELECT SUM(remaining_amount) FROM reservations
-                WHERE account_id = $1 AND status = 'ACTIVE'
-            ), 0)
-            FROM accounts WHERE id = $1
-        )sql",
-                                     pqxx::params{id}
-        )
-                                   .one_row()[0]
-                                   .as<Amount>();
+            R"sql(
+                SELECT balance - COALESCE((
+                    SELECT SUM(remaining_amount) FROM reservations
+                    WHERE account_id = $1 AND status = 'ACTIVE'
+                ), 0)
+                FROM accounts WHERE id = $1
+            )sql",
+            pqxx::params{id}
+        ).one_row()[0].as<Amount>();
+
         if (available < required) {
             return std::nullopt;
         }
+
         return id;
     }
 
