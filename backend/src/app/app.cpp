@@ -3,6 +3,7 @@
 #include "api/accounts.hpp"
 #include "api/authentication.hpp"
 #include "api/catalog.hpp"
+#include "api/orders.hpp"
 #include "api/registration.hpp"
 #include "api/transfers.hpp"
 #include "config.hpp"
@@ -55,6 +56,7 @@ namespace exchange::app {
         server::registerIdentityRoute(_registration);
         server::registerAccountRoute(_db, _sessions);
         server::registerTransferRoutes(_db, _sessions);
+        server::registerOrderRoutes(_db, _marketQueue, _sessions);
         server::registerAuthenticationRoutes(
             _authentication,
             _sessions,

@@ -43,6 +43,7 @@ namespace exchange::oms {
             std::mutex mutex;
             std::condition_variable wake;
             std::map<MarketId, Lane> markets;
+            std::map<MarketId, BookSlot> books;
             std::deque<MarketId> ready;
             std::size_t outstanding{};
             const std::size_t capacity;
@@ -96,11 +97,31 @@ namespace exchange::oms {
                 return next;
             }
 
+            BookSlot acquireBook(MarketId market) {
+                std::lock_guard lock(mutex);
+                auto& slot = books[market];
+                if (!slot) {
+                    slot = std::make_shared<std::optional<matching::OrderBook>>();
+                }
+
+                return slot;
+            }
+
             void finish(MarketId market, Status status) {
                 std::deque<Job> rejected;
                 {
                     std::lock_guard lock(mutex);
                     auto lane = markets.find(market);
+
+                    const auto book = books.find(market);
+                    if (book != books.end() && book->second) {
+                        const bool discard =
+                            status == Status::CommitUnknown || !book->second->has_value();
+                        if (discard) {
+                            books.erase(book);
+                        }
+                    }
+
                     --outstanding;
                     lane->second.running = false;
 
@@ -177,8 +198,12 @@ namespace exchange::oms {
                     try {
                         job.start(finish);
                     }
+                    catch (const std::exception& error) {
+                        spdlog::error("Market {} command failed: {}", market.value(), error.what());
+                        finish(Status::CommitUnknown);
+                    }
                     catch (...) {
-                        // После исключения запуск мог уже изменить БД.
+                        spdlog::error("Unknown command exception on market {}", market.value());
                         finish(Status::CommitUnknown);
                     }
                 }
@@ -204,6 +229,16 @@ namespace exchange::oms {
         if (status != Status::OK) {
             notify(done, status);
         }
+    }
+
+    void MarketQueue::submitWithBook(MarketId market, BookStart start, Completion done) {
+        submit(
+            market,
+            [state = _state, market, start = std::move(start)](Completion finish) {
+                start(state->acquireBook(market), std::move(finish));
+            },
+            std::move(done)
+        );
     }
 
     void MarketQueue::stop() {

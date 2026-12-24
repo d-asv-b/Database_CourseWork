@@ -6,6 +6,7 @@
 #include "api/authorization.hpp"
 #include "api/catalog.hpp"
 #include "api/http.hpp"
+#include "api/orders.hpp"
 #include "api/registration.hpp"
 #include "api/transfers.hpp"
 #include "app/config.hpp"
@@ -556,6 +557,200 @@ namespace {
         CHECK(jsonBody(other)["items"].empty());
     }
 
+    void verifyOrders(
+        const drogon::HttpClientPtr& client,
+        test::IdentitySchema& schema,
+        const IssuedTokens& buyer,
+        const IssuedTokens& seller,
+        const std::string& buyerId,
+        const std::string& sellerId
+    ) {
+        using namespace drogon;
+        constexpr auto path = "/api/v1/orders";
+
+        {
+            constexpr auto insertAssets = R"sql(
+                INSERT INTO assets VALUES
+                    (900, 'TXB', 'Trade Base', 8),
+                    (901, 'TXQ', 'Trade Quote', 6)
+            )sql";
+            constexpr auto insertMarket = R"sql(
+                INSERT INTO markets VALUES (900, 900, 901, 0.01, 0.001, 0.005, 'ACTIVE')
+            )sql";
+            constexpr auto insertAccounts = R"sql(
+                INSERT INTO accounts (user_id, asset_id, account_type, balance) VALUES
+                    ($1, 901, 'USER', 10),
+                    ($2, 900, 'USER', 0.035)
+            )sql";
+
+            pqxx::work tx(schema.admin);
+            tx.exec(insertAssets);
+            tx.exec(insertMarket);
+            tx.exec(insertAccounts, pqxx::params{buyerId, sellerId});
+            tx.commit();
+        }
+
+        auto post = [&](std::string_view token, std::string_view body, HttpStatusCode expected) {
+            const auto response = send(client, Post, path, {.body = body, .access = token});
+            REQUIRE(response->statusCode() == expected);
+            return jsonBody(response);
+        };
+
+        auto get = [&](std::string_view token, const std::string& id) {
+            return send(client, Get, std::string(path) + "/" + id, {.access = token});
+        };
+
+        CHECK(send(client, Get, path)->statusCode() == k401Unauthorized);
+
+        const auto initial = send(client, Get, path, {.access = buyer.access});
+        REQUIRE(initial->statusCode() == k200OK);
+        const auto previous = jsonBody(initial)["items"];
+
+        const auto invalid = post(
+            buyer.access,
+            R"({"market_id":"900","side":"BUY","order_type":"MARKET","quantity":"0.02"})",
+            k422UnprocessableEntity
+        );
+        CHECK(invalid["code"].asString() == "INVALID_ORDER");
+
+        const auto empty = post(
+            buyer.access,
+            R"({"market_id":"900","side":"BUY","order_type":"MARKET","quantity":"0.02","max_quote_amount":"2"})",
+            k201Created
+        );
+        CHECK(empty["status"].asString() == "CANCELED");
+        CHECK_FALSE(empty["matching_pending"].asBool());
+
+        const auto rejected = post(
+            buyer.access,
+            R"({"market_id":"900","side":"BUY","order_type":"LIMIT","quantity":"0.5","price":"100"})",
+            k422UnprocessableEntity
+        );
+        CHECK(rejected["code"].asString() == "INSUFFICIENT_FUNDS");
+
+        const auto ask = post(
+            seller.access,
+            R"({"market_id":"900","side":"SELL","order_type":"LIMIT","quantity":"0.02","price":"100"})",
+            k201Created
+        );
+        CHECK(ask["status"].asString() == "OPEN");
+        CHECK_FALSE(ask["matching_pending"].asBool());
+        const auto askId = ask["id"].asString();
+
+        const auto limit = post(
+            buyer.access,
+            R"({"market_id":"900","side":"BUY","order_type":"LIMIT","quantity":"0.01","price":"110"})",
+            k201Created
+        );
+        CHECK(limit["status"].asString() == "FILLED");
+
+        const auto partial = get(seller.access, askId);
+        REQUIRE(partial->statusCode() == k200OK);
+        CHECK(jsonBody(partial)["status"].asString() == "PARTIALLY_FILLED");
+        CHECK(get(buyer.access, askId)->statusCode() == k404NotFound);
+
+        const auto market = post(
+            buyer.access,
+            R"({"market_id":"900","side":"BUY","order_type":"MARKET","quantity":"0.02","max_quote_amount":"1.1"})",
+            k201Created
+        );
+        CHECK(market["status"].asString() == "CANCELED");
+        CHECK(market["filled_quantity"].asString() == "0.01");
+
+        const auto filled = get(seller.access, askId);
+        REQUIRE(filled->statusCode() == k200OK);
+        CHECK(jsonBody(filled)["status"].asString() == "FILLED");
+
+        const auto history = send(client, Get, path, {.access = buyer.access});
+        REQUIRE(history->statusCode() == k200OK);
+        const auto items = jsonBody(history)["items"];
+        REQUIRE(items.size() == previous.size() + 3);
+        CHECK(items[0] == market);
+        CHECK(items[1] == limit);
+        CHECK(items[2] == empty);
+        for (Json::ArrayIndex i = 0; i < previous.size(); ++i) {
+            CHECK(items[i + 3] == previous[i]);
+        }
+        CHECK(jsonBody(history)["next_before"].isNull());
+
+        // На втором уровне бюджета хватает на три шага, остаток 0.01 освобождается.
+        const auto first = post(
+            seller.access,
+            R"({"market_id":"900","side":"SELL","order_type":"LIMIT","quantity":"0.005","price":"100"})",
+            k201Created
+        );
+        const auto second = post(
+            seller.access,
+            R"({"market_id":"900","side":"SELL","order_type":"LIMIT","quantity":"0.005","price":"110"})",
+            k201Created
+        );
+        const auto capped = post(
+            buyer.access,
+            R"({"market_id":"900","side":"BUY","order_type":"MARKET","quantity":"0.01","max_quote_amount":"0.84"})",
+            k201Created
+        );
+        CHECK(capped["status"].asString() == "CANCELED");
+        CHECK(capped["filled_quantity"].asString() == "0.008");
+        CHECK_FALSE(capped["matching_pending"].asBool());
+        CHECK(
+            jsonBody(get(seller.access, first["id"].asString()))["status"].asString() == "FILLED"
+        );
+
+        const auto maker = jsonBody(get(seller.access, second["id"].asString()));
+        CHECK(maker["remaining_quantity"].asString() == "0.002");
+
+        const auto bid = post(
+            buyer.access,
+            R"({"market_id":"900","side":"BUY","order_type":"LIMIT","quantity":"0.007","price":"110"})",
+            k201Created
+        );
+        CHECK(bid["status"].asString() == "PARTIALLY_FILLED");
+        CHECK_FALSE(bid["matching_pending"].asBool());
+
+        const auto sold = post(
+            buyer.access,
+            R"({"market_id":"900","side":"SELL","order_type":"MARKET","quantity":"0.005"})",
+            k201Created
+        );
+        CHECK(sold["status"].asString() == "CANCELED");
+        CHECK(sold["filled_quantity"].asString() == "0");
+
+        const auto sale = post(
+            seller.access,
+            R"({"market_id":"900","side":"SELL","order_type":"MARKET","quantity":"0.005"})",
+            k201Created
+        );
+        CHECK(sale["status"].asString() == "FILLED");
+        CHECK(sale["filled_quantity"].asString() == "0.005");
+        CHECK(jsonBody(get(buyer.access, bid["id"].asString()))["status"].asString() == "FILLED");
+
+        constexpr auto verifyTotals = R"sql(
+            SELECT
+                (SELECT COUNT(*) FROM trades WHERE market_id = 900) = 6,
+                (
+                    SELECT COUNT(*)
+                    FROM reservations AS r
+                    JOIN orders AS o ON o.id = r.order_id
+                    WHERE o.market_id = 900
+                ) = 10,
+                NOT EXISTS (
+                    SELECT FROM reservations AS r
+                    JOIN orders AS o ON o.id = r.order_id
+                    WHERE o.market_id = 900 AND r.status = 'ACTIVE'
+                ),
+                (SELECT balance FROM accounts WHERE user_id = $1 AND asset_id = 901) = 6.4,
+                (SELECT balance FROM accounts WHERE user_id = $2 AND asset_id = 901) = 3.6,
+                (SELECT balance FROM accounts WHERE user_id = $1 AND asset_id = 900) = 0.035,
+                (SELECT balance FROM accounts WHERE user_id = $2 AND asset_id = 900) = 0
+        )sql";
+
+        pqxx::nontransaction check(schema.admin);
+        const auto totals = check.exec(verifyTotals, pqxx::params{buyerId, sellerId});
+        for (const auto& value : totals.one_row_ref()) {
+            CHECK(value.as<bool>());
+        }
+    }
+
     void verifyAuthFlow(
         const drogon::HttpClientPtr& client,
         test::IdentitySchema& schema,
@@ -652,6 +847,7 @@ namespace {
         verifyStoredTokens(schema, trader);
         verifyAccounts(client, schema, trader, admin, traderId, adminId);
         verifyTransfers(client, schema, trader, admin);
+        verifyOrders(client, schema, trader, admin, traderId, adminId);
         CHECK(
             send(client, drogon::Get, "/api/v1/test/role", {.access = trader.access})
                 ->statusCode() == drogon::k403Forbidden
@@ -823,6 +1019,7 @@ TEST_CASE(
     );
     server::registerAccountRoute(db, sessions);
     server::registerTransferRoutes(db, sessions);
+    server::registerOrderRoutes(db, marketQueue, sessions);
     registerTestRoutes(sessions);
     server::registerCatalogRoutes(catalogService, sessions);
 

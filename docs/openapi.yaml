@@ -1047,6 +1047,95 @@ paths:
           $ref: '#/components/responses/DatabaseError'
         '504':
           $ref: '#/components/responses/DatabaseError'
+  /orders:
+    post:
+      operationId: placeOrder
+      summary: Разместить заявку LIMIT или MARKET
+      description: >-
+        После сетевого тайм-аута или COMMIT_UNKNOWN результат размещения неизвестен.
+        Перед повторной отправкой проверьте список своих заявок. Повторный POST может
+        создать новую заявку. Неисполненный остаток MARKET отменяется по правилу IOC.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [market_id, side, order_type, quantity]
+              properties:
+                market_id: {type: string}
+                side: {type: string, enum: [BUY, SELL]}
+                order_type: {type: string, enum: [LIMIT, MARKET]}
+                quantity: {type: string}
+                price: {type: string, nullable: true, description: Обязательно для LIMIT}
+                max_quote_amount:
+                  type: string
+                  nullable: true
+                  description: Обязательно для MARKET BUY
+      responses:
+        '201':
+          description: Текущее состояние заявки после обработки
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+        '400': {description: Некорректное тело запроса}
+        '401': {description: Требуется действующий access-токен}
+        '404': {description: Рынок не найден}
+        '422': {description: Нарушены правила рынка или недостаточно средств}
+        '500': {description: Ошибка обработки или неизвестный результат фиксации}
+        '503': {description: Рынок или БД недоступны либо очередь переполнена}
+        '504': {description: Истёк срок ожидания}
+    get:
+      operationId: listOrders
+      summary: История собственных заявок
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: before
+          in: query
+          schema: {type: string}
+          description: ID из next_before предыдущей страницы
+      responses:
+        '200':
+          description: До 50 заявок от новых к старым
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_before]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Order'
+                  next_before: {type: string, nullable: true}
+        '400': {description: Некорректный курсор}
+        '401': {description: Требуется действующий access-токен}
+        '404': {description: Заявка курсора не найдена}
+  /orders/{id}:
+    get:
+      operationId: getOrder
+      summary: Получить собственную заявку
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string}
+      responses:
+        '200':
+          description: Состояние заявки
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+        '401': {description: Требуется действующий access-токен}
+        '404': {description: Заявка недоступна}
 components:
   securitySchemes:
     bearerAuth:
@@ -1057,6 +1146,23 @@ components:
       in: cookie
       name: refresh_token
   schemas:
+    Order:
+      type: object
+      required: [id, market_id, side, order_type, status, quantity, filled_quantity,
+                 remaining_quantity, price, created_at, updated_at, matching_pending]
+      properties:
+        id: {type: string}
+        market_id: {type: string}
+        side: {type: string, enum: [BUY, SELL]}
+        order_type: {type: string, enum: [LIMIT, MARKET]}
+        status: {type: string, enum: [OPEN, PARTIALLY_FILLED, FILLED, CANCELED, REJECTED]}
+        quantity: {type: string}
+        filled_quantity: {type: string}
+        remaining_quantity: {type: string}
+        price: {type: string, nullable: true}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time, nullable: true}
+        matching_pending: {type: boolean}
     Transfer:
       type: object
       required: [id, account_id, asset_id, direction, amount, request_key, status, created_at, completed_at]

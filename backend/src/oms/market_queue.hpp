@@ -2,6 +2,7 @@
 
 #include "db/database.hpp"
 #include "domain/id.hpp"
+#include "matching/order_book.hpp"
 
 #include <chrono>
 #include <cstddef>
@@ -24,6 +25,11 @@ namespace exchange::oms {
             ~MarketQueue();
 
             void submit(types::MarketId market, Start start, database::Completion done);
+            // Стакан доступен исключительно текущей команде рынка до вызова finish.
+            using BookSlot = std::shared_ptr<std::optional<matching::OrderBook>>;
+            using BookStart = std::function<void(BookSlot, database::Completion)>;
+            void submitWithBook(types::MarketId market, BookStart start, database::Completion done);
+
             // Вызывается управляющим потоком до остановки Database.
             void stop();
 
