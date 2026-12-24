@@ -67,7 +67,10 @@ namespace exchange::server::http {
 
         drogon::HttpResponsePtr preflight(const drogon::HttpRequestPtr& request, const std::string& allowed_origin) {
             static const std::set<std::string_view> allowed_headers{
-                "Content-Type", "X-Correlation-Id", "Authorization", "X-CSRF-Protection"
+                "Content-Type",
+                "X-Correlation-Id",
+                "Authorization",
+                "X-CSRF-Protection"
             };
             auto response = drogon::HttpResponse::newOptionsResponse(
                 request,

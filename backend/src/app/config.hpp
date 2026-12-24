@@ -46,13 +46,13 @@ namespace exchange::app {
     };
 
     struct AuthConfig {
-        std::chrono::seconds access_ttl{900};
-        std::chrono::seconds refresh_ttl{604800};
-        std::chrono::seconds login_window{60};
-        std::size_t login_email_limit = 5;
-        std::size_t login_ip_limit = 30;
-        std::size_t password_max_in_flight = 4;
-        bool secure_cookie = true;
+            std::chrono::seconds access_ttl{900};
+            std::chrono::seconds refresh_ttl{604800};
+            std::chrono::seconds login_window{60};
+            std::size_t login_email_limit = 5;
+            std::size_t login_ip_limit = 30;
+            std::size_t password_max_in_flight = 4;
+            bool secure_cookie = true;
     };
 
     struct Config {
