@@ -12,7 +12,7 @@
 
 namespace exchange::identity {
     AuthenticationService::AuthenticationService(
-        database::SessionRepository& repository,
+        database::IdentityRepository& repository,
         SessionService& sessions,
         PasswordHasher& hasher,
         const app::AuthConfig& config

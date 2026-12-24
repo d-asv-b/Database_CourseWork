@@ -14,10 +14,9 @@
 namespace exchange::database {
     class Database;
 
-    struct Credentials {
-            types::UserId userId;
-            std::string passwordHash;
-            bool active;
+    struct SessionLifetime {
+            std::int64_t accessSeconds{};
+            std::int64_t refreshSeconds{};
     };
 
     class SessionRepository {
@@ -29,9 +28,7 @@ namespace exchange::database {
 
             explicit SessionRepository(Database& db);
 
-            void findCredentials(std::string email, Completion<std::optional<Credentials>> done);
-
-            // Время жизни access-токена в целых секундах. Ноль означает отказ.
+            // Остаток времени в целых секундах. Нулевые сроки означают отказ.
             void create(
                 types::UserId userId,
                 identity::ClientInfo client,
@@ -39,7 +36,7 @@ namespace exchange::database {
                 std::string refreshHash,
                 std::chrono::seconds accessTtl,
                 std::chrono::seconds refreshTtl,
-                Completion<std::int64_t> done
+                Completion<SessionLifetime> done
             );
 
             // Заменяет оба хеша в одной транзакции и сохраняет исходный срок сессии.
@@ -48,7 +45,7 @@ namespace exchange::database {
                 std::string accessHash,
                 std::string refreshHash,
                 std::chrono::seconds accessTtl,
-                Completion<std::int64_t> done
+                Completion<SessionLifetime> done
             );
 
             void authenticate(

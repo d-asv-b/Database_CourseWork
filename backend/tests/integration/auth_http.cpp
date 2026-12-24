@@ -1,4 +1,5 @@
 #include "identity_schema.hpp"
+#include "test_database.hpp"
 
 #include "api/authentication.hpp"
 #include "api/authorization.hpp"
@@ -17,6 +18,8 @@
 #include "identity/session_service.hpp"
 #include "identity/token.hpp"
 
+#include <algorithm>
+#include <cctype>
 #include <cstddef>
 #include <exception>
 #include <memory>
@@ -107,7 +110,19 @@ namespace {
             std::string refresh;
     };
 
-    IssuedTokens issuedTokens(const drogon::HttpResponsePtr& response) {
+    void verifyStoredTokens(test::IdentitySchema& schema, const IssuedTokens& tokens) {
+        pqxx::read_transaction tx(schema.admin);
+        const auto matches = tx.exec(
+            "SELECT id FROM user_sessions WHERE access_token_hash = $1 AND refresh_token_hash = $2",
+            pqxx::params{
+                identity::Token::hash(tokens.access),
+                identity::Token::hash(tokens.refresh)
+            }
+        );
+        REQUIRE(matches.size() == 1);
+    }
+
+    IssuedTokens issuedTokens(const drogon::HttpResponsePtr& response, bool rotated = false) {
         REQUIRE(response->statusCode() == drogon::k200OK);
         const auto& json = jsonBody(response);
         REQUIRE(json["access_token"].isString());
@@ -123,7 +138,13 @@ namespace {
         CHECK(cookie.isSecure());
         CHECK(cookie.path() == "/api/v1/auth");
         CHECK(cookie.sameSite() == drogon::Cookie::SameSite::kStrict);
-        CHECK(cookie.maxAge() == 604800);
+        if (rotated) {
+            CHECK(cookie.maxAge() > 0);
+            CHECK(cookie.maxAge() <= 3600);
+        }
+        else {
+            CHECK(cookie.maxAge() == 604800);
+        }
         auto access = json["access_token"].asString();
         REQUIRE(identity::Token::valid(access));
         REQUIRE(identity::Token::valid(cookie.value()));
@@ -138,6 +159,11 @@ namespace {
             response->setStatusCode(drogon::k204NoContent);
             callback(response);
         };
+        server::http::register_route(
+            "/api/v1/test/role",
+            drogon::Get,
+            server::requireRole(sessions, "ADMIN", noContent)
+        );
         server::http::register_route(
             adminPath,
             drogon::Get,
@@ -189,7 +215,13 @@ namespace {
         CHECK(allowed->statusCode() == drogon::k204NoContent);
         CHECK(allowed->getHeader("access-control-allow-origin") == allowedOrigin);
         CHECK(allowed->getHeader("access-control-allow-credentials") == "true");
-        CHECK_FALSE(allowed->getHeader("access-control-allow-headers").empty());
+        auto headers = allowed->getHeader("access-control-allow-headers");
+        std::ranges::transform(headers, headers.begin(), [](unsigned char c) {
+            return static_cast<char>(std::tolower(c));
+        });
+        CHECK(headers.contains("authorization"));
+        CHECK(headers.contains("x-csrf-protection"));
+        CHECK(allowed->getHeader("access-control-allow-methods").contains("POST"));
 
         const auto denied = preflight("https://untrusted.example");
         CHECK(denied->statusCode() == drogon::k403Forbidden);
@@ -269,13 +301,38 @@ namespace {
             drogon::k403Forbidden
         );
 
+        const auto expectDenied = [&](std::string_view body) {
+            const auto response =
+                send(client, drogon::Post, loginPath, {.csrf = "1", .body = body});
+            REQUIRE(response->statusCode() == drogon::k401Unauthorized);
+            CHECK(jsonBody(response)["code"].asString() == "INVALID_CREDENTIALS");
+            CHECK(response->getCookie(cookieName).value().empty());
+        };
+        expectDenied(R"({"email":"trader@example.com","password":"wrong password"})");
+        {
+            pqxx::nontransaction db(schema.admin);
+            db.exec("UPDATE users SET status = 'BLOCKED' WHERE email = 'trader@example.com'");
+            expectDenied(traderLogin);
+            CHECK(db.exec("SELECT id FROM user_sessions").empty());
+            db.exec("UPDATE users SET status = 'ACTIVE' WHERE email = 'trader@example.com'");
+        }
         const auto trader =
             issuedTokens(send(client, drogon::Post, loginPath, {.csrf = "1", .body = traderLogin}));
         const auto admin =
             issuedTokens(send(client, drogon::Post, loginPath, {.csrf = "1", .body = adminLogin}));
 
-        // Длинный User-Agent не должен мешать входу и обрезается до 256 символов.
-        const std::string longAgent(512, 'a');
+        verifyStoredTokens(schema, trader);
+        CHECK(
+            send(client, drogon::Get, "/api/v1/test/role", {.access = trader.access})
+                ->statusCode() == drogon::k403Forbidden
+        );
+        CHECK(
+            send(client, drogon::Get, "/api/v1/test/role", {.access = admin.access})
+                ->statusCode() == drogon::k204NoContent
+        );
+
+        // Граница в 256 байт проходит внутри многобайтного символа.
+        const auto longAgent = std::string(255, 'a') + "Я";
         client->setUserAgent(longAgent);
         const auto longAgentLogin =
             send(client, drogon::Post, loginPath, {.csrf = "1", .body = traderLogin});
@@ -328,9 +385,19 @@ namespace {
             send(client, drogon::Post, refreshPath, {.csrf = "0", .refresh = trader.refresh})
                 ->statusCode() == drogon::k403Forbidden
         );
+        {
+            pqxx::nontransaction db(schema.admin);
+            db.exec(
+                "UPDATE user_sessions SET expires_at = now() + INTERVAL '1 hour' "
+                "WHERE access_token_hash = $1",
+                pqxx::params{identity::Token::hash(trader.access)}
+            );
+        }
         const auto rotated = issuedTokens(
-            send(client, drogon::Post, refreshPath, {.csrf = "1", .refresh = trader.refresh})
+            send(client, drogon::Post, refreshPath, {.csrf = "1", .refresh = trader.refresh}),
+            true
         );
+        verifyStoredTokens(schema, rotated);
         const bool accessRotated = trader.access != rotated.access;
         const bool refreshRotated = trader.refresh != rotated.refresh;
         CHECK(accessRotated);
@@ -370,15 +437,22 @@ namespace {
                 ->statusCode() == drogon::k401Unauthorized
         );
 
+        const auto secondSession = issuedTokens(longAgentLogin);
+        CHECK(
+            send(client, drogon::Get, mePath, {.access = secondSession.access})->statusCode() ==
+            drogon::k200OK
+        );
+
         const auto wrongCredentials = [&] {
             return send(client, drogon::Post, loginPath, {.csrf = "1", .body = invalidLogin});
         };
         for (std::size_t attempt = 0; attempt < authConfig.login_email_limit; ++attempt) {
-            CHECK(wrongCredentials()->statusCode() == drogon::k401Unauthorized);
+            expectDenied(invalidLogin);
         }
         const auto throttled = wrongCredentials();
         CHECK(throttled->statusCode() == drogon::k429TooManyRequests);
         CHECK_FALSE(throttled->getHeader("retry-after").empty());
+        CHECK(throttled->getHeader("access-control-expose-headers").contains("Retry-After"));
     }
 }
 
@@ -386,10 +460,10 @@ TEST_CASE(
     "HTTP authentication creates, guards, rotates and revokes sessions",
     "[integration][postgres]"
 ) {
-    const auto config = app::Config::load();
-    test::IdentitySchema schema(config.database);
-    database::Database db(config.database, 1);
-    schema.connect(db);
+    const auto config = test::databaseConfig();
+    test::IdentitySchema schema(config);
+    database::Database db(schema.config, 1);
+    db.connect();
 
     database::IdentityRepository registrationRepository(db);
     database::SessionRepository sessionRepository(db);
@@ -402,9 +476,9 @@ TEST_CASE(
         authConfig.refresh_ttl
     );
     identity::AuthenticationService
-        authentication(sessionRepository, sessions, *hasher, authConfig);
+        authentication(registrationRepository, sessions, *hasher, authConfig);
 
-    auto serverConfig = config.server;
+    app::ServerConfig serverConfig;
     serverConfig.cors_origin = allowedOrigin;
     server::http::configure(serverConfig);
     server::registerIdentityRoute(registration);
@@ -412,8 +486,7 @@ TEST_CASE(
         authentication,
         sessions,
         serverConfig,
-        authConfig.secure_cookie,
-        authConfig.refresh_ttl
+        authConfig.secure_cookie
     );
     registerTestRoutes(sessions);
 

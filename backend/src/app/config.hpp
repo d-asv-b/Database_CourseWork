@@ -22,6 +22,8 @@ namespace exchange::app {
         std::string host = "127.0.0.1";
         std::uint16_t port = 5432;
 
+        std::string connection_string;
+        std::string schema;
         std::string name = "exchange";
         std::string user;
         std::string password;

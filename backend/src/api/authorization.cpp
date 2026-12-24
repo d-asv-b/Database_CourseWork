@@ -3,7 +3,9 @@
 #include "db/status.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <exception>
+#include <memory>
 #include <string_view>
 #include <utility>
 #include <variant>
@@ -70,10 +72,8 @@ namespace exchange::server {
         }
     }
 
-    drogon::HttpResponsePtr authError(
-        const drogon::HttpRequestPtr& request,
-        const identity::AuthFailure& failure
-    ) {
+    drogon::HttpResponsePtr
+    authError(const drogon::HttpRequestPtr& request, const identity::AuthFailure& failure) {
         if (const auto* status = std::get_if<database::Status>(&failure)) {
             return http::database_error(request, *status);
         }
@@ -119,10 +119,8 @@ namespace exchange::server {
         );
     }
 
-    http::Handler requireAuthentication(
-        identity::SessionService& sessions,
-        ProtectedHandler handler
-    ) {
+    http::Handler
+    requireAuthentication(identity::SessionService& sessions, ProtectedHandler handler) {
         return [&sessions, handler = std::move(handler)](
                    const drogon::HttpRequestPtr& request,
                    http::Callback&& callback
@@ -133,20 +131,30 @@ namespace exchange::server {
                 return;
             }
 
-            sessions.authenticate(token, [request, callback, handler](auto result) mutable {
-                if (!result) {
-                    callback(authError(request, result.error()));
-                    return;
-                }
+            sessions.authenticate(
+                token,
+                [request, callback = std::move(callback), handler](auto result) mutable {
+                    if (!result) {
+                        callback(authError(request, result.error()));
+                        return;
+                    }
 
-                auto respond = callback;
-                try {
-                    handler(request, *result, std::move(respond));
+                    // Обработчик может передать callback фоновой операции и выбросить исключение.
+                    auto respond =
+                        [sent = std::make_shared<std::atomic_flag>(),
+                         callback = std::move(callback)](const drogon::HttpResponsePtr& response) {
+                            if (!sent->test_and_set()) {
+                                callback(response);
+                            }
+                        };
+                    try {
+                        handler(request, *result, respond);
+                    }
+                    catch (const std::exception&) {
+                        respond(authError(request, identity::AuthError::Internal));
+                    }
                 }
-                catch (const std::exception&) {
-                    callback(authError(request, identity::AuthError::Internal));
-                }
-            });
+            );
         };
     }
 
@@ -164,11 +172,8 @@ namespace exchange::server {
         );
     }
 
-    http::Handler requireRole(
-        identity::SessionService& sessions,
-        std::string role,
-        ProtectedHandler handler
-    ) {
+    http::Handler
+    requireRole(identity::SessionService& sessions, std::string role, ProtectedHandler handler) {
         return requireAccess(
             sessions,
             [role = std::move(role)](const identity::AuthContext& auth) {

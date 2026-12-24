@@ -1,5 +1,6 @@
 #include "app/config.hpp"
 #include "db/database.hpp"
+#include "db/identity_repository.hpp"
 #include "db/session_repository.hpp"
 #include "db/status.hpp"
 #include "identity/authentication_service.hpp"
@@ -11,6 +12,7 @@
 #include <chrono>
 #include <future>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <variant>
@@ -59,7 +61,8 @@ TEST_CASE("Login validates input before lookup and counts equivalent email addre
     database::SessionRepository repository(db);
     SessionService sessions(repository, config.access_ttl, config.refresh_ttl);
     PasswordHasher hasher(1);
-    AuthenticationService service(repository, sessions, hasher, config);
+    database::IdentityRepository users(db);
+    AuthenticationService service(users, sessions, hasher, config);
     constexpr auto password = "a password used in tests only";
 
     auto reject = [&](LoginInput input) {
@@ -76,4 +79,15 @@ TEST_CASE("Login validates input before lookup and counts equivalent email addre
     const auto second =
         loginFailure(service, {"trader@example.com", Password{password}}, "127.0.0.2");
     CHECK(std::get<RateLimited>(second).retryAfter > 0s);
+}
+
+TEST_CASE("Authentication requires a trusted origin and representable cookie lifetime") {
+    app::Config config;
+    CHECK_THROWS_AS(config.validate(), std::runtime_error);
+    config.server.cors_origin = "http://localhost:5173";
+    CHECK_NOTHROW(config.validate());
+    config.auth.refresh_ttl = config.auth.access_ttl;
+    CHECK_THROWS_AS(config.validate(), std::runtime_error);
+    config.auth.refresh_ttl = std::chrono::seconds::max();
+    CHECK_THROWS_AS(config.validate(), std::runtime_error);
 }

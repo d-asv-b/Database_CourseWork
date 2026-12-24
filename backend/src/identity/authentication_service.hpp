@@ -1,7 +1,7 @@
 #pragma once
 
 #include "app/config.hpp"
-#include "db/session_repository.hpp"
+#include "db/identity_repository.hpp"
 #include "identity/auth.hpp"
 #include "identity/login_rate_limiter.hpp"
 #include "identity/password.hpp"
@@ -18,14 +18,14 @@ namespace exchange::identity {
 
     class AuthenticationService {
         private:
-            database::SessionRepository& _repository;
+            database::IdentityRepository& _repository;
             SessionService& _sessions;
             PasswordHasher& _hasher;
             LoginRateLimiter _limiter;
 
         public:
             AuthenticationService(
-                database::SessionRepository& repository,
+                database::IdentityRepository& repository,
                 SessionService& sessions,
                 PasswordHasher& hasher,
                 const app::AuthConfig& config

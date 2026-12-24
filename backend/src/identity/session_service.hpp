@@ -25,7 +25,8 @@ namespace exchange::identity {
     struct SessionTokens {
             Token access;
             Token refresh;
-            std::int64_t expiresIn;
+            std::int64_t expiresIn{};
+            std::chrono::seconds refreshTtl{};
     };
 
     using AuthFailure = std::variant<AuthError, RateLimited, database::Status>;

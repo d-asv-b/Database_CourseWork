@@ -36,10 +36,7 @@ namespace exchange::identity {
             return true;
         };
 
-        if (
-            !consume(_peers, ip, _ipLimit) ||
-            !consume(_emails, email, _emailLimit)
-        ) {
+        if (!consume(_peers, ip, _ipLimit) || !consume(_emails, email, _emailLimit)) {
             return std::chrono::ceil<std::chrono::seconds>(_expires - now);
         }
 

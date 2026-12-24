@@ -8,28 +8,25 @@ namespace exchange::identity {
         // Храним исходные токены только до подтверждения транзакции.
         auto
         issued(std::shared_ptr<SessionTokens> tokens, AuthError denied, SessionCompletion done) {
-            return
-                [
-                    tokens = std::move(tokens),
-                    denied,
-                    done = std::move(done)
-                ](std::expected<std::int64_t, database::Status> result) mutable
-                {
-                    if (!result) {
-                        done(std::unexpected(result.error()));
-                    }
-                    else if (*result <= 0) {
-                        done(std::unexpected(denied));
-                    }
-                    else {
-                        tokens->expiresIn = *result;
-                        done(std::move(*tokens));
-                    }
-                };
+            return [tokens = std::move(tokens), denied, done = std::move(done)](
+                       std::expected<database::SessionLifetime, database::Status> result
+                   ) mutable {
+                if (!result) {
+                    done(std::unexpected(result.error()));
+                }
+                else if (result->accessSeconds <= 0) {
+                    done(std::unexpected(denied));
+                }
+                else {
+                    tokens->expiresIn = result->accessSeconds;
+                    tokens->refreshTtl = std::chrono::seconds{result->refreshSeconds};
+                    done(std::move(*tokens));
+                }
+            };
         }
 
         auto generateTokens() {
-            return std::make_shared<SessionTokens>(Token::generate(), Token::generate(), 0);
+            return std::make_shared<SessionTokens>(Token::generate(), Token::generate());
         }
     }
 

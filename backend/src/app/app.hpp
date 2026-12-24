@@ -29,7 +29,7 @@ namespace exchange::app {
 
         public:
             App(const Config& config);
-            ~App() = default;
+            ~App();
 
             void initialize();
             void start();

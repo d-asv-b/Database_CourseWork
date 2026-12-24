@@ -8,31 +8,6 @@
 namespace exchange::database {
     SessionRepository::SessionRepository(Database& db) : _db(db) {}
 
-    void SessionRepository::findCredentials(
-        std::string email,
-        Completion<std::optional<Credentials>> done
-    ) {
-        _db.query(
-            [email = std::move(email)](Transaction& tx) -> std::optional<Credentials> {
-                const auto found = tx.exec(
-                    "SELECT id, pwd_hash, status = 'ACTIVE' FROM users WHERE email = $1",
-                    pqxx::params{email}
-                );
-                if (found.empty()) {
-                    return std::nullopt;
-                }
-
-                const auto row = found.one_row();
-                return Credentials{
-                    row[0].as<types::UserId>(),
-                    row[1].as<std::string>(),
-                    row[2].as<bool>()
-                };
-            },
-            std::move(done)
-        );
-    }
-
     void SessionRepository::create(
         types::UserId userId,
         identity::ClientInfo client,
@@ -40,7 +15,7 @@ namespace exchange::database {
         std::string refreshHash,
         std::chrono::seconds accessTtl,
         std::chrono::seconds refreshTtl,
-        Completion<std::int64_t> done
+        Completion<SessionLifetime> done
     ) {
         _db.query(
             [userId,
@@ -48,7 +23,7 @@ namespace exchange::database {
              accessHash = std::move(accessHash),
              refreshHash = std::move(refreshHash),
              accessTtl,
-             refreshTtl](Transaction& tx) -> std::int64_t {
+             refreshTtl](Transaction& tx) -> SessionLifetime {
                 const auto inserted = tx.exec(
                     R"sql(
                     WITH active_user AS MATERIALIZED (
@@ -65,7 +40,8 @@ namespace exchange::database {
                         issued_at + $5::bigint * INTERVAL '1 second', issued_at, $6::inet, $7
                     FROM timing
                     WHERE $4::bigint > 0 AND $5::bigint > 0
-                    RETURNING EXTRACT(EPOCH FROM access_expires_at - created_at)::bigint
+                    RETURNING EXTRACT(EPOCH FROM access_expires_at - created_at)::bigint,
+                              EXTRACT(EPOCH FROM expires_at - created_at)::bigint
                     )sql",
                     pqxx::params{
                         userId,
@@ -77,7 +53,11 @@ namespace exchange::database {
                         client.userAgent
                     }
                 );
-                return inserted.empty() ? 0 : inserted.one_row()[0].as<std::int64_t>();
+                if (inserted.empty()) {
+                    return {};
+                }
+                const auto row = inserted.one_row();
+                return {row[0].as<std::int64_t>(), row[1].as<std::int64_t>()};
             },
             std::move(done)
         );
@@ -88,13 +68,13 @@ namespace exchange::database {
         std::string accessHash,
         std::string refreshHash,
         std::chrono::seconds accessTtl,
-        Completion<std::int64_t> done
+        Completion<SessionLifetime> done
     ) {
         _db.query(
             [oldRefreshHash = std::move(oldRefreshHash),
              accessHash = std::move(accessHash),
              refreshHash = std::move(refreshHash),
-             accessTtl](Transaction& tx) -> std::int64_t {
+             accessTtl](Transaction& tx) -> SessionLifetime {
                 // После ожидания блокировки PostgreSQL повторно проверяет старый хеш.
                 const auto updated = tx.exec(
                     R"sql(
@@ -117,11 +97,16 @@ namespace exchange::database {
                     WHERE s.id = timing.id AND s.refresh_token_hash = $1
                       AND $4::bigint > 0
                       AND timing.expires_at >= timing.used_at + INTERVAL '1 second'
-                    RETURNING FLOOR(EXTRACT(EPOCH FROM s.access_expires_at - timing.used_at))::bigint
+                    RETURNING FLOOR(EXTRACT(EPOCH FROM s.access_expires_at - timing.used_at))::bigint,
+                              FLOOR(EXTRACT(EPOCH FROM timing.expires_at - timing.used_at))::bigint
                     )sql",
                     pqxx::params{oldRefreshHash, accessHash, refreshHash, accessTtl.count()}
                 );
-                return updated.empty() ? 0 : updated.one_row()[0].as<std::int64_t>();
+                if (updated.empty()) {
+                    return {};
+                }
+                const auto row = updated.one_row();
+                return {row[0].as<std::int64_t>(), row[1].as<std::int64_t>()};
             },
             std::move(done)
         );
@@ -177,8 +162,16 @@ namespace exchange::database {
         _db.query(
             [refreshHash = std::move(refreshHash)](Transaction& tx) {
                 const auto updated = tx.exec(
-                    "UPDATE user_sessions SET revoked_at = clock_timestamp() "
-                    "WHERE refresh_token_hash = $1 AND revoked_at IS NULL RETURNING id",
+                    // Фиксируем id по снимку на начало запроса. Если refresh успеет
+                    // сменить хеш во время ожидания строки, отзываем ту же сессию.
+                    R"sql(
+                    UPDATE user_sessions
+                    SET revoked_at = clock_timestamp()
+                    WHERE id = (
+                        SELECT id FROM user_sessions WHERE refresh_token_hash = $1
+                    ) AND revoked_at IS NULL
+                    RETURNING id
+                    )sql",
                     pqxx::params{refreshHash}
                 );
                 return !updated.empty();

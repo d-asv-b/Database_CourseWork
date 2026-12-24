@@ -23,8 +23,7 @@ namespace exchange::server {
         constexpr auto csrfHeader = "X-CSRF-Protection";
         constexpr std::size_t maxUserAgentLength = 256;
 
-        // Куки отправляются только доверенным origin, поэтому поддельный запрос
-        // с чужого сайта отклоняется до обращения к базе и проверки пароля.
+        // Проверяем Origin и CSRF-заголовок до обращения к БД.
         bool csrfValid(const drogon::HttpRequestPtr& request, const std::string& allowedOrigin) {
             return !allowedOrigin.empty() && request->getHeader("origin") == allowedOrigin &&
                    request->getHeader(csrfHeader) == "1";
@@ -53,20 +52,21 @@ namespace exchange::server {
         }
 
         identity::ClientInfo clientInfo(const drogon::HttpRequestPtr& request) {
-            auto userAgent = request->getHeader("user-agent");
-            if (userAgent.size() > maxUserAgentLength) {
-                userAgent.resize(maxUserAgentLength);
+            // Для журнала сессий достаточно печатного ASCII. Произвольные байты
+            // заголовка не должны мешать записи сессии в базу UTF-8.
+            auto userAgent = request->getHeader("user-agent").substr(0, maxUserAgentLength);
+            for (char& byte : userAgent) {
+                if (byte < ' ' || byte > '~') {
+                    byte = '?';
+                }
             }
 
             return {request->peerAddr().toIp(), std::move(userAgent)};
         }
 
         // Сырой refresh-токен уходит только в cookie, в теле ответа остаётся access.
-        drogon::HttpResponsePtr issuedResponse(
-            const identity::SessionTokens& tokens,
-            bool secureCookie,
-            std::chrono::seconds refreshTtl
-        ) {
+        drogon::HttpResponsePtr
+        issuedResponse(const identity::SessionTokens& tokens, bool secureCookie) {
             Json::Value body;
             body["access_token"] = std::string{tokens.access.view()};
             body["token_type"] = "Bearer";
@@ -74,7 +74,7 @@ namespace exchange::server {
 
             auto response = http::json_response(body, drogon::k200OK);
             response->addCookie(
-                refreshCookie(std::string{tokens.refresh.view()}, secureCookie, refreshTtl)
+                refreshCookie(std::string{tokens.refresh.view()}, secureCookie, tokens.refreshTtl)
             );
 
             return response;
@@ -85,8 +85,7 @@ namespace exchange::server {
         identity::AuthenticationService& login,
         identity::SessionService& sessions,
         const app::ServerConfig& config,
-        bool secureCookie,
-        std::chrono::seconds refreshTtl
+        bool secureCookie
     ) {
         const auto allowedOrigin = config.cors_origin;
 
@@ -95,8 +94,7 @@ namespace exchange::server {
             drogon::Post,
             [&login,
              allowedOrigin,
-             secureCookie,
-             refreshTtl](const drogon::HttpRequestPtr& request, http::Callback&& callback) {
+             secureCookie](const drogon::HttpRequestPtr& request, http::Callback&& callback) {
                 if (!csrfValid(request, allowedOrigin)) {
                     callback(csrfRejected(request));
                     return;
@@ -109,19 +107,18 @@ namespace exchange::server {
                     return;
                 }
 
-                login.login(
-                    std::move(*input),
-                    clientInfo(request),
-                    [request, callback = std::move(callback), secureCookie, refreshTtl](
-                        identity::AuthResult<identity::SessionTokens> result
-                    ) mutable {
-                        if (!result) {
-                            callback(authError(request, result.error()));
-                            return;
-                        }
-
-                        callback(issuedResponse(*result, secureCookie, refreshTtl));
-                    }
+                http::dispatch(
+                    request,
+                    std::move(callback),
+                    [&login,
+                     input = std::move(*input),
+                     client = clientInfo(request)](auto done) mutable {
+                        login.login(std::move(input), std::move(client), std::move(done));
+                    },
+                    [secureCookie](const identity::SessionTokens& tokens) {
+                        return issuedResponse(tokens, secureCookie);
+                    },
+                    authError
                 );
             }
         );
@@ -131,8 +128,7 @@ namespace exchange::server {
             drogon::Post,
             [&sessions,
              allowedOrigin,
-             secureCookie,
-             refreshTtl](const drogon::HttpRequestPtr& request, http::Callback&& callback) {
+             secureCookie](const drogon::HttpRequestPtr& request, http::Callback&& callback) {
                 if (!csrfValid(request, allowedOrigin)) {
                     callback(csrfRejected(request));
                     return;
@@ -144,18 +140,14 @@ namespace exchange::server {
                     return;
                 }
 
-                sessions.refresh(
-                    refresh,
-                    [request, callback = std::move(callback), secureCookie, refreshTtl](
-                        identity::AuthResult<identity::SessionTokens> result
-                    ) mutable {
-                        if (!result) {
-                            callback(authError(request, result.error()));
-                            return;
-                        }
-
-                        callback(issuedResponse(*result, secureCookie, refreshTtl));
-                    }
+                http::dispatch(
+                    request,
+                    std::move(callback),
+                    [&sessions, refresh](auto done) { sessions.refresh(refresh, std::move(done)); },
+                    [secureCookie](const identity::SessionTokens& tokens) {
+                        return issuedResponse(tokens, secureCookie);
+                    },
+                    authError
                 );
             }
         );

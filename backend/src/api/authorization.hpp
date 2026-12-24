@@ -16,15 +16,11 @@ namespace exchange::server {
     using ProtectedHandler = std::function<
         void(const drogon::HttpRequestPtr&, const identity::AuthContext&, http::Callback&&)>;
 
-    drogon::HttpResponsePtr authError(
-        const drogon::HttpRequestPtr& request,
-        const identity::AuthFailure& failure
-    );
+    drogon::HttpResponsePtr
+    authError(const drogon::HttpRequestPtr& request, const identity::AuthFailure& failure);
 
-    http::Handler requireAuthentication(
-        identity::SessionService& sessions,
-        ProtectedHandler handler
-    );
+    http::Handler
+    requireAuthentication(identity::SessionService& sessions, ProtectedHandler handler);
 
     http::Handler requirePermission(
         identity::SessionService& sessions,
@@ -32,9 +28,6 @@ namespace exchange::server {
         ProtectedHandler handler
     );
 
-    http::Handler requireRole(
-        identity::SessionService& sessions,
-        std::string role,
-        ProtectedHandler handler
-    );
+    http::Handler
+    requireRole(identity::SessionService& sessions, std::string role, ProtectedHandler handler);
 }

@@ -1,6 +1,7 @@
 #include "config.hpp"
 
 #include <charconv>
+#include <limits>
 #include <stdexcept>
 #include <string_view>
 
@@ -183,24 +184,30 @@ namespace exchange::app {
 
     void Config::validate() const {
         std::string_view origin = server.cors_origin;
-        if (!origin.empty()) {
-            if (origin.starts_with("https://")) {
-                origin.remove_prefix(8);
-            }
-            else if (origin.starts_with("http://")) {
-                origin.remove_prefix(7);
-            }
-            else {
-                throw std::runtime_error("SERVER_CORS_ORIGIN must start with http:// or https://");
-            }
-            constexpr std::string_view host_chars =
-                "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-:[]";
-            if (origin.empty() || origin.find_first_not_of(host_chars) != std::string_view::npos) {
-                throw std::runtime_error("SERVER_CORS_ORIGIN must contain only a host and optional port");
-            }
+        if (origin.empty()) {
+            throw std::runtime_error("Set SERVER_CORS_ORIGIN to the trusted frontend origin");
+        }
+        if (origin.starts_with("https://")) {
+            origin.remove_prefix(8);
+        }
+        else if (origin.starts_with("http://")) {
+            origin.remove_prefix(7);
+        }
+        else {
+            throw std::runtime_error("SERVER_CORS_ORIGIN must start with http:// or https://");
+        }
+        constexpr std::string_view host_chars =
+            "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-:[]";
+        if (origin.empty() || origin.find_first_not_of(host_chars) != std::string_view::npos) {
+            throw std::runtime_error(
+                "SERVER_CORS_ORIGIN must contain only a host and optional port"
+            );
         }
         if (logging.format != "text" && logging.format != "json") {
             throw std::runtime_error("LOG_FORMAT must be text or json");
+        }
+        if (auth.refresh_ttl.count() > std::numeric_limits<int>::max()) {
+            throw std::runtime_error("AUTH_REFRESH_TTL exceeds cookie Max-Age range");
         }
         if (auth.refresh_ttl <= auth.access_ttl) {
             throw std::runtime_error("AUTH_REFRESH_TTL must be greater than AUTH_ACCESS_TTL");

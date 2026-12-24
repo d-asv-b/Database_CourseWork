@@ -24,17 +24,22 @@ namespace exchange::app {
           ),
           _registration(_identityRepository, _hasher),
           _sessions(_sessionRepository, config.auth.access_ttl, config.auth.refresh_ttl),
-          _authentication(_sessionRepository, _sessions, *_hasher, config.auth),
+          _authentication(_identityRepository, _sessions, *_hasher, config.auth),
           _api(config.server, _demo, [this](database::Completion done) {
               _db.check_ready(std::move(done));
           }) {}
+
+    App::~App() {
+        // Колбэк БД может запустить проверку пароля. После disconnect новые запросы
+        // к БД получат отказ, пока сервисы ещё живы.
+        _db.disconnect();
+        _hasher->waitForTasks();
+    }
 
     void App::initialize() {
         spdlog::info("Connecting to PostgreSQL...");
         _db.connect();
         spdlog::info("Database connection established.");
-
-        //
 
         spdlog::info("Initializing API...");
         _api.initialize();
@@ -43,8 +48,7 @@ namespace exchange::app {
             _authentication,
             _sessions,
             _config.server,
-            _config.auth.secure_cookie,
-            _config.auth.refresh_ttl
+            _config.auth.secure_cookie
         );
 
         spdlog::info("Application initialized.");

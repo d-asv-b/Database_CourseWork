@@ -382,6 +382,8 @@ paths:
         Токены заменяются атомарно: старый refresh-токен перестаёт действовать сразу после
         успешного обновления, а срок жизни сессии не продлевается. Требует Origin и
         X-CSRF-Protection: 1.
+      security:
+        - refreshCookie: []
       parameters:
         - name: X-Correlation-Id
           in: header
@@ -398,20 +400,20 @@ paths:
           required: true
           schema:
             type: string
-        - name: Cookie
-          in: header
-          required: true
-          schema:
-            type: string
-          description: refresh_token=<токен>
       responses:
+        '500':
+          $ref: '#/components/responses/DatabaseError'
+        '503':
+          $ref: '#/components/responses/DatabaseError'
+        '504':
+          $ref: '#/components/responses/DatabaseError'
         '200':
           description: Оба токена заменены
           headers:
             X-Correlation-Id:
               $ref: '#/components/headers/CorrelationId'
             Set-Cookie:
-              description: Новая HttpOnly cookie refresh_token
+              description: Новая HttpOnly cookie refresh_token с оставшимся сроком сессии
               schema:
                 type: string
           content:
@@ -456,7 +458,10 @@ paths:
       operationId: logout
       description: >-
         Отзывает сессию по cookie refresh_token, после чего оба токена перестают действовать.
-        Повторный запрос также возвращает 204. Требует Origin и X-CSRF-Protection: 1.
+        При неизвестной или отсутствующей cookie также возвращает 204. Требует Origin и X-CSRF-Protection: 1.
+      security:
+        - refreshCookie: []
+        - {}
       parameters:
         - name: X-Correlation-Id
           in: header
@@ -474,8 +479,14 @@ paths:
           schema:
             type: string
       responses:
+        '500':
+          $ref: '#/components/responses/DatabaseError'
+        '503':
+          $ref: '#/components/responses/DatabaseError'
+        '504':
+          $ref: '#/components/responses/DatabaseError'
         '204':
-          description: Сессия отозвана, cookie refresh_token удалена (Max-Age=0)
+          description: Cookie удалена (Max-Age=0). Сессия отозвана, если предъявлен актуальный токен.
           headers:
             X-Correlation-Id:
               $ref: '#/components/headers/CorrelationId'
@@ -502,18 +513,20 @@ paths:
     get:
       summary: Получить текущего пользователя и его права
       operationId: currentUser
+      security:
+        - bearerAuth: []
       parameters:
         - name: X-Correlation-Id
           in: header
           schema:
             $ref: '#/components/schemas/CorrelationId'
-        - name: Authorization
-          in: header
-          required: true
-          schema:
-            type: string
-            pattern: '^Bearer [A-Za-z0-9_-]+$'
       responses:
+        '500':
+          $ref: '#/components/responses/DatabaseError'
+        '503':
+          $ref: '#/components/responses/DatabaseError'
+        '504':
+          $ref: '#/components/responses/DatabaseError'
         '200':
           description: Данные пользователя
           headers:
@@ -598,6 +611,14 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
 components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+    refreshCookie:
+      type: apiKey
+      in: cookie
+      name: refresh_token
   schemas:
     BigInt:
       type: string
@@ -686,6 +707,15 @@ components:
       schema:
         $ref: '#/components/schemas/CorrelationId'
   responses:
+    DatabaseError:
+      description: Внутренняя ошибка, недоступность БД или тайм-аут.
+      headers:
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
     BadRequest:
       description: Неверный JSON или значения полей
       headers:

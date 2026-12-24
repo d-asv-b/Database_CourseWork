@@ -1,18 +1,18 @@
-#include "api/registration.hpp"
+#include "identity_schema.hpp"
+#include "test_database.hpp"
+
 #include "api/http.hpp"
+#include "api/registration.hpp"
 #include "db/database.hpp"
 #include "identity/registration_service.hpp"
 
 #include <array>
 #include <chrono>
 #include <exception>
-#include <fstream>
 #include <future>
-#include <iterator>
 #include <memory>
 #include <string>
 #include <thread>
-#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -60,70 +60,16 @@ namespace {
         }
     }
 
-    // Временные таблицы видны только одному соединению. Для двух сессий нужна общая схема.
-    struct RegistrationSchema {
-            pqxx::connection admin;
-            std::string name;
-
-            explicit RegistrationSchema(const app::DatabaseConfig& config)
-                : admin(
-                      std::unordered_map<std::string, std::string>{
-                          {"host", config.host},
-                          {"port", std::to_string(config.port)},
-                          {"dbname", config.name},
-                          {"user", config.user},
-                          {"password", config.password}
-                      }
-                  ) {
-                pqxx::work tx(admin);
-                name = "registration_test_" +
-                       tx.exec("SELECT pg_backend_pid()").one_row()[0].as<std::string>();
-                tx.exec("CREATE SCHEMA " + name);
-                tx.exec("SET search_path TO " + name);
-                for (const auto* file : {"0002_identity.sql", "0004_trader_role.sql"}) {
-                    std::ifstream stream(std::string(MIGRATIONS_DIR) + "/" + file);
-                    REQUIRE(stream.is_open());
-                    const std::string sql(std::istreambuf_iterator<char>{stream}, {});
-                    tx.exec(sql);
-                }
-                tx.commit();
-            }
-
-            ~RegistrationSchema() {
-                try {
-                    pqxx::work tx(admin);
-                    tx.exec("DROP SCHEMA " + name + " CASCADE");
-                    tx.commit();
-                }
-                catch (const std::exception& e) {
-                    WARN("Failed to remove " << name << ": " << e.what());
-                }
-            }
-
-            void connect(database::Database& db) {
-                db.connect();
-                auto ready = std::make_shared<std::promise<database::Status>>();
-                auto result = ready->get_future();
-                db.submit(
-                    [schema = name](database::Transaction& tx) {
-                        tx.exec("SET search_path TO " + schema);
-                    },
-                    [ready](auto status) { ready->set_value(status); }
-                );
-                REQUIRE(result.wait_for(5s) == std::future_status::ready);
-                REQUIRE(result.get() == database::Status::OK);
-            }
-    };
 }
 
 TEST_CASE(
     "Registration normalizes email and stores a verified hash and TRADER role",
     "[integration][postgres]"
 ) {
-    const auto config = app::Config::load().database;
-    RegistrationSchema schema(config);
-    database::Database db(config, 1);
-    schema.connect(db);
+    const auto config = test::databaseConfig();
+    test::IdentitySchema schema(config);
+    database::Database db(schema.config, 1);
+    db.connect();
     database::IdentityRepository repository(db);
     identity::RegistrationService service(repository);
 
@@ -171,13 +117,13 @@ TEST_CASE(
     "Concurrent registrations of the same email create one trader",
     "[integration][postgres]"
 ) {
-    auto config = app::Config::load().database;
+    auto config = test::databaseConfig();
     config.timeout = 10s;
-    RegistrationSchema schema(config);
-    database::Database firstDb(config, 1);
-    database::Database secondDb(config, 1);
-    schema.connect(firstDb);
-    schema.connect(secondDb);
+    test::IdentitySchema schema(config);
+    database::Database firstDb(schema.config, 1);
+    database::Database secondDb(schema.config, 1);
+    firstDb.connect();
+    secondDb.connect();
     database::IdentityRepository firstRepo(firstDb);
     database::IdentityRepository secondRepo(secondDb);
     identity::RegistrationService firstService(firstRepo);
@@ -224,11 +170,11 @@ TEST_CASE(
     "Registration holds its capacity while the database transaction waits",
     "[integration][postgres]"
 ) {
-    auto config = app::Config::load().database;
+    auto config = test::databaseConfig();
     config.timeout = 10s;
-    RegistrationSchema schema(config);
-    database::Database db(config, 1);
-    schema.connect(db);
+    test::IdentitySchema schema(config);
+    database::Database db(schema.config, 1);
+    db.connect();
     database::IdentityRepository repository(db);
     identity::RegistrationService service(repository, 1);
 
@@ -263,10 +209,10 @@ TEST_CASE(
     "Registration HTTP endpoint validates, registers and throttles requests",
     "[integration][postgres]"
 ) {
-    const auto config = app::Config::load().database;
-    RegistrationSchema schema(config);
-    database::Database db(config, 1);
-    schema.connect(db);
+    const auto config = test::databaseConfig();
+    test::IdentitySchema schema(config);
+    database::Database db(schema.config, 1);
+    db.connect();
     database::IdentityRepository repository(db);
     identity::RegistrationService service(repository);
     server::http::configure({});
