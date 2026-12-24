@@ -1,0 +1,181 @@
+#include "settlement.hpp"
+
+#include "db/account_repository.hpp"
+#include "db/order_repository.hpp"
+#include "db/reservation_repository.hpp"
+#include "ledger/ledger_service.hpp"
+#include "matching/order_book.hpp"
+
+#include <algorithm>
+#include <array>
+#include <stdexcept>
+#include <string>
+#include <utility>
+
+namespace exchange::oms {
+    namespace {
+        using namespace types;
+
+        void validatePair(const Order& maker, const Order& taker, const matching::Fill& fill) {
+            const bool validMaker =
+                maker.type == OrderType::Limit && !maker.progress.matchingPending;
+            const bool validTaker = taker.progress.matchingPending;
+            const bool oppositeSides = maker.side != taker.side;
+            const bool differentOwners = maker.userId != taker.userId;
+
+            if (!validMaker || !validTaker || !oppositeSides || !differentOwners) {
+                throw std::domain_error("Invalid maker and taker pair");
+            }
+
+            if (maker.price != fill.price) {
+                throw std::domain_error("Execution price must equal the maker price");
+            }
+
+            if (taker.price) {
+                const bool crosses = taker.side == OrderSide::Buy ? fill.price <= *taker.price
+                                                                  : fill.price >= *taker.price;
+                if (!crosses) {
+                    throw std::domain_error("Execution price exceeds the taker limit");
+                }
+            }
+        }
+
+        Amount buyReserveAfterFill(
+            const Order& buy,
+            OrderProgress& progress,
+            const database::Reservation& reserve,
+            const matching::Fill& fill,
+            const MarketRules& rules
+        ) {
+            const Amount zero{Decimal{}};
+            const auto quantityLeft = buy.quantity - progress.filledQuantity;
+
+            if (buy.type == OrderType::Limit) {
+                return notional(*buy.price, quantityLeft);
+            }
+
+            const auto budgetLeft = reserve.remaining - fill.amount;
+
+            if (quantityLeft.value().isZero()) {
+                return zero;
+            }
+
+            // Если даже по текущей цене шаг недоступен, следующий ASK дешевле не будет.
+            const auto affordableQuantity =
+                rules.marketBuyQuantity(budgetLeft, fill.price, quantityLeft, quantityLeft);
+
+            if (affordableQuantity.value().isZero()) {
+                progress.status = OrderStatus::Canceled;
+                progress.matchingPending = false;
+                return zero;
+            }
+
+            return budgetLeft;
+        }
+
+        std::pair<AccountId, AccountId> receivingAccounts(
+            database::Transaction& tx,
+            UserId buyer,
+            UserId seller,
+            const database::OrderMarket& market
+        ) {
+            using database::AccountRepository;
+            // Открываем счета в порядке владельцев, как требует общий порядок блокировок.
+            if (buyer < seller) {
+                const auto base = AccountRepository::getOrCreate(tx, buyer, market.baseAssetId);
+                const auto quote = AccountRepository::getOrCreate(tx, seller, market.quoteAssetId);
+                return {base, quote};
+            }
+
+            const auto quote = AccountRepository::getOrCreate(tx, seller, market.quoteAssetId);
+            const auto base = AccountRepository::getOrCreate(tx, buyer, market.baseAssetId);
+            return {base, quote};
+        }
+    }
+
+    SettledTrade SettlementService::settle(
+        database::Transaction& tx,
+        types::MarketId marketId,
+        const matching::Fill& fill
+    ) {
+        const database::OrderRepository orders;
+        const auto market = orders.lockMarket(tx, marketId);
+        if (market.status != types::MarketStatus::Active) {
+            throw std::domain_error("Market is inactive");
+        }
+
+        const auto [first, second] = orders.lockActiveOrders(tx, marketId, fill.maker, fill.taker);
+        const auto& maker = first.id == fill.maker ? first : second;
+        const auto& taker = first.id == fill.taker ? first : second;
+
+        validatePair(maker, taker, fill);
+        market.rules.validatePrice(fill.price);
+        if (notional(fill.price, fill.quantity) != fill.amount) {
+            throw std::invalid_argument("Execution amount does not match price and quantity");
+        }
+
+        const auto& buy = maker.side == OrderSide::Buy ? maker : taker;
+        const auto& sell = maker.side == OrderSide::Sell ? maker : taker;
+        auto buyProgress = buy.afterFill(fill.quantity, market.rules);
+        const auto sellProgress = sell.afterFill(fill.quantity, market.rules);
+
+        using database::ReservationRepository;
+        const auto buyReserve = ReservationRepository::readForOrder(tx, buy.id);
+        const auto sellReserve = ReservationRepository::readForOrder(tx, sell.id);
+
+        auto expectedQuantity = std::min(buy.remaining(), sell.remaining());
+        if (buy.type == OrderType::Market) {
+            expectedQuantity = market.rules.marketBuyQuantity(
+                buyReserve.remaining,
+                fill.price,
+                buy.remaining(),
+                sell.remaining()
+            );
+        }
+
+        if (fill.quantity != expectedQuantity) {
+            throw std::domain_error("Execution quantity no longer matches the order pair");
+        }
+
+        const auto buyReserveLeft =
+            buyReserveAfterFill(buy, buyProgress, buyReserve, fill, market.rules);
+        const types::Amount baseAmount{fill.quantity.value()};
+        const types::Amount sellReserveLeft{(sell.quantity - sellProgress.filledQuantity).value()};
+        const auto [buyerBase, sellerQuote] =
+            receivingAccounts(tx, buy.userId, sell.userId, market);
+
+        const auto tradeId =
+            orders.insertTrade(tx, marketId, buy.id, sell.id, fill.price, fill.quantity);
+
+        const std::array entries{
+            ledger::Entry{buyerBase, baseAmount},
+            ledger::Entry{sellReserve.account, types::Amount{-baseAmount.value()}},
+            ledger::Entry{buyReserve.account, types::Amount{-fill.amount.value()}},
+            ledger::Entry{sellerQuote, fill.amount}
+        };
+
+        const std::array reserves{
+            ledger::ReservationUse{buyReserve.id, buyReserve.account, fill.amount, buyReserveLeft},
+            ledger::ReservationUse{sellReserve.id, sellReserve.account, baseAmount, sellReserveLeft}
+        };
+
+        // Ledger блокирует счета и резервы по ID и сверяет остатки перед записью.
+        const auto posting = ledger::LedgerService::post(tx, tradeId, entries, reserves);
+        if (!posting) {
+            throw std::domain_error(
+                "Ledger rejected settlement with posting error " +
+                std::to_string(static_cast<int>(posting.error()))
+            );
+        }
+
+        // Обе строки уже заблокированы; возвращаем версии для обновления стакана после COMMIT.
+        auto settledBuy = orders.saveProgress(tx, buy.id, buyProgress);
+        auto settledSell = orders.saveProgress(tx, sell.id, sellProgress);
+
+        if (maker.side == OrderSide::Buy) {
+            return {tradeId, std::move(settledBuy), std::move(settledSell)};
+        }
+
+        return {tradeId, std::move(settledSell), std::move(settledBuy)};
+    }
+}

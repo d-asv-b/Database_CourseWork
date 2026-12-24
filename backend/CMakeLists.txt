@@ -35,19 +35,26 @@ target_link_libraries(exchange_conversions PUBLIC exchange_domain JsonCpp::JsonC
 add_library(exchange_matching src/matching/order_book.cpp)
 target_link_libraries(exchange_matching PUBLIC exchange_domain)
 
-add_library(exchange_orders
-    src/db/reservation_repository.cpp
-    src/oms/admission.cpp
-    src/db/order_repository.cpp
-    src/oms/order.cpp
-)
-target_link_libraries(exchange_orders PUBLIC exchange_conversions)
+add_library(exchange_accounts src/db/account_repository.cpp)
+target_link_libraries(exchange_accounts PUBLIC exchange_conversions)
 
 add_library(exchange_ledger
     src/db/ledger_repository.cpp
     src/ledger/ledger_service.cpp
 )
 target_link_libraries(exchange_ledger PUBLIC exchange_conversions PRIVATE spdlog::spdlog)
+
+add_library(exchange_orders
+    src/db/reservation_repository.cpp
+    src/oms/admission.cpp
+    src/db/order_repository.cpp
+    src/oms/order.cpp
+    src/oms/settlement.cpp
+)
+target_link_libraries(exchange_orders
+    PUBLIC exchange_conversions exchange_matching
+    PRIVATE exchange_accounts exchange_ledger
+)
 
 add_library(exchange_accounts src/db/account_repository.cpp)
 target_link_libraries(exchange_accounts PUBLIC exchange_conversions PRIVATE spdlog::spdlog)
@@ -111,7 +118,7 @@ add_executable(exchange_backend
 target_link_libraries(exchange_backend PRIVATE spdlog::spdlog)
 target_link_libraries(exchange_backend PRIVATE Drogon::Drogon)
 target_link_libraries(exchange_backend PRIVATE exchange_conversions)
-target_link_libraries(exchange_backend PRIVATE exchange_identity exchange_catalog exchange_transfers)
+target_link_libraries(exchange_backend PRIVATE exchange_identity exchange_catalog exchange_accounts exchange_transfers)
 
 include(CTest)
 if(BUILD_TESTING)
@@ -165,6 +172,7 @@ if(BUILD_TESTING)
 
     add_executable(order_repository_tests
         tests/integration/order_repository.cpp
+        tests/integration/settlement.cpp
         src/db/database.cpp
         src/app/config.cpp
     )
@@ -201,7 +209,7 @@ if(BUILD_TESTING)
         src/app/config.cpp
     )
     target_link_libraries(identity_tests PRIVATE
-        exchange_identity exchange_catalog exchange_transfers Drogon::Drogon unofficial-sodium::sodium spdlog::spdlog Catch2::Catch2WithMain
+        exchange_identity exchange_catalog exchange_accounts exchange_transfers Drogon::Drogon unofficial-sodium::sodium spdlog::spdlog Catch2::Catch2WithMain
     )
     target_compile_definitions(identity_tests PRIVATE
         MIGRATIONS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../database/migrations"
