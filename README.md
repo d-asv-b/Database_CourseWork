@@ -1,6 +1,8 @@
 [![Backend](https://github.com/d-asv-b/Database_CourseWork/actions/workflows/backend.yml/badge.svg?branch=master)](https://github.com/d-asv-b/Database_CourseWork/actions/workflows/backend.yml)
 [![Покрытие строк backend](https://raw.githubusercontent.com/d-asv-b/Database_CourseWork/coverage/coverage.svg)](https://github.com/d-asv-b/Database_CourseWork/blob/coverage/coverage.md)
 
+[Развёртывание, резервное копирование и восстановление в Docker](docs/deployment.md)
+
 # Локальный запуск
 
 Понадобятся Docker с Compose и редактор с поддержкой Dev Containers, например Zed или VS Code. PostgreSQL запускается через Docker Compose, а сервер собирается и работает внутри Dev Container.
