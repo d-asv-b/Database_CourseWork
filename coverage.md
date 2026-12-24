@@ -1,4 +1,4 @@
-## Покрытие строк backend — 80.8% (1792 из 2217)
+## Покрытие строк backend — 82.4% (2132 из 2586)
 
 | Файл в `backend/src` | Покрыто строк | Покрытие |
 |---|---:|---:|
@@ -7,8 +7,10 @@
 | `api/api.hpp` | 0/1 | 0.0% |
 | `api/authentication.cpp` | 96/100 | 96.0% |
 | `api/authorization.cpp` | 67/78 | 85.9% |
+| `api/catalog.cpp` | 88/96 | 91.7% |
 | `api/domain_json.cpp` | 8/8 | 100.0% |
 | `api/domain_json.hpp` | 17/17 | 100.0% |
+| `api/dto/catalog.cpp` | 49/54 | 90.7% |
 | `api/dto/echo.cpp` | 14/18 | 77.8% |
 | `api/dto/login.cpp` | 9/9 | 100.0% |
 | `api/dto/registration.cpp` | 11/11 | 100.0% |
@@ -16,13 +18,17 @@
 | `api/http.hpp` | 22/24 | 91.7% |
 | `api/registration.cpp` | 42/43 | 97.7% |
 | `api/registration_error.cpp` | 11/11 | 100.0% |
-| `app/app.cpp` | 0/37 | 0.0% |
+| `app/app.cpp` | 0/39 | 0.0% |
 | `app/config.cpp` | 16/131 | 12.2% |
 | `app/config.hpp` | 5/5 | 100.0% |
 | `app/logging.cpp` | 0/12 | 0.0% |
+| `catalog/catalog.hpp` | 2/4 | 50.0% |
+| `catalog/catalog_service.cpp` | 113/123 | 91.9% |
 | `conversion/domain_text.cpp` | 76/78 | 97.4% |
 | `conversion/domain_text.hpp` | 16/16 | 100.0% |
+| `conversion/utf8.hpp` | 28/36 | 77.8% |
 | `db/account_repository.cpp` | 26/30 | 86.7% |
+| `db/catalog_repository.cpp` | 87/90 | 96.7% |
 | `db/database.cpp` | 92/128 | 71.9% |
 | `db/database.hpp` | 13/13 | 100.0% |
 | `db/demo_repository.cpp` | 0/15 | 0.0% |
@@ -42,7 +48,7 @@
 | `identity/login_rate_limiter.cpp` | 22/23 | 95.7% |
 | `identity/password.cpp` | 18/18 | 100.0% |
 | `identity/password_hasher.cpp` | 57/61 | 93.4% |
-| `identity/registration_input.cpp` | 48/57 | 84.2% |
+| `identity/registration_input.cpp` | 21/21 | 100.0% |
 | `identity/registration_service.cpp` | 44/51 | 86.3% |
 | `identity/session_service.cpp` | 47/54 | 87.0% |
 | `identity/token.cpp` | 39/42 | 92.9% |
