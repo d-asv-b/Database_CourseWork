@@ -4,6 +4,7 @@
 #include "api/authentication.hpp"
 #include "api/catalog.hpp"
 #include "api/registration.hpp"
+#include "api/transfers.hpp"
 #include "config.hpp"
 
 #include <cstddef>
@@ -53,6 +54,7 @@ namespace exchange::app {
         server::registerCatalogRoutes(_catalog, _sessions);
         server::registerIdentityRoute(_registration);
         server::registerAccountRoute(_db, _sessions);
+        server::registerTransferRoutes(_db, _sessions);
         server::registerAuthenticationRoutes(
             _authentication,
             _sessions,
