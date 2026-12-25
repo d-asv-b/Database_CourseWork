@@ -91,7 +91,7 @@ namespace exchange::server {
                 req,
                 std::move(callback),
                 [&db, market, depth](auto done) {
-                    db.query(
+                    db.queryReadOnly(
                         [market, depth](Transaction& tx) {
                             return MarketDataRepository::book(tx, market, depth);
                         },
@@ -140,7 +140,7 @@ namespace exchange::server {
                 req,
                 std::move(callback),
                 [&db, market, range](auto done) {
-                    db.query(
+                    db.queryReadOnly(
                         [market, range](Transaction& tx) {
                             return MarketDataRepository::candles(tx, market, range);
                         },
@@ -211,7 +211,7 @@ namespace exchange::server {
                 req,
                 std::move(callback),
                 [&db, market, filter](auto done) {
-                    db.query(
+                    db.queryReadOnly(
                         [market, filter](Transaction& tx) {
                             return MarketDataRepository::trades(tx, market, filter);
                         },
