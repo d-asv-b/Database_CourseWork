@@ -4,6 +4,7 @@
 #include "domain/id.hpp"
 #include "domain/value.hpp"
 
+#include <array>
 #include <optional>
 
 namespace exchange::oms {
@@ -46,6 +47,13 @@ namespace exchange::database {
             // OMS держит блокировку ордера. Ledger блокирует резерв после счетов.
             [[nodiscard]]
             static Reservation readForOrder(Transaction& tx, types::OrderId order);
+
+            [[nodiscard]]
+            static std::array<Reservation, 2> readPair(
+                Transaction& tx,
+                types::OrderId buy,
+                types::OrderId sell
+            );
 
             // OMS предварительно блокирует рынок, ордера и счета по возрастанию ID.
             [[nodiscard]]

@@ -244,7 +244,7 @@ namespace exchange::server {
                 request,
                 std::move(callback),
                 [&db, owner, id = *id](auto done) {
-                    db.query(
+                    db.queryReadOnly(
                         [owner, id](database::Transaction& tx) -> std::optional<oms::Order> {
                             auto order = database::OrderRepository{}.find(tx, id);
                             if (order && order->userId == owner) {
@@ -328,7 +328,7 @@ namespace exchange::server {
                 request,
                 std::move(callback),
                 [&db, owner, before](auto done) {
-                    db.query(
+                    db.queryReadOnly(
                         [owner, before](database::Transaction& tx) {
                             return loadOrderHistory(tx, owner, before);
                         },

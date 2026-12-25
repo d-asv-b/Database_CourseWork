@@ -103,7 +103,7 @@ namespace exchange::database {
         }
     }
 
-    void Database::submit(Work work, Completion done) {
+    void Database::submit(Work work, Completion done, TransactionMode mode) {
         Status rejection;
 
         {
@@ -115,7 +115,8 @@ namespace exchange::database {
                     {std::move(work),
                      std::move(done),
                      std::chrono::steady_clock::now() + _config.timeout,
-                     metrics::correlationId()}
+                     metrics::correlationId(),
+                     mode}
                 );
 
                 _wake.notify_one();
@@ -196,29 +197,13 @@ namespace exchange::database {
                 lease = openConnection(_config);
             }
 
-            Transaction tx(*lease);
-            if (_writer) {
-                const auto started = metrics::Clock::now();
-                const bool held = _writer->fence(tx);
-                const auto outcome = held ? metrics::Outcome::Success : metrics::Outcome::Error;
-                metrics::observe(
-                    metrics::Stage::WriterFence,
-                    metrics::Clock::now() - started,
-                    outcome
-                );
-                if (!held) {
-                    return Status::Unavailable;
-                }
+            if (job.mode == TransactionMode::ReadOnly) {
+                pqxx::read_transaction reader(*lease);
+                return execute(reader, job);
             }
-            job.work(tx);
-            if (_writer && !_writer->active()) {
-                return Status::Unavailable;
-            }
-            const auto committing = metrics::Clock::now();
-            tx._work.commit();
-            metrics::observe(metrics::Stage::TransactionCommit, metrics::Clock::now() - committing);
 
-            return Status::OK;
+            pqxx::work writer(*lease);
+            return execute(writer, job);
         }
         catch (const pqxx::in_doubt_error&) {
             lease.reset();
@@ -234,6 +219,29 @@ namespace exchange::database {
         catch (...) {
             return Status::Internal;
         }
+    }
+
+    Status Database::execute(pqxx::dbtransaction& work, const Job& job) {
+        Transaction tx(work);
+        const bool fenceRequired = _writer && job.mode == TransactionMode::Write;
+        if (fenceRequired) {
+            const auto started = metrics::Clock::now();
+            const bool held = _writer->fence(tx);
+            const auto outcome = held ? metrics::Outcome::Success : metrics::Outcome::Error;
+            metrics::observe(metrics::Stage::WriterFence, metrics::Clock::now() - started, outcome);
+            if (!held) {
+                return Status::Unavailable;
+            }
+        }
+        job.work(tx);
+        if (_writer && !_writer->active()) {
+            return Status::Unavailable;
+        }
+        const auto committing = metrics::Clock::now();
+        tx._work.commit();
+        metrics::observe(metrics::Stage::TransactionCommit, metrics::Clock::now() - committing);
+
+        return Status::OK;
     }
 
     void Database::check_ready(Completion done) {

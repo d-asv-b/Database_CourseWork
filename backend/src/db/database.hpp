@@ -21,14 +21,24 @@
 namespace exchange::database {
     class WriterLease;
 
+    enum class TransactionMode {
+        Write,
+        ReadOnly
+    };
+
     // В рамках одной задачи все репозитории работают с одной и той же транзакцией.
     class Transaction {
         private:
             friend class Database;
-            pqxx::work _work;
-            explicit Transaction(pqxx::connection& conn) : _work(conn) {}
+            pqxx::dbtransaction& _work;
+            explicit Transaction(pqxx::dbtransaction& work) : _work(work) {}
 
         public:
+            // Для массивов libpqxx использует кодировку соединения при сериализации.
+            template <typename... Args> pqxx::params bind(Args&&... args) const {
+                return pqxx::params{_work.conn(), std::forward<Args>(args)...};
+            }
+
             pqxx::result exec(
                 pqxx::zview sql,
                 const pqxx::params& params = {}
@@ -48,6 +58,7 @@ namespace exchange::database {
                 Completion done;
                 std::chrono::steady_clock::time_point deadline;
                 std::string correlation;
+                TransactionMode mode;
             };
 
             app::DatabaseConfig _config;
@@ -61,6 +72,7 @@ namespace exchange::database {
 
             void serve(Connection lease);
             Status run(Connection& lease, Job& job);
+            Status execute(pqxx::dbtransaction& work, const Job& job);
 
         public:
             Database(
@@ -80,11 +92,11 @@ namespace exchange::database {
             //
             // Для принятой задачи рабочий поток вызывает done после обработки.
             // При отказе submit() сразу вызывает done в вызывающем потоке.
-            void submit(Work work, Completion done);
+            void submit(Work work, Completion done, TransactionMode mode = TransactionMode::Write);
 
             // Передаём значение вызывающему коду только после успешного COMMIT.
-            template<typename Query, typename Done>
-            void query(Query work, Done done) {
+            template <typename Query, typename Done>
+            void query(Query work, Done done, TransactionMode mode = TransactionMode::Write) {
                 using Value = std::invoke_result_t<Query&, Transaction&>;
                 using Result = std::expected<Value, Status>;
                 auto value = std::make_shared<std::optional<Value>>();
@@ -100,8 +112,13 @@ namespace exchange::database {
                         else {
                             done(Result{std::unexpected(status)});
                         }
-                    }
+                    },
+                    mode
                 );
+            }
+
+            template <typename Query, typename Done> void queryReadOnly(Query work, Done done) {
+                query(std::move(work), std::move(done), TransactionMode::ReadOnly);
             }
 
             void check_ready(Completion done);

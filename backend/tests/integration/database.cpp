@@ -101,6 +101,25 @@ TEST_CASE("A typed database result is withheld if commit fails", "[postgres]") {
     CHECK(outcome.error() == Status::Conflict);
 }
 
+TEST_CASE("Read-only work cannot change PostgreSQL state", "[postgres]") {
+    Database db(exchange::test::databaseConfig(), 1);
+    db.connect();
+    auto result = std::make_shared<std::promise<std::expected<int, Status>>>();
+    auto future = result->get_future();
+
+    db.queryReadOnly(
+        [](Transaction& tx) {
+            constexpr auto write = "CREATE TABLE read_only_probe (id int)";
+            tx.exec(write);
+            return 0;
+        },
+        [result](auto value) { result->set_value(value); }
+    );
+
+    REQUIRE(future.wait_for(5s) == std::future_status::ready);
+    CHECK_FALSE(future.get().has_value());
+}
+
 TEST_CASE("Database workers propagate and clear correlation IDs between jobs", "[postgres]") {
     namespace metrics = exchange::metrics;
     Database db(exchange::test::databaseConfig(), 1);
