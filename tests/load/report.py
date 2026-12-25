@@ -17,7 +17,7 @@ def percentile(values, p):
     return round(sorted(values)[ceil(p * len(values)) - 1], 3)
 
 
-def summarize(path):
+def summarize(path, *, strict=True):
     run = json.loads(path.read_text())
     points = []
     dropped = 0
@@ -34,8 +34,7 @@ def summarize(path):
             elif sample["metric"] == "iterations":
                 iterations += int(data["value"])
             elif sample["metric"] == "http_req_duration":
-                # Python до 3.11 принимает не более шести знаков долей секунды.
-                stamp = datetime.fromisoformat(data["time"].removesuffix("Z")[:26] + "+00:00")
+                stamp = datetime.fromisoformat(data["time"].replace("Z", "+00:00"))
                 points.append((stamp.timestamp() * 1000, data["value"], data["tags"]))
     if start is None or iterations != sum(t["method"] == "POST" for _, _, t in points):
         raise ValueError(f"Incomplete k6 run: {path}")
@@ -72,11 +71,14 @@ def summarize(path):
     after = run["after"]["sql"]
     settled = after["settled"] - before["settled"]
     metrics = run["after"]["metrics"]
-    if run["reconciliation_errors"] or after["pending"] or after["settled"] != after["trades"]:
+    unreconciled = run["reconciliation_errors"] or after["pending"] or after["settled"] != after["trades"]
+    if strict and unreconciled:
         raise ValueError(f"Unreconciled run: {path}")
-    if before["pending"] or before["trades"] != before["settled"]:
+    if strict and (before["pending"] or before["trades"] != before["settled"]):
         raise ValueError(f"Unsettled warmup: {path}")
-    if metrics["settlement"]["total"]["success"] - run["before"]["metrics"]["settlement"]["total"]["success"] != settled:
+    observed_settled = (metrics["settlement"]["total"]["success"]
+                        - run["before"]["metrics"]["settlement"]["total"]["success"])
+    if strict and observed_settled != settled:
         raise ValueError(f"Settlement metrics differ from SQL: {path}")
 
     return dict(

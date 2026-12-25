@@ -1,0 +1,622 @@
+{
+  "baseline": {
+    "run": "m8-r1000-n2",
+    "before_sql": {
+      "orders": 251,
+      "pending": 0,
+      "trades": 126,
+      "settled": 126
+    },
+    "after_sql": {
+      "orders": 3640,
+      "pending": 0,
+      "trades": 1800,
+      "settled": 1800
+    },
+    "reconciliation_errors": "",
+    "reservation_plan": "GroupAggregate  (cost=25.60..25.62 rows=1 width=40) (actual time=0.099..0.100 rows=0.00 loops=1)\n  Group Key: reservations.account_id\n  Buffers: shared hit=22\n  ->  Sort  (cost=25.60..25.60 rows=1 width=38) (actual time=0.099..0.099 rows=0.00 loops=1)\n        Sort Key: reservations.account_id\n        Sort Method: quicksort  Memory: 25kB\n        Buffers: shared hit=22\n        ->  Nested Loop  (cost=1.00..25.59 rows=1 width=38) (actual time=0.076..0.077 rows=0.00 loops=1)\n              Buffers: shared hit=19\n              ->  HashAggregate  (cost=0.86..0.90 rows=4 width=8) (actual time=0.051..0.055 rows=4.00 loops=1)\n                    Group Key: reservations_1.account_id\n                    Batches: 1  Memory Usage: 32kB\n                    Buffers: shared hit=6\n                    ->  Limit  (cost=0.28..0.81 rows=4 width=16) (actual time=0.033..0.047 rows=4.00 loops=1)\n                          Buffers: shared hit=6\n                          ->  Index Scan Backward using pk_reservations on reservations reservations_1  (cost=0.28..284.68 rows=2160 width=16) (actual time=0.031..0.045 rows=4.00 loops=1)\n                                Index Searches: 1\n                                Buffers: shared hit=6\n              ->  Index Scan using idx_reservations_active on reservations  (cost=0.14..6.16 rows=1 width=38) (actual time=0.005..0.005 rows=0.00 loops=4)\n                    Index Cond: (account_id = reservations_1.account_id)\n                    Index Searches: 4\n                    Buffers: shared hit=13\nPlanning:\n  Buffers: shared hit=131\nPlanning Time: 4.463 ms\nExecution Time: 0.159 ms",
+    "wait_samples": [
+      {
+        "IO:WalWrite": 1
+      },
+      {},
+      {
+        "IO:WalWrite": 1
+      },
+      {
+        "Client:ClientRead": 1
+      },
+      {},
+      {}
+    ],
+    "statements": [
+      {
+        "query": "SELECT EXISTS (\n                SELECT $5\n                FROM pg_locks l\n                JOIN pg_stat_activity a ON a.pid = l.pid\n                WHERE l.locktype = $6 AND l.mode = $7 AND l.granted\n                    AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())\n                    AND l.classid = $1 AND l.objid = $2 AND l.objsubid = $8\n                    AND l.pid = $3 AND EXTRACT($9 FROM a.backend_start)::text = $4\n            )",
+        "calls": 12777,
+        "total_exec_time": 4716.304299999963,
+        "rows": 12777,
+        "shared_blks_hit": 12777,
+        "shared_blks_read": 0,
+        "wal_bytes": 0
+      },
+      {
+        "query": "UPDATE orders\n            SET\n                status = $1,\n                filled_quantity = $2,\n                matching_pending = $3,\n                updated_at = GREATEST(clock_timestamp(), created_at, updated_at)\n            WHERE id = $4 AND status IN ($5 /*, ... */)\n            RETURNING *",
+        "calls": 5934,
+        "total_exec_time": 1774.8386000000023,
+        "rows": 5934,
+        "shared_blks_hit": 109852,
+        "shared_blks_read": 0,
+        "wal_bytes": 2650011
+      },
+      {
+        "query": "INSERT INTO orders (\n                        user_id, market_id, side, order_type, status, quantity, price,\n                        matching_pending, request_key, request_budget, created_at\n                    )\n                    VALUES (\n                        $1, $2, $3, $4, $5, $6, $7, $8, $9, $10,\n                        GREATEST(clock_timestamp(), (\n                            SELECT created_at\n                            FROM orders\n                            WHERE market_id = $2\n                            ORDER BY created_at DESC, id DESC\n                            LIMIT $11\n                        ))\n                    )\n                    RETURNING *",
+        "calls": 3389,
+        "total_exec_time": 1194.9587000000026,
+        "rows": 3389,
+        "shared_blks_hit": 84671,
+        "shared_blks_read": 0,
+        "wal_bytes": 1911451
+      },
+      {
+        "query": "INSERT INTO ledger_entries (transaction_id, account_id, balance_type, amount) VALUES ($1, $2, $4, $3)",
+        "calls": 6696,
+        "total_exec_time": 676.5742000000001,
+        "rows": 6696,
+        "shared_blks_hit": 112790,
+        "shared_blks_read": 0,
+        "wal_bytes": 2210975
+      },
+      {
+        "query": "INSERT INTO reservations (account_id, order_id, amount, remaining_amount)\n            VALUES ($1, $2, $3, $3)\n            RETURNING *",
+        "calls": 3389,
+        "total_exec_time": 503.5774999999998,
+        "rows": 3389,
+        "shared_blks_hit": 54322,
+        "shared_blks_read": 0,
+        "wal_bytes": 1268093
+      },
+      {
+        "query": "UPDATE accounts SET balance = $2 WHERE id = $1",
+        "calls": 6696,
+        "total_exec_time": 405.3363000000003,
+        "rows": 6696,
+        "shared_blks_hit": 33915,
+        "shared_blks_read": 0,
+        "wal_bytes": 505103
+      },
+      {
+        "query": "UPDATE reservations SET remaining_amount = $2, status = $3 WHERE id = $1 AND status = $4",
+        "calls": 3348,
+        "total_exec_time": 346.19230000000124,
+        "rows": 3348,
+        "shared_blks_hit": 35370,
+        "shared_blks_read": 0,
+        "wal_bytes": 602070
+      },
+      {
+        "query": "SELECT m.status, m.base_asset_id, m.quote_asset_id,\n                    m.tick_size, m.quantity_step, m.min_quantity,\n                    b.decimals AS base_decimals, q.decimals AS quote_decimals\n                FROM markets AS m\n                JOIN assets AS b ON b.id = m.base_asset_id\n                JOIN assets AS q ON q.id = m.quote_asset_id\n                WHERE m.id = $1\n                FOR UPDATE OF m",
+        "calls": 7649,
+        "total_exec_time": 316.8318999999999,
+        "rows": 7649,
+        "shared_blks_hit": 53543,
+        "shared_blks_read": 0,
+        "wal_bytes": 413046
+      },
+      {
+        "query": "INSERT INTO trades (market_id, buy_order_id, sell_order_id, price, quantity, executed_at)\n            VALUES ($1, $2, $3, $4, $5, clock_timestamp())\n            RETURNING id",
+        "calls": 1674,
+        "total_exec_time": 297.5122,
+        "rows": 1674,
+        "shared_blks_hit": 45570,
+        "shared_blks_read": 0,
+        "wal_bytes": 716123
+      },
+      {
+        "query": "SELECT u.id, s.id, u.email, u.name, r.name, r.permission_code\n                    FROM user_sessions s JOIN users u ON u.id = s.user_id\n                    LEFT JOIN user_roles ur ON ur.user_id = u.id\n                    LEFT JOIN roles r ON r.id = ur.role_id\n                    WHERE s.access_token_hash = $1 AND s.revoked_at IS NULL AND u.status = $2\n                      AND s.access_expires_at > statement_timestamp()\n                      AND s.expires_at > statement_timestamp()\n                    ORDER BY r.name",
+        "calls": 4237,
+        "total_exec_time": 244.05090000000064,
+        "rows": 4237,
+        "shared_blks_hit": 17269,
+        "shared_blks_read": 0,
+        "wal_bytes": 0
+      },
+      {
+        "query": "INSERT INTO ledger_transactions (type, trade_id, fund_transfer_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING RETURNING id",
+        "calls": 1674,
+        "total_exec_time": 229.61860000000027,
+        "rows": 1674,
+        "shared_blks_hit": 27141,
+        "shared_blks_read": 0,
+        "wal_bytes": 566610
+      },
+      {
+        "query": "INSERT INTO accounts (user_id, asset_id, account_type)\n                VALUES ($1, $2, $3)\n                ON CONFLICT ON CONSTRAINT uq_accounts_owner_asset DO NOTHING\n                RETURNING id",
+        "calls": 3348,
+        "total_exec_time": 192.24779999999944,
+        "rows": 0,
+        "shared_blks_hit": 15060,
+        "shared_blks_read": 0,
+        "wal_bytes": 11532
+      },
+      {
+        "query": "SELECT id FROM accounts WHERE user_id IS NOT DISTINCT FROM $1 AND asset_id = $2",
+        "calls": 3348,
+        "total_exec_time": 172.4113999999999,
+        "rows": 3348,
+        "shared_blks_hit": 21396,
+        "shared_blks_read": 0,
+        "wal_bytes": 23686
+      },
+      {
+        "query": "SELECT a.asset_id, a.user_id, a.balance, s.decimals\n                FROM accounts a\n                JOIN assets s ON s.id = a.asset_id\n                WHERE a.id = $1\n                FOR UPDATE OF a",
+        "calls": 7564,
+        "total_exec_time": 169.26929999999967,
+        "rows": 7564,
+        "shared_blks_hit": 37985,
+        "shared_blks_read": 0,
+        "wal_bytes": 412316
+      },
+      {
+        "query": "SELECT * FROM orders\n            WHERE market_id = $1 AND id IN ($2 /*, ... */)\n            ORDER BY id\n            FOR UPDATE",
+        "calls": 1674,
+        "total_exec_time": 147.27619999999976,
+        "rows": 3348,
+        "shared_blks_hit": 13124,
+        "shared_blks_read": 0,
+        "wal_bytes": 189308
+      },
+      {
+        "query": "UPDATE reservations\n                SET remaining_amount = $1, status = $2\n                WHERE id = $3 AND account_id = $4 AND order_id = $5\n                    AND status = $7 AND remaining_amount = $6\n                RETURNING *",
+        "calls": 868,
+        "total_exec_time": 101.05199999999998,
+        "rows": 868,
+        "shared_blks_hit": 10816,
+        "shared_blks_read": 0,
+        "wal_bytes": 189226
+      },
+      {
+        "query": "SELECT COALESCE(SUM(remaining_amount), $2) FROM reservations WHERE account_id = $1 AND status = $3",
+        "calls": 6696,
+        "total_exec_time": 89.10740000000007,
+        "rows": 6696,
+        "shared_blks_hit": 11776,
+        "shared_blks_read": 0,
+        "wal_bytes": 5736
+      },
+      {
+        "query": "SELECT balance - COALESCE((\n                SELECT SUM(remaining_amount) FROM reservations\n                WHERE account_id = $1 AND status = $2\n            ), $3)\n            FROM accounts WHERE id = $1",
+        "calls": 3389,
+        "total_exec_time": 83.89500000000001,
+        "rows": 3389,
+        "shared_blks_hit": 17450,
+        "shared_blks_read": 0,
+        "wal_bytes": 18636
+      },
+      {
+        "query": "SELECT * FROM reservations WHERE order_id = $1",
+        "calls": 4216,
+        "total_exec_time": 70.30030000000004,
+        "rows": 4216,
+        "shared_blks_hit": 12672,
+        "shared_blks_read": 0,
+        "wal_bytes": 13318
+      },
+      {
+        "query": "SELECT id FROM accounts\n            WHERE user_id = $1 AND asset_id = $2\n            FOR UPDATE",
+        "calls": 3389,
+        "total_exec_time": 69.50570000000006,
+        "rows": 3389,
+        "shared_blks_hit": 16096,
+        "shared_blks_read": 0,
+        "wal_bytes": 188556
+      },
+      {
+        "query": "SELECT pg_advisory_xact_lock_shared($1::int, $2::int)",
+        "calls": 12734,
+        "total_exec_time": 69.07440000000052,
+        "rows": 12734,
+        "shared_blks_hit": 0,
+        "shared_blks_read": 0,
+        "wal_bytes": 0
+      },
+      {
+        "query": "SELECT account_id, order_id, remaining_amount, status FROM reservations WHERE id = $1 AND account_id = $2 FOR UPDATE",
+        "calls": 3348,
+        "total_exec_time": 64.15680000000015,
+        "rows": 3348,
+        "shared_blks_hit": 13437,
+        "shared_blks_read": 0,
+        "wal_bytes": 186306
+      },
+      {
+        "query": "SELECT * FROM orders WHERE market_id = $1 AND id = $2 FOR UPDATE",
+        "calls": 2586,
+        "total_exec_time": 63.37820000000009,
+        "rows": 2586,
+        "shared_blks_hit": 10399,
+        "shared_blks_read": 0,
+        "wal_bytes": 146530
+      },
+      {
+        "query": "SELECT t.buy_order_id, t.sell_order_id, b.user_id, s.user_id,\n                       m.base_asset_id, m.quote_asset_id, t.price, t.quantity\n                FROM trades t\n                JOIN orders b ON b.id = t.buy_order_id\n                JOIN orders s ON s.id = t.sell_order_id\n                JOIN markets m ON m.id = t.market_id\n                WHERE t.id = $1",
+        "calls": 1674,
+        "total_exec_time": 54.580499999999994,
+        "rows": 1674,
+        "shared_blks_hit": 18015,
+        "shared_blks_read": 0,
+        "wal_bytes": 3520
+      },
+      {
+        "query": "SELECT * FROM orders WHERE market_id = $1 AND matching_pending",
+        "calls": 4237,
+        "total_exec_time": 48.41189999999987,
+        "rows": 0,
+        "shared_blks_hit": 12211,
+        "shared_blks_read": 0,
+        "wal_bytes": 16268
+      },
+      {
+        "query": "SELECT * FROM orders WHERE id = $1",
+        "calls": 848,
+        "total_exec_time": 20.626900000000003,
+        "rows": 848,
+        "shared_blks_hit": 3081,
+        "shared_blks_read": 0,
+        "wal_bytes": 2276
+      },
+      {
+        "query": "SELECT * FROM reservations WHERE order_id = $1 FOR UPDATE",
+        "calls": 868,
+        "total_exec_time": 17.146300000000007,
+        "rows": 868,
+        "shared_blks_hit": 3471,
+        "shared_blks_read": 0,
+        "wal_bytes": 47240
+      },
+      {
+        "query": "SELECT EXISTS (SELECT $3 FROM ledger_transactions WHERE trade_id = $1 OR fund_transfer_id = $2)",
+        "calls": 1674,
+        "total_exec_time": 16.81290000000001,
+        "rows": 1674,
+        "shared_blks_hit": 3082,
+        "shared_blks_read": 0,
+        "wal_bytes": 0
+      },
+      {
+        "query": "COMMIT",
+        "calls": 12734,
+        "total_exec_time": 8.805400000000304,
+        "rows": 0,
+        "shared_blks_hit": 0,
+        "shared_blks_read": 0,
+        "wal_bytes": 0
+      },
+      {
+        "query": "BEGIN",
+        "calls": 12734,
+        "total_exec_time": 8.129200000000461,
+        "rows": 0,
+        "shared_blks_hit": 0,
+        "shared_blks_read": 0,
+        "wal_bytes": 0
+      }
+    ]
+  },
+  "optimized": {
+    "run": "m8-r1000-n2",
+    "before_sql": {
+      "orders": 251,
+      "pending": 0,
+      "trades": 126,
+      "settled": 126
+    },
+    "after_sql": {
+      "orders": 2046,
+      "pending": 0,
+      "trades": 1001,
+      "settled": 1001
+    },
+    "reconciliation_errors": "",
+    "reservation_plan": "GroupAggregate  (cost=0.40..9.13 rows=1 width=40) (actual time=0.268..0.269 rows=0.00 loops=1)\n  Group Key: reservations.account_id\n  Buffers: shared hit=87\n  ->  Nested Loop Semi Join  (cost=0.40..9.11 rows=1 width=11) (actual time=0.267..0.268 rows=0.00 loops=1)\n        Join Filter: (reservations_1.account_id = reservations.account_id)\n        Rows Removed by Join Filter: 48\n        Buffers: shared hit=87\n        ->  Index Scan using idx_reservations_active on reservations  (cost=0.12..8.13 rows=1 width=11) (actual time=0.037..0.074 rows=12.00 loops=1)\n              Index Searches: 1\n              Buffers: shared hit=14\n        ->  Limit  (cost=0.28..0.89 rows=4 width=16) (actual time=0.009..0.015 rows=4.00 loops=12)\n              Buffers: shared hit=72\n              ->  Index Scan Backward using pk_reservations on reservations reservations_1  (cost=0.28..120.13 rows=781 width=16) (actual time=0.009..0.014 rows=4.00 loops=12)\n                    Index Searches: 12\n                    Buffers: shared hit=72\nPlanning:\n  Buffers: shared hit=133\nPlanning Time: 4.595 ms\nExecution Time: 0.329 ms",
+    "wait_samples": [
+      {
+        "Client:ClientRead": 1,
+        "LWLock:WALWrite": 1
+      },
+      {},
+      {
+        "Client:ClientRead": 2
+      }
+    ],
+    "statements": [
+      {
+        "query": "SELECT EXISTS (\n                SELECT $5\n                FROM pg_locks l\n                JOIN pg_stat_activity a ON a.pid = l.pid\n                WHERE l.locktype = $6 AND l.mode = $7 AND l.granted\n                    AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())\n                    AND l.classid = $1 AND l.objid = $2 AND l.objsubid = $8\n                    AND l.pid = $3 AND EXTRACT($9 FROM a.backend_start)::text = $4\n            )",
+        "calls": 4549,
+        "total_exec_time": 4425.489500000001,
+        "rows": 4549,
+        "shared_blks_hit": 4549,
+        "shared_blks_read": 0,
+        "wal_bytes": 0
+      },
+      {
+        "query": "INSERT INTO orders (\n                        user_id, market_id, side, order_type, status, quantity, price,\n                        matching_pending, request_key, request_budget, created_at\n                    )\n                    VALUES (\n                        $1, $2, $3, $4, $5, $6, $7, $8, $9, $10,\n                        GREATEST(clock_timestamp(), (\n                            SELECT created_at\n                            FROM orders\n                            WHERE market_id = $2\n                            ORDER BY created_at DESC, id DESC\n                            LIMIT $11\n                        ))\n                    )\n                    RETURNING *",
+        "calls": 1795,
+        "total_exec_time": 957.0914000000013,
+        "rows": 1795,
+        "shared_blks_hit": 49247,
+        "shared_blks_read": 0,
+        "wal_bytes": 1020362
+      },
+      {
+        "query": "UPDATE orders AS o\n            SET status = progress.status,\n                filled_quantity = progress.filled,\n                matching_pending = progress.pending,\n                updated_at = GREATEST(clock_timestamp(), o.created_at, o.updated_at)\n            FROM (VALUES ($1::bigint, $2::text, $3::numeric, $4::boolean),\n                         ($5::bigint, $6::text, $7::numeric, $8::boolean))\n                AS progress(id, status, filled, pending)\n            WHERE o.id = progress.id AND o.status IN ($9 /*, ... */)\n            RETURNING o.*",
+        "calls": 875,
+        "total_exec_time": 877.7961999999987,
+        "rows": 1750,
+        "shared_blks_hit": 52233,
+        "shared_blks_read": 0,
+        "wal_bytes": 727162
+      },
+      {
+        "query": "UPDATE orders\n            SET\n                status = $1,\n                filled_quantity = $2,\n                matching_pending = $3,\n                updated_at = GREATEST(clock_timestamp(), created_at, updated_at)\n            WHERE id = $4 AND status IN ($5 /*, ... */)\n            RETURNING *",
+        "calls": 1391,
+        "total_exec_time": 719.4324000000009,
+        "rows": 1391,
+        "shared_blks_hit": 62077,
+        "shared_blks_read": 0,
+        "wal_bytes": 666812
+      },
+      {
+        "query": "INSERT INTO ledger_entries (transaction_id, account_id, balance_type, amount)\n            SELECT $1, entry.account_id, $4, entry.amount\n            FROM unnest($2::bigint[], $3::numeric[]) WITH ORDINALITY AS entry(account_id, amount, pos)\n            ORDER BY entry.pos",
+        "calls": 875,
+        "total_exec_time": 665.7174999999993,
+        "rows": 3500,
+        "shared_blks_hit": 69563,
+        "shared_blks_read": 0,
+        "wal_bytes": 1152010
+      },
+      {
+        "query": "SELECT m.status, m.base_asset_id, m.quote_asset_id,\n                    m.tick_size, m.quantity_step, m.min_quantity,\n                    b.decimals AS base_decimals, q.decimals AS quote_decimals\n                FROM markets AS m\n                JOIN assets AS b ON b.id = m.base_asset_id\n                JOIN assets AS q ON q.id = m.quote_asset_id\n                WHERE m.id = $1\n                FOR UPDATE OF m",
+        "calls": 4061,
+        "total_exec_time": 567.7274000000015,
+        "rows": 4061,
+        "shared_blks_hit": 28427,
+        "shared_blks_read": 0,
+        "wal_bytes": 219294
+      },
+      {
+        "query": "INSERT INTO reservations (account_id, order_id, amount, remaining_amount)\n            VALUES ($1, $2, $3, $3)\n            RETURNING *",
+        "calls": 1795,
+        "total_exec_time": 459.41549999999955,
+        "rows": 1795,
+        "shared_blks_hit": 32444,
+        "shared_blks_read": 0,
+        "wal_bytes": 674317
+      },
+      {
+        "query": "INSERT INTO trades (market_id, buy_order_id, sell_order_id, price, quantity, executed_at)\n            VALUES ($1, $2, $3, $4, $5, clock_timestamp())\n            RETURNING id",
+        "calls": 875,
+        "total_exec_time": 265.6327,
+        "rows": 875,
+        "shared_blks_hit": 23401,
+        "shared_blks_read": 0,
+        "wal_bytes": 372156
+      },
+      {
+        "query": "UPDATE reservations AS r\n            SET remaining_amount = change.remaining, status = change.status\n            FROM unnest($1::bigint[], $2::numeric[], $3::text[]) AS change(id, remaining, status)\n            WHERE r.id = change.id AND r.status = $4",
+        "calls": 875,
+        "total_exec_time": 237.2326999999997,
+        "rows": 1750,
+        "shared_blks_hit": 43933,
+        "shared_blks_read": 0,
+        "wal_bytes": 321406
+      },
+      {
+        "query": "SELECT u.id, s.id, u.email, u.name, r.name, r.permission_code\n                    FROM user_sessions s JOIN users u ON u.id = s.user_id\n                    LEFT JOIN user_roles ur ON ur.user_id = u.id\n                    LEFT JOIN roles r ON r.id = ur.role_id\n                    WHERE s.access_token_hash = $1 AND s.revoked_at IS NULL AND u.status = $2\n                      AND s.access_expires_at > statement_timestamp()\n                      AND s.expires_at > statement_timestamp()\n                    ORDER BY r.name",
+        "calls": 2243,
+        "total_exec_time": 195.1204999999997,
+        "rows": 2243,
+        "shared_blks_hit": 9143,
+        "shared_blks_read": 0,
+        "wal_bytes": 0
+      },
+      {
+        "query": "UPDATE accounts AS a\n            SET balance = change.balance\n            FROM unnest($1::bigint[], $2::numeric[]) AS change(id, balance)\n            WHERE a.id = change.id",
+        "calls": 875,
+        "total_exec_time": 187.9407999999999,
+        "rows": 3500,
+        "shared_blks_hit": 16765,
+        "shared_blks_read": 0,
+        "wal_bytes": 256666
+      },
+      {
+        "query": "SELECT * FROM orders WHERE market_id = $1 AND matching_pending",
+        "calls": 2243,
+        "total_exec_time": 177.90770000000012,
+        "rows": 0,
+        "shared_blks_hit": 7925,
+        "shared_blks_read": 0,
+        "wal_bytes": 3142
+      },
+      {
+        "query": "INSERT INTO ledger_transactions (type, trade_id, fund_transfer_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING RETURNING id",
+        "calls": 875,
+        "total_exec_time": 176.72799999999964,
+        "rows": 875,
+        "shared_blks_hit": 13499,
+        "shared_blks_read": 0,
+        "wal_bytes": 283188
+      },
+      {
+        "query": "SELECT a.id, a.asset_id, a.user_id, a.balance, s.decimals\n            FROM accounts AS a\n            JOIN assets AS s ON s.id = a.asset_id\n            WHERE a.id = ANY($1::bigint[])\n            ORDER BY a.id\n            FOR UPDATE OF a",
+        "calls": 1346,
+        "total_exec_time": 107.39869999999982,
+        "rows": 3971,
+        "shared_blks_hit": 9776,
+        "shared_blks_read": 0,
+        "wal_bytes": 215710
+      },
+      {
+        "query": "SELECT id FROM accounts\n            WHERE user_id = $1 AND asset_id = $2\n            FOR UPDATE",
+        "calls": 1795,
+        "total_exec_time": 88.22940000000008,
+        "rows": 1795,
+        "shared_blks_hit": 7994,
+        "shared_blks_read": 0,
+        "wal_bytes": 102198
+      },
+      {
+        "query": "SELECT * FROM orders\n            WHERE market_id = $1 AND id IN ($2 /*, ... */)\n            ORDER BY id\n            FOR UPDATE",
+        "calls": 875,
+        "total_exec_time": 80.70709999999994,
+        "rows": 1750,
+        "shared_blks_hit": 5861,
+        "shared_blks_read": 0,
+        "wal_bytes": 95278
+      },
+      {
+        "query": "SELECT (SELECT id FROM accounts WHERE user_id = $1 AND asset_id = $2),\n                   (SELECT id FROM accounts WHERE user_id = $3 AND asset_id = $4)",
+        "calls": 875,
+        "total_exec_time": 71.47789999999999,
+        "rows": 875,
+        "shared_blks_hit": 6466,
+        "shared_blks_read": 0,
+        "wal_bytes": 2236
+      },
+      {
+        "query": "UPDATE reservations\n                SET remaining_amount = $1, status = $2\n                WHERE id = $3 AND account_id = $4 AND order_id = $5\n                    AND status = $7 AND remaining_amount = $6\n                RETURNING *",
+        "calls": 471,
+        "total_exec_time": 67.49840000000003,
+        "rows": 471,
+        "shared_blks_hit": 5768,
+        "shared_blks_read": 0,
+        "wal_bytes": 101834
+      },
+      {
+        "query": "SELECT id, account_id, order_id, remaining_amount, status\n            FROM reservations\n            WHERE id = ANY($1::bigint[])\n            ORDER BY id\n            FOR UPDATE",
+        "calls": 875,
+        "total_exec_time": 57.0297,
+        "rows": 1750,
+        "shared_blks_hit": 6307,
+        "shared_blks_read": 0,
+        "wal_bytes": 95914
+      },
+      {
+        "query": "SELECT balance - COALESCE((\n                SELECT SUM(remaining_amount) FROM reservations\n                WHERE account_id = $1 AND status = $2\n            ), $3)\n            FROM accounts WHERE id = $1",
+        "calls": 1795,
+        "total_exec_time": 52.68049999999996,
+        "rows": 1795,
+        "shared_blks_hit": 7094,
+        "shared_blks_read": 0,
+        "wal_bytes": 2536
+      },
+      {
+        "query": "SELECT t.buy_order_id, t.sell_order_id, b.user_id, s.user_id,\n                       m.base_asset_id, m.quote_asset_id, t.price, t.quantity\n                FROM trades t\n                JOIN orders b ON b.id = t.buy_order_id\n                JOIN orders s ON s.id = t.sell_order_id\n                JOIN markets m ON m.id = t.market_id\n                WHERE t.id = $1",
+        "calls": 875,
+        "total_exec_time": 49.393699999999974,
+        "rows": 875,
+        "shared_blks_hit": 9257,
+        "shared_blks_read": 0,
+        "wal_bytes": 496
+      },
+      {
+        "query": "SELECT * FROM reservations WHERE order_id IN ($1 /*, ... */)",
+        "calls": 875,
+        "total_exec_time": 49.02339999999997,
+        "rows": 1750,
+        "shared_blks_hit": 4557,
+        "shared_blks_read": 0,
+        "wal_bytes": 3330
+      },
+      {
+        "query": "SELECT * FROM orders WHERE market_id = $1 AND id = $2 FOR UPDATE",
+        "calls": 1391,
+        "total_exec_time": 42.426300000000026,
+        "rows": 1391,
+        "shared_blks_hit": 5600,
+        "shared_blks_read": 0,
+        "wal_bytes": 75766
+      },
+      {
+        "query": "SELECT pg_advisory_xact_lock_shared($1::int, $2::int)",
+        "calls": 4509,
+        "total_exec_time": 40.235700000000165,
+        "rows": 4509,
+        "shared_blks_hit": 0,
+        "shared_blks_read": 0,
+        "wal_bytes": 0
+      },
+      {
+        "query": "SELECT * FROM reservations WHERE order_id = $1",
+        "calls": 471,
+        "total_exec_time": 32.4437,
+        "rows": 471,
+        "shared_blks_hit": 1405,
+        "shared_blks_read": 0,
+        "wal_bytes": 858
+      },
+      {
+        "query": "SELECT account_id, SUM(remaining_amount)\n            FROM reservations\n            WHERE account_id = ANY($1::bigint[]) AND status = $2\n            GROUP BY account_id",
+        "calls": 875,
+        "total_exec_time": 29.973900000000004,
+        "rows": 1750,
+        "shared_blks_hit": 3515,
+        "shared_blks_read": 0,
+        "wal_bytes": 1024
+      },
+      {
+        "query": "BEGIN READ ONLY",
+        "calls": 2243,
+        "total_exec_time": 18.14620000000001,
+        "rows": 0,
+        "shared_blks_hit": 0,
+        "shared_blks_read": 0,
+        "wal_bytes": 0
+      },
+      {
+        "query": "SELECT * FROM orders WHERE id = $1",
+        "calls": 448,
+        "total_exec_time": 14.03850000000001,
+        "rows": 448,
+        "shared_blks_hit": 1500,
+        "shared_blks_read": 0,
+        "wal_bytes": 630
+      },
+      {
+        "query": "SELECT * FROM reservations WHERE order_id = $1 FOR UPDATE",
+        "calls": 471,
+        "total_exec_time": 12.404600000000004,
+        "rows": 471,
+        "shared_blks_hit": 1876,
+        "shared_blks_read": 0,
+        "wal_bytes": 25576
+      },
+      {
+        "query": "SELECT EXISTS (SELECT $3 FROM ledger_transactions WHERE trade_id = $1 OR fund_transfer_id = $2)",
+        "calls": 875,
+        "total_exec_time": 11.505599999999987,
+        "rows": 875,
+        "shared_blks_hit": 1486,
+        "shared_blks_read": 0,
+        "wal_bytes": 0
+      },
+      {
+        "query": "COMMIT",
+        "calls": 6752,
+        "total_exec_time": 7.473700000000064,
+        "rows": 0,
+        "shared_blks_hit": 0,
+        "shared_blks_read": 0,
+        "wal_bytes": 0
+      },
+      {
+        "query": "BEGIN",
+        "calls": 4509,
+        "total_exec_time": 3.276899999999978,
+        "rows": 0,
+        "shared_blks_hit": 0,
+        "shared_blks_read": 0,
+        "wal_bytes": 0
+      }
+    ]
+  }
+}

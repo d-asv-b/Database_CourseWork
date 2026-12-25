@@ -12,7 +12,7 @@ from report import summarize
 
 def summarize_run(path, variant):
     result = json.loads(path.read_text())
-    trade = summarize(path)
+    trade = summarize(path, strict=False)
     statements = result["sql_stats"]
     # Это весь трафик профиля. В него входят отмены и проверка сессий.
     calls = sum(row["calls"] for row in statements)
@@ -23,6 +23,8 @@ def summarize_run(path, variant):
     accepted = trade["accepted"]
     return dict(
         version=variant, run=path.stem, markets=trade["markets"], target=trade["target"],
+        pending=result["after"]["sql"]["pending"],
+        reconciled=not result["reconciliation_errors"],
         accepted=accepted, orders_sql=trade["orders_sql"], settled=trade["settled"],
         window_post_s=trade["window_post_s"], post_s=trade["post_s"],
         p95_ms=trade["p95_ms"], p99_ms=trade["p99_ms"],

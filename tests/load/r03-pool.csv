@@ -1,0 +1,5 @@
+pool,workers,repeat,version,run,markets,target,pending,reconciled,accepted,orders_sql,settled,window_post_s,post_s,p95_ms,p99_ms,rejected,errors,dropped,peak_http,sql_calls,sql_calls_per_post,commit_p95_ms,fence_p95_ms,market_execution_p95_ms,lock_samples
+8,8,1,optimized,m16-r1000,16,1000,4,True,1773,1777,861,170.1,170.09,536.542,856.178,0,522,7844,66,56497,31.87,2.3801,3.9859,53.6518,0
+8,8,2,optimized,m16-r1000,16,1000,3,True,1844,1847,893,179.6,179.756,515.683,746.993,0,457,7682,67,58396,31.67,3.8484,4.0776,68.2752,0
+16,16,1,optimized,m16-r1000,16,1000,0,True,1862,1862,898,180.7,180.783,668.458,993.521,0,0,8119,68,57777,31.03,8.1943,6.1138,135.3238,0
+16,16,2,optimized,m16-r1000,16,1000,0,True,1884,1884,911,183.1,182.252,740.984,999.784,0,2,8165,67,58460,31.03,4.7067,5.7866,131.2928,0

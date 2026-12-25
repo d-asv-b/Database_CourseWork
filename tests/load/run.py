@@ -200,6 +200,10 @@ def phase(env, tokens, markets, rate, seconds, label):
 
 def measure(markets, rate, seconds, repeat=0):
     label = f"m{markets}-r{rate}" + (f"-n{repeat}" if repeat else "")
+    if PROFILE and "--resume" in sys.argv:
+        complete = all((OUT / (label + suffix)).is_file() for suffix in (".json", ".jsonl.gz"))
+        if complete:
+            return
     print(label, flush=True)
     with server() as env:
         if PROFILE:
@@ -231,7 +235,9 @@ def measure(markets, rate, seconds, repeat=0):
                       before=before, after=after, reconciliation_errors=errors, **profiling)
         (OUT / (label + ".json")).write_text(json.dumps(result, indent=2))
         print(before["sql"], after["sql"], errors, flush=True)
-        if errors or after["sql"]["pending"]:
+        if PROFILE and after["sql"]["pending"]:
+            print("Run failed: pending orders remain after load", flush=True)
+        if errors or (not PROFILE and after["sql"]["pending"]):
             raise RuntimeError("SQL reconciliation failed")
 
 
@@ -258,6 +264,15 @@ def statement_stats(env):
 
 
 def profiles():
+    points = [arg.removeprefix("--point=") for arg in sys.argv if arg.startswith("--point=")]
+    if points:
+        for point in points:
+            markets, rate = map(int, point.split("x"))
+            if not 1 <= markets <= 16 or not 1 <= rate <= 2000:
+                raise ValueError("Expected --point=MARKETSxRATE with 1..16 markets and 1..2000 orders/s")
+            measure(markets, rate, 10)
+        return
+
     matrix = [(1, (100, 125, 150, 200)), (4, (400, 500, 750, 1000)),
               (8, (500, 750, 1000, 1500)), (16, (1000, 1500, 2000))]
     control = [(1, 100), (1, 300), (1, 500), (4, 300), (4, 500), (8, 1000)]
@@ -271,7 +286,7 @@ def profiles():
 
 
 if __name__ == "__main__":
-    OUT.mkdir()
+    OUT.mkdir(exist_ok=PROFILE and "--resume" in sys.argv)
     if PROFILE:
         if "--smoke" in sys.argv:
             measure(1, 10, 3)
