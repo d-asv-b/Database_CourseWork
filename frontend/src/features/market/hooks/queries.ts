@@ -14,12 +14,33 @@ export const marketKeys = {
     candles: (id: string, query: CandleRange) => [...marketKeys.all, 'candles', id, query] as const,
 }
 
+interface CatalogPage<T> {
+    items: T[]
+    next_after: string | null
+}
+
+async function loadCatalog<T>(loadPage: (after?: string) => Promise<CatalogPage<T>>) {
+    const items: T[] = []
+    let after: string | undefined
+
+    do {
+        const page = await loadPage(after)
+        items.push(...page.items)
+        after = page.next_after ?? undefined
+    } while (after)
+
+    return items
+}
+
 export function useAssets() {
     const { request } = useAuth()
 
     return useQuery({
         queryKey: marketKeys.assets(),
-        queryFn: request ? ({ signal }) => request('GET', '/assets', { signal }) : skipToken,
+        queryFn: request
+            ? ({ signal }) =>
+                  loadCatalog((after) => request('GET', '/assets', { query: { after }, signal }))
+            : skipToken,
     })
 }
 
@@ -28,7 +49,10 @@ export function useMarkets() {
 
     return useQuery({
         queryKey: marketKeys.markets(),
-        queryFn: request ? ({ signal }) => request('GET', '/markets', { signal }) : skipToken,
+        queryFn: request
+            ? ({ signal }) =>
+                  loadCatalog((after) => request('GET', '/markets', { query: { after }, signal }))
+            : skipToken,
     })
 }
 

@@ -8,7 +8,7 @@ import {
     Wallet,
 } from 'lucide-react'
 import { DropdownMenu } from 'radix-ui'
-import { Link } from 'react-router'
+import { Link, useLocation } from 'react-router'
 import { useAuth } from '@/features/auth/session/useAuth'
 import { cn } from '@/shared/utils'
 import { Button } from '@/shared/ui/button'
@@ -30,6 +30,8 @@ const itemClass = cn(
 
 export function UserMenu() {
     const { user, logout } = useAuth()
+    const { pathname, search } = useLocation()
+    const authState = !user && pathname === '/trade' ? { tradeSearch: search } : undefined
     const actions = user ? accountActions : guestActions
 
     return (
@@ -66,7 +68,7 @@ export function UserMenu() {
                     )}
                     {actions.map(({ to, label, icon: Icon }) => (
                         <DropdownMenu.Item asChild key={to}>
-                            <Link to={to} className={itemClass}>
+                            <Link to={to} state={authState} className={itemClass}>
                                 <Icon size={16} aria-hidden />
                                 {label}
                             </Link>

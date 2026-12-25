@@ -26,7 +26,7 @@ async function submitLogin(page: Page, password: string) {
 }
 
 async function expectTerminal(page: Page) {
-    await expect(page).toHaveURL('/trade')
+    await expect(page).toHaveURL((url) => url.pathname === '/trade')
     await expect(page.getByRole('heading', { name: 'Торговый терминал' })).toBeVisible()
 }
 
@@ -88,6 +88,11 @@ test('restores the session on reload and clears it on logout without exposing to
         }
 
         await expectTerminal(page)
+        const pair = page.getByRole('combobox', { name: 'Торговая пара' })
+        await expect(pair.locator('option:checked')).toHaveText('BTC/USDT')
+        await expect(page).toHaveURL(`/trade?market=${await pair.inputValue()}`)
+        await expect(page.getByText('0.01 USDT')).toBeVisible()
+
         const { access_token } = await (await response).json()
         const cookies = await page.context().cookies()
         const refresh = cookies.find((cookie) => cookie.name === 'refresh_token')
@@ -99,6 +104,13 @@ test('restores the session on reload and clears it on logout without exposing to
 
         const storage = await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))
         expect(secrets.some((secret) => storage.includes(secret))).toBe(false)
+    }
+
+    for (const width of [320, 768, 1920]) {
+        await page.setViewportSize({ width, height: 900 })
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+            width,
+        )
     }
 
     expect(new Set(secrets).size).toBe(secrets.length)

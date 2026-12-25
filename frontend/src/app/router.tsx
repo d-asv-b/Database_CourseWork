@@ -6,6 +6,7 @@ import { MainLayout } from '@/layouts/MainLayout'
 import { ConnectionPage } from '@/pages/ConnectionPage'
 import { SettingsPage } from '@/pages/SettingsPage'
 import { SectionPage } from '@/pages/SectionPage'
+import { TradePage } from '@/pages/TradePage'
 import { canAccessAdmin } from '@/features/auth/permissions'
 import { RequireAuth, RequireGuest, RequirePermission } from './guards'
 
@@ -18,15 +19,7 @@ export function AppRoutes() {
             <Route index element={<Navigate to="/trade" replace />} />
             <Route element={<SessionBoundary allowPending />}>
                 <Route element={<MainLayout />}>
-                    <Route
-                        path="trade"
-                        element={
-                            <SectionPage
-                                title="Торговый терминал"
-                                description="Здесь появятся график, стакан и управление ордерами."
-                            />
-                        }
-                    />
+                    <Route path="trade" element={<TradePage />} />
                 </Route>
             </Route>
             <Route element={<SessionBoundary allowRestoreError />}>
