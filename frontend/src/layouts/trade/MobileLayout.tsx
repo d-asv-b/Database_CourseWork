@@ -1,5 +1,6 @@
 import { useMediaQuery } from '@/shared/hooks/useMediaQuery'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/shared/ui/tabs'
+import { cn } from '@/shared/utils'
 import type { TradeLayoutProps } from './TradeLayout'
 
 export function MobileLayout({ chart, book, trades, form, orders }: TradeLayoutProps) {
@@ -24,9 +25,16 @@ export function MobileLayout({ chart, book, trades, form, orders }: TradeLayoutP
                 </Tabs>
             )}
             <div className="min-h-36">{form}</div>
-            <section className="col-span-full min-h-32 rounded-md border bg-card p-3">
-                <h2>Мои ордера</h2>
-                {orders}
+            <section
+                className={cn(
+                    'col-span-full flex max-h-[60dvh] min-h-32 min-w-0 flex-col overflow-hidden',
+                    'rounded-md border bg-card px-3',
+                )}
+            >
+                <div className="flex h-[42px] shrink-0 items-center">
+                    <h2>Мои ордера</h2>
+                </div>
+                <div className="flex min-h-0 min-w-0 flex-1 flex-col pb-3">{orders}</div>
             </section>
         </div>
     )

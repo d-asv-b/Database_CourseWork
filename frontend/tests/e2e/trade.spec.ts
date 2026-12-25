@@ -1,9 +1,14 @@
 import { randomUUID } from 'node:crypto'
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 import { expectTerminal, register, submitLogin } from './session.js'
 
 test('shows market data and restores panel sizes after reload', async ({ page }) => {
     const { password } = await register(page)
+    // Другие сценарии могут уже совершить сделки в общей временной БД.
+    await page.route('**/markets/*/trades?*', (route) =>
+        route.fulfill({ json: { items: [], next_before: null } }),
+    )
+    await page.route('**/markets/*/candles?*', (route) => route.fulfill({ json: { items: [] } }))
     await submitLogin(page, password)
     await expectTerminal(page)
     const pair = page.getByRole('combobox', { name: 'Торговая пара' })
@@ -29,6 +34,43 @@ test('shows market data and restores panel sizes after reload', async ({ page })
         )
     }
 
+    const gap = await book.evaluate((node) => {
+        const first = node.querySelector('li')!
+        const header = node.querySelector('h2')!.nextElementSibling!
+        return first.getBoundingClientRect().top - header.getBoundingClientRect().bottom
+    })
+    expect.soft(gap).toBeLessThanOrEqual(2)
+
+    await page.route('**/markets/*/trades?*', (route) =>
+        route.fulfill({
+            json: {
+                items: Array.from({ length: 50 }, (_, i) => ({
+                    id: String(i + 1),
+                    price: '30000',
+                    quantity: '0.02',
+                    executed_at: '2026-01-01T12:34:56Z',
+                })),
+                next_before: null,
+            },
+        }),
+    )
+    await page.reload()
+    const table = page.getByRole('table', { name: 'Последние сделки' })
+    await expect(table.locator('time').first()).toBeVisible()
+    const clearance = await table.evaluate((node) => {
+        const viewport = node.parentElement!
+        const edge = viewport.getBoundingClientRect().right
+        viewport.scrollTop = 80
+        return {
+            scroll: viewport.scrollTop,
+            header: edge - node.querySelector('th:last-child')!.getBoundingClientRect().right,
+            time: edge - node.querySelector('time')!.getBoundingClientRect().right,
+        }
+    })
+    expect(clearance.scroll).toBeGreaterThan(0)
+    expect(clearance.header).toBeGreaterThanOrEqual(12)
+    expect(clearance.time).toBeGreaterThanOrEqual(12)
+    await page.unroute('**/markets/*/trades?*')
     await checkMarketLayout(page)
 })
 
@@ -189,6 +231,255 @@ test('keeps the spread and best levels in view in a compact workspace', async ({
     await page.setViewportSize({ width: 320, height: 740 })
     await expect(plot.locator('canvas').first()).toBeVisible()
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320)
+})
+
+function makeOrderBook(asks: number, bids: number) {
+    return {
+        asks: Array.from({ length: asks }, (_, index) => ({
+            price: String(101 + index),
+            quantity: String(asks - index),
+        })),
+        bids: Array.from({ length: bids }, (_, index) => ({
+            price: String(99 - index),
+            quantity: String(bids - index),
+        })),
+        spread: '2',
+        last_price: '100',
+        best_bid: '99',
+        best_ask: '101',
+    }
+}
+
+async function readBookGeometry(book: Locator) {
+    return book.evaluate((section) => {
+        const bounds = (element: Element | null) => {
+            if (!element) {
+                throw new Error('Нет элемента стакана')
+            }
+            const rect = element.getBoundingClientRect()
+            return { top: rect.top, bottom: rect.bottom, height: rect.height }
+        }
+        const levels = (label: string) => {
+            const list = section.querySelector(`ul[aria-label="${label}"]`)
+            if (!list) {
+                throw new Error(`Нет списка ${label}`)
+            }
+            const scroller = list.parentElement!
+            const rows = [...list.querySelectorAll('li')].map(bounds)
+            return {
+                scroller: bounds(scroller),
+                clientHeight: scroller.clientHeight,
+                scrollHeight: scroller.scrollHeight,
+                scrollTop: scroller.scrollTop,
+                overflowY: getComputedStyle(scroller).overflowY,
+                firstRowTop: rows[0]!.top,
+                bottom: Math.max(...rows.map((row) => row.bottom)),
+            }
+        }
+        const header = section.querySelector('h2')!.nextElementSibling
+        const spreadLabel = [...section.querySelectorAll('span')].find(
+            (span) => span.textContent?.trim() === 'Спред',
+        )
+        const sectionBox = bounds(section)
+        const asks = levels('Продажа')
+        const bids = levels('Покупка')
+        const spread = bounds(spreadLabel?.parentElement ?? null)
+        const bestAsk = bounds(section.querySelector('[aria-label="Подставить цену 101"]'))
+        const bestBid = bounds(section.querySelector('[aria-label="Подставить цену 99"]'))
+
+        return {
+            section: sectionBox,
+            headerBottom: bounds(header).bottom,
+            asks,
+            bids,
+            spread,
+            bestAsk,
+            bestBid,
+            headerToAsk: asks.scroller.top - bounds(header).bottom,
+            askFirstRow: asks.firstRowTop - bounds(header).bottom,
+            askToSpread: spread.top - bestAsk.bottom,
+            spreadToBid: bestBid.top - spread.bottom,
+            bottomSpace: sectionBox.bottom - bids.bottom,
+        }
+    })
+}
+
+function expectBookEdges(geometry: Awaited<ReturnType<typeof readBookGeometry>>) {
+    expect(geometry.headerToAsk).toBeGreaterThanOrEqual(-1)
+    expect(geometry.headerToAsk).toBeLessThanOrEqual(2)
+    expect(geometry.askToSpread).toBeGreaterThanOrEqual(-1)
+    expect(geometry.askToSpread).toBeLessThanOrEqual(8)
+    expect(geometry.spreadToBid).toBeGreaterThanOrEqual(-1)
+    expect(geometry.spreadToBid).toBeLessThanOrEqual(8)
+}
+
+async function scrollBookList(book: Locator, label: string, to: 'start' | 'end') {
+    await book.evaluate(
+        (section, { label, to }) => {
+            const list = section.querySelector(`ul[aria-label="${label}"]`)
+            const scroller = list?.parentElement
+            if (!scroller) {
+                throw new Error(`Нет списка ${label}`)
+            }
+            scroller.scrollTop = to === 'start' ? 0 : scroller.scrollHeight
+        },
+        { label, to },
+    )
+}
+
+test('packs the order book against its header when its panel grows', async ({ page }) => {
+    await page.setViewportSize({ width: 1600, height: 1200 })
+    const { password } = await register(page)
+    let payload = makeOrderBook(10, 10)
+    await page.route('**/markets/*/order-book?*', (route) => route.fulfill({ json: payload }))
+    await page.route('**/markets/*/trades?*', (route) =>
+        route.fulfill({ json: { items: [], next_before: null } }),
+    )
+    await page.route('**/markets/*/candles?*', (route) => route.fulfill({ json: { items: [] } }))
+    await submitLogin(page, password)
+    await expectTerminal(page)
+
+    const book = page.getByRole('region', { name: 'Стакан заявок' })
+    const divider = page.getByRole('separator', { name: 'Высота стакана' })
+    const scenarios = [
+        { name: '10 продаж, 10 покупок', asks: 10, bids: 10, fontSize: null },
+        { name: '10 продаж, 1 покупка', asks: 10, bids: 1, fontSize: null },
+        { name: '1 продажа, 10 покупок', asks: 1, bids: 10, fontSize: null },
+        { name: '10 продаж, 10 покупок, шрифт 20px', asks: 10, bids: 10, fontSize: '20px' },
+    ]
+
+    for (const scenario of scenarios) {
+        payload = makeOrderBook(scenario.asks, scenario.bids)
+        await page.evaluate(() => localStorage.removeItem('trade.layout.v1'))
+        await page.reload()
+        await expectTerminal(page)
+        await expect(book.getByText('Спред', { exact: true })).toBeVisible()
+        if (scenario.fontSize) {
+            await page.addStyleTag({
+                content: `html { font-size: ${scenario.fontSize} !important; }`,
+            })
+        }
+        const before = await readBookGeometry(book)
+        expectBookEdges(before)
+        if (before.asks.scrollHeight <= before.asks.clientHeight + 1) {
+            expect(before.askFirstRow).toBeGreaterThanOrEqual(-1)
+            expect(before.askFirstRow).toBeLessThanOrEqual(2)
+        } else {
+            expect(before.asks.scrollTop).toBeGreaterThan(0)
+        }
+        const handle = await divider.boundingBox()
+        if (!handle) {
+            throw new Error('Нет разделителя стакана')
+        }
+        await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2)
+        await page.mouse.down()
+        await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2 + 180, {
+            steps: 10,
+        })
+        await page.mouse.up()
+        await expect
+            .poll(async () => (await readBookGeometry(book)).section.height)
+            .toBeGreaterThan(before.section.height + 80)
+
+        const after = await readBookGeometry(book)
+        expectBookEdges(after)
+        if (after.asks.scrollHeight <= after.asks.clientHeight + 1) {
+            expect(after.askFirstRow).toBeGreaterThanOrEqual(-1)
+            expect(after.askFirstRow).toBeLessThanOrEqual(2)
+        }
+        expect(after.bottomSpace).toBeGreaterThan(20)
+        expect(after.asks.scrollHeight).toBeLessThanOrEqual(after.asks.clientHeight + 1)
+        expect(after.bids.scrollHeight).toBeLessThanOrEqual(after.bids.clientHeight + 1)
+        await expect(book.getByText('101', { exact: true })).toBeInViewport({ ratio: 0.99 })
+        await expect(book.getByText('99', { exact: true })).toBeInViewport({ ratio: 0.99 })
+    }
+
+    await page.setViewportSize({ width: 1280, height: 640 })
+    payload = makeOrderBook(40, 40)
+    await page.evaluate(() => localStorage.removeItem('trade.layout.v1'))
+    await page.reload()
+    await expectTerminal(page)
+    await expect(book.getByText('Спред', { exact: true })).toBeVisible()
+    const compact = await readBookGeometry(book)
+    expectBookEdges(compact)
+    expect(compact.asks.overflowY).toBe('auto')
+    expect(compact.bids.overflowY).toBe('auto')
+    expect(compact.asks.scrollHeight).toBeGreaterThan(compact.asks.clientHeight + 100)
+    expect(compact.bids.scrollHeight).toBeGreaterThan(compact.bids.clientHeight + 100)
+    expect(compact.asks.scrollTop).toBeGreaterThan(0)
+    await expect(book.getByText('101', { exact: true })).toBeInViewport({ ratio: 0.99 })
+    await expect(book.getByText('Спред', { exact: true })).toBeInViewport({ ratio: 0.99 })
+    await expect(book.getByText('99', { exact: true })).toBeInViewport({ ratio: 0.99 })
+
+    await scrollBookList(book, 'Продажа', 'start')
+    const topAsk = await book.evaluate((section) => {
+        const list = section.querySelector('ul[aria-label="Продажа"]')!
+        const scroller = list.parentElement!
+        return {
+            offset:
+                list.querySelector('li')!.getBoundingClientRect().top -
+                scroller.getBoundingClientRect().top,
+            scrollTop: scroller.scrollTop,
+        }
+    })
+    expect(topAsk.scrollTop).toBe(0)
+    expect(Math.abs(topAsk.offset)).toBeLessThanOrEqual(1)
+    payload = {
+        ...payload,
+        asks: [...payload.asks, { price: '141', quantity: '41' }],
+        bids: [...payload.bids, { price: '59', quantity: '41' }],
+    }
+    await expect(book.getByText('141', { exact: true })).toHaveCount(1, { timeout: 10_000 })
+    const manual = await readBookGeometry(book)
+    expect(manual.asks.scrollTop).toBe(0)
+    await expect(book.getByText('141', { exact: true })).toBeInViewport({ ratio: 0.99 })
+    await scrollBookList(book, 'Продажа', 'end')
+    await scrollBookList(book, 'Покупка', 'end')
+    payload = {
+        ...payload,
+        asks: [...payload.asks, { price: '142', quantity: '42' }],
+        bids: [...payload.bids, { price: '58', quantity: '42' }],
+    }
+    await expect(book.getByText('142', { exact: true })).toHaveCount(1, { timeout: 10_000 })
+    const restored = await readBookGeometry(book)
+    expect(
+        restored.asks.scrollHeight - restored.asks.clientHeight - restored.asks.scrollTop,
+    ).toBeLessThanOrEqual(1)
+    await expect(book.getByText('101', { exact: true })).toBeInViewport({ ratio: 0.99 })
+    await scrollBookList(book, 'Покупка', 'end')
+    const bottomBid = await book.evaluate((section) => {
+        const list = section.querySelector('ul[aria-label="Покупка"]')!
+        const scroller = list.parentElement!
+        const rows = [...list.querySelectorAll('li')]
+        return (
+            scroller.getBoundingClientRect().bottom -
+            rows[rows.length - 1]!.getBoundingClientRect().bottom
+        )
+    })
+    expect(Math.abs(bottomBid)).toBeLessThanOrEqual(1)
+    await scrollBookList(book, 'Покупка', 'start')
+    await expect(book.getByText('99', { exact: true })).toBeInViewport({ ratio: 0.99 })
+
+    for (const [width, asks, bids] of [
+        [768, 10, 1],
+        [1024, 1, 10],
+    ] as const) {
+        await page.setViewportSize({ width, height: 1024 })
+        payload = makeOrderBook(asks, bids)
+        await page.evaluate(() => localStorage.removeItem('trade.layout.v1'))
+        await page.reload()
+        await expectTerminal(page)
+        await expect(book.getByText('Спред', { exact: true })).toBeVisible()
+        const tablet = await readBookGeometry(book)
+        expectBookEdges(tablet)
+        expect(tablet.askFirstRow).toBeGreaterThanOrEqual(-1)
+        expect(tablet.askFirstRow).toBeLessThanOrEqual(2)
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+            width,
+        )
+        await expect(book.getByText('101', { exact: true })).toBeInViewport({ ratio: 0.99 })
+        await expect(book.getByText('99', { exact: true })).toBeInViewport({ ratio: 0.99 })
+    }
 })
 
 async function fundTrader(page: Page, balances: Record<string, string>) {

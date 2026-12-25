@@ -27,3 +27,22 @@ export function orderError(error: unknown) {
     }
     return 'Результат отправки неизвестен.'
 }
+
+export function cancelOrderError(error: unknown) {
+    if (error instanceof ApiError) {
+        if (error.status === 409 || error.code === 'INVALID_ORDER_STATE') {
+            return 'Ордер уже исполнен или отменён, либо на рынке обрабатывается другой ордер'
+        }
+        if (error.status === 404 || error.code === 'ORDER_NOT_FOUND') {
+            return 'Ордер не найден'
+        }
+        if (error.status === 403 || error.code === 'NOT_OWNER') {
+            return 'Нет доступа к ордеру'
+        }
+        if (error.status === 401) {
+            return 'Сессия истекла. Обновите страницу.'
+        }
+        return 'Не удалось отменить ордер. Попробуйте ещё раз.'
+    }
+    return 'Не удалось отменить ордер. Проверьте соединение.'
+}

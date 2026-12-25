@@ -15,7 +15,7 @@ export type Operation<P extends Endpoint, M extends Method<P>> = paths[P][Lowerc
 export interface RequestOptions {
     body?: unknown
     path?: Record<string, string>
-    query?: Record<string, string | number | undefined>
+    query?: Record<string, string | number | boolean | undefined>
     signal?: AbortSignal
     refreshOnUnauthorized?: boolean
     idempotencyKey?: string

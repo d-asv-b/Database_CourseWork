@@ -45,7 +45,7 @@ function TradesTable({ items, pair }: TradesTableProps) {
     }
 
     return (
-        <div className="max-h-60 overflow-y-auto xl:max-h-none">
+        <div className="-mr-3 max-h-60 min-h-0 overflow-y-auto pr-4 xl:max-h-none">
             <table
                 aria-labelledby="trades-title"
                 className="w-full table-fixed text-right text-xs wrap-anywhere"

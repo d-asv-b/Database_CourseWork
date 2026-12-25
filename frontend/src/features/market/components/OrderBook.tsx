@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef, type UIEvent } from 'react'
 import Decimal from 'decimal.js'
 import type { components } from '@/shared/api/generated'
 import { cn } from '@/shared/utils'
@@ -14,12 +15,59 @@ function Levels({
     max,
     onPrice,
 }: PricePicker & { levels: Level[]; side: 'buy' | 'sell'; max: Decimal }) {
+    const scroller = useRef<HTMLDivElement>(null)
+    const followingSpread = useRef(true)
+    const manualScrollTop = useRef(0)
     const sell = side === 'sell'
     // API отдаёт лучшие цены первыми. Оставляем лучшую продажу у спреда.
     const rows = sell ? [...levels].reverse() : levels
 
+    useLayoutEffect(() => {
+        if (!sell) {
+            return
+        }
+
+        const node = scroller.current
+        if (!node) {
+            return
+        }
+
+        // Держим лучшую продажу у спреда, пока пользователь не отмотал стакан вручную.
+        const syncScroll = () => {
+            if (followingSpread.current) {
+                node.scrollTop = node.scrollHeight
+                manualScrollTop.current = node.scrollTop
+            } else {
+                node.scrollTop = manualScrollTop.current
+            }
+        }
+        syncScroll()
+
+        if (typeof ResizeObserver === 'undefined') {
+            return
+        }
+
+        const observer = new ResizeObserver(syncScroll)
+        observer.observe(node)
+        return () => observer.disconnect()
+    }, [sell, levels])
+
+    const handleScroll = (event: UIEvent<HTMLDivElement>) => {
+        if (!sell) {
+            return
+        }
+
+        const node = event.currentTarget
+        manualScrollTop.current = node.scrollTop
+        followingSpread.current = node.scrollHeight - node.clientHeight - node.scrollTop <= 1
+    }
+
     return (
-        <div className={cn('min-h-0 overflow-y-auto xl:flex-1', sell && 'flex flex-col-reverse')}>
+        <div
+            ref={scroller}
+            onScroll={handleScroll}
+            className={cn('min-w-0 overflow-y-auto', levels.length > 0 && 'min-h-5')}
+        >
             <ul className="shrink-0" aria-label={sell ? 'Продажа' : 'Покупка'}>
                 {rows.map(({ price, quantity }) => {
                     const width = new Decimal(quantity).div(max).times(100).toFixed(2)
@@ -81,17 +129,19 @@ function Depth({
                 <span>Цена, {pair.quote}</span>
                 <span className="text-right">Объём, {pair.base}</span>
             </div>
-            <Levels onPrice={onPrice} levels={asks} side="sell" max={max} />
-            <div
-                className={cn(
-                    'my-1 flex shrink-0 flex-wrap justify-between gap-1',
-                    'border-y px-3 py-1 text-xs',
-                )}
-            >
-                <span className="text-muted-foreground">Спред</span>
-                <span className="font-mono wrap-anywhere">{formatDecimal(spread)}</span>
+            <div className="flex min-h-0 flex-auto flex-col">
+                <Levels onPrice={onPrice} levels={asks} side="sell" max={max} />
+                <div
+                    className={cn(
+                        'my-1 flex shrink-0 flex-wrap justify-between gap-1',
+                        'border-y px-3 py-1 text-xs',
+                    )}
+                >
+                    <span className="text-muted-foreground">Спред</span>
+                    <span className="font-mono wrap-anywhere">{formatDecimal(spread)}</span>
+                </div>
+                <Levels onPrice={onPrice} levels={bids} side="buy" max={max} />
             </div>
-            <Levels onPrice={onPrice} levels={bids} side="buy" max={max} />
         </>
     )
 }
@@ -107,9 +157,9 @@ export function OrderBook({ pair, data, isPending, isError, onPrice }: OrderBook
     return (
         <section
             aria-labelledby="book-title"
-            className={cn('flex h-full min-w-0 flex-col py-2', 'rounded-md border bg-card')}
+            className={cn('flex h-full min-h-0 min-w-0 flex-col py-2', 'rounded-md border bg-card')}
         >
-            <h2 id="book-title" className="mb-1 px-3">
+            <h2 id="book-title" className="mb-1 shrink-0 px-3">
                 Стакан заявок
             </h2>
             {isPending && (

@@ -86,7 +86,12 @@ async function catalogResponse(url: RequestInfo | URL) {
         return Response.json({ bids: [], asks: [], spread: null, last_price: null })
     }
 
-    if (path.includes('/trades?') || path.includes('/candles?')) {
+    if (
+        path.includes('/orders?') ||
+        path.endsWith('/orders') ||
+        path.includes('/trades?') ||
+        path.includes('/candles?')
+    ) {
         return Response.json({ items: [], next_before: null })
     }
 

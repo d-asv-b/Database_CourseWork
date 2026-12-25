@@ -7,6 +7,7 @@ import { RecentTrades } from '@/features/market/components/RecentTrades'
 import { useOrderBook } from '@/features/market/hooks/queries'
 import { useMarketSelection } from '@/features/market/hooks/useMarketSelection'
 import { OrderForm, type OrderFormHandle } from '@/features/orders/components/OrderForm'
+import { OrdersBoard } from '@/features/orders/components/OrdersBoard'
 import TradeLayout from '@/layouts/trade/TradeLayout'
 import { Button } from '@/shared/ui/button'
 
@@ -80,7 +81,7 @@ function MarketView({ selection }: { selection: ReadySelection }) {
                         ref={orderForm}
                     />
                 }
-                orders={null}
+                orders={<OrdersBoard pairs={selection.pairs} />}
                 book={
                     <OrderBook
                         onPrice={(value) => orderForm.current?.selectPrice(value)}

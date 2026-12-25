@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import { ChevronDown, ChevronUp, RotateCcw } from 'lucide-react'
 import { Button } from '@/shared/ui/button'
+import { cn } from '@/shared/utils'
 
 interface OrdersPanelProps {
     collapsed: boolean
@@ -11,8 +12,13 @@ interface OrdersPanelProps {
 
 export function OrdersPanel({ collapsed, toggle, reset, children }: OrdersPanelProps) {
     return (
-        <section className="h-full overflow-auto rounded-md border bg-card px-3">
-            <div className="flex h-[42px] items-center gap-1">
+        <section
+            className={cn(
+                'flex h-full min-h-0 min-w-0 flex-col overflow-hidden',
+                'rounded-md border bg-card px-3',
+            )}
+        >
+            <div className="flex h-[42px] shrink-0 items-center gap-1">
                 <h2 className="mr-auto">Мои ордера</h2>
                 <Button
                     size="icon-sm"
@@ -33,7 +39,13 @@ export function OrdersPanel({ collapsed, toggle, reset, children }: OrdersPanelP
                     {collapsed ? <ChevronUp /> : <ChevronDown />}
                 </Button>
             </div>
-            {!collapsed && children}
+            <div
+                aria-hidden={collapsed || undefined}
+                className={cn('flex min-h-0 min-w-0 flex-1 flex-col', collapsed && 'hidden')}
+                inert={collapsed}
+            >
+                {children}
+            </div>
         </section>
     )
 }

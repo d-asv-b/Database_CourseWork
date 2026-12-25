@@ -109,7 +109,7 @@ export function DesktopLayout({ chart, book, trades, form, orders }: TradeLayout
                 <Panel
                     id="orders"
                     panelRef={ordersRef}
-                    minSize="120px"
+                    minSize={160}
                     collapsible
                     collapsedSize="44px"
                 >
