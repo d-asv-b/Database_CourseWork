@@ -19,12 +19,24 @@ export function useMarketSelection() {
         return { status: 'pending' } as const
     }
 
-    const symbols = new Map(assets.data.map((asset) => [asset.id, asset.symbol]))
+    const byId = new Map(assets.data.map((asset) => [asset.id, asset]))
     const pairs = markets.data.flatMap((market) => {
-        const base = symbols.get(market.base_asset_id)
-        const quote = symbols.get(market.quote_asset_id)
+        const base = byId.get(market.base_asset_id)
+        const quote = byId.get(market.quote_asset_id)
 
-        return base && quote ? [{ market, base, quote }] : []
+        if (!base || !quote) {
+            return []
+        }
+
+        return [
+            {
+                market,
+                base: base.symbol,
+                quote: quote.symbol,
+                baseName: base.name,
+                quoteName: quote.name,
+            },
+        ]
     })
 
     const fallback = pairs.find((pair) => pair.market.status === 'ACTIVE') ?? pairs[0]

@@ -2,8 +2,7 @@ import Decimal from 'decimal.js'
 import type { components } from '@/shared/api/generated'
 import { cn } from '@/shared/utils'
 import { formatDecimal } from '@/shared/utils/decimal'
-import type { useOrderBook } from '../hooks/queries'
-import type { MarketPair } from './MarketHeader'
+import type { MarketPair } from '../types'
 
 type Level = components['schemas']['PriceLevel']
 
@@ -13,39 +12,42 @@ function Levels({ levels, side, max }: { levels: Level[]; side: 'buy' | 'sell'; 
     const rows = sell ? [...levels].reverse() : levels
 
     return (
-        <ul aria-label={sell ? 'Продажа' : 'Покупка'}>
-            {rows.map(({ price, quantity }) => {
-                const width = new Decimal(quantity).div(max).times(100).toFixed(2)
+        <div className={cn('min-h-0 overflow-y-auto xl:flex-1', sell && 'flex flex-col-reverse')}>
+            <ul className="shrink-0" aria-label={sell ? 'Продажа' : 'Покупка'}>
+                {rows.map(({ price, quantity }) => {
+                    const width = new Decimal(quantity).div(max).times(100).toFixed(2)
 
-                return (
-                    <li
-                        key={price}
-                        className={cn(
-                            'relative isolate grid grid-cols-2 gap-2 px-3 py-0.5',
-                            'font-mono text-xs wrap-anywhere',
-                        )}
-                    >
-                        <span
-                            aria-hidden="true"
+                    return (
+                        <li
+                            key={price}
                             className={cn(
-                                'absolute inset-y-0 right-0 -z-10',
-                                sell ? 'bg-sell/15' : 'bg-buy/15',
+                                'relative isolate grid grid-cols-2 gap-2 px-3 py-0.5',
+                                'font-mono text-xs wrap-anywhere',
                             )}
-                            style={{ width: `${width}%` }}
-                        />
-                        <span className={sell ? 'text-sell' : 'text-buy'}>
-                            {formatDecimal(price)}
-                        </span>
-                        <span className="text-right">{formatDecimal(quantity)}</span>
-                    </li>
-                )
-            })}
-        </ul>
+                        >
+                            <span
+                                aria-hidden="true"
+                                className={cn(
+                                    'absolute inset-y-0 right-0 -z-10',
+                                    sell ? 'bg-sell/15' : 'bg-buy/15',
+                                )}
+                                style={{ width: `${width}%` }}
+                            />
+                            <span className={sell ? 'text-sell' : 'text-buy'}>
+                                {formatDecimal(price)}
+                            </span>
+                            <span className="text-right">{formatDecimal(quantity)}</span>
+                        </li>
+                    )
+                })}
+            </ul>
+        </div>
     )
 }
 
 function Depth({ data, pair }: { data: components['schemas']['OrderBook']; pair: MarketPair }) {
     const { asks, bids, spread } = data
+
     if (!asks.length && !bids.length) {
         return <p className="my-auto px-3 text-center text-sm text-muted-foreground">Стакан пуст</p>
     }
@@ -54,12 +56,22 @@ function Depth({ data, pair }: { data: components['schemas']['OrderBook']; pair:
 
     return (
         <>
-            <div className="grid grid-cols-2 gap-2 px-3 pb-1 text-xs wrap-anywhere text-muted-foreground">
+            <div
+                className={cn(
+                    'grid shrink-0 grid-cols-2 gap-2 px-3 pb-1',
+                    'text-xs wrap-anywhere text-muted-foreground',
+                )}
+            >
                 <span>Цена, {pair.quote}</span>
                 <span className="text-right">Объём, {pair.base}</span>
             </div>
             <Levels levels={asks} side="sell" max={max} />
-            <div className="my-1 flex flex-wrap justify-between gap-1 border-y px-3 py-2 text-xs">
+            <div
+                className={cn(
+                    'my-1 flex shrink-0 flex-wrap justify-between gap-1',
+                    'border-y px-3 py-1 text-xs',
+                )}
+            >
                 <span className="text-muted-foreground">Спред</span>
                 <span className="font-mono wrap-anywhere">{formatDecimal(spread)}</span>
             </div>
@@ -68,32 +80,33 @@ function Depth({ data, pair }: { data: components['schemas']['OrderBook']; pair:
     )
 }
 
-export function OrderBook({
-    pair,
-    book,
-}: {
+interface OrderBookProps {
     pair: MarketPair
-    book: ReturnType<typeof useOrderBook>
-}) {
+    data?: components['schemas']['OrderBook']
+    isPending: boolean
+    isError: boolean
+}
+
+export function OrderBook({ pair, data, isPending, isError }: OrderBookProps) {
     return (
         <section
             aria-labelledby="book-title"
-            className="flex min-w-0 flex-col rounded-xl border bg-card py-3"
+            className={cn('flex h-full min-w-0 flex-col py-2', 'rounded-md border bg-card')}
         >
-            <h2 id="book-title" className="mb-3 px-3">
+            <h2 id="book-title" className="mb-1 px-3">
                 Стакан заявок
             </h2>
-            {book.isPending && (
-                <p role="status" className="px-3 text-sm">
+            {isPending && (
+                <p role="status" className="my-auto px-3 text-center text-sm text-muted-foreground">
                     Загрузка стакана…
                 </p>
             )}
-            {book.isError && (
+            {isError && (
                 <p role="alert" className="px-3 text-sm text-warning">
                     Не удалось обновить стакан
                 </p>
             )}
-            {book.data && <Depth data={book.data} pair={pair} />}
+            {data && <Depth key={pair.market.id} data={data} pair={pair} />}
         </section>
     )
 }

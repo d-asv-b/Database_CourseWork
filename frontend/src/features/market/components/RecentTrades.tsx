@@ -1,7 +1,9 @@
+import type { components } from '@/shared/api/generated'
+import { cn } from '@/shared/utils'
 import { formatDecimal } from '@/shared/utils/decimal'
 import { formatUtc } from '@/shared/utils/datetime'
 import { useRecentTrades } from '../hooks/queries'
-import type { MarketPair } from './MarketHeader'
+import type { MarketPair } from '../types'
 
 export function RecentTrades({ pair }: { pair: MarketPair }) {
     const { data, isPending, isError } = useRecentTrades(pair.market.id)
@@ -9,13 +11,16 @@ export function RecentTrades({ pair }: { pair: MarketPair }) {
     return (
         <section
             aria-labelledby="trades-title"
-            className="flex min-w-0 flex-col rounded-xl border bg-card p-3"
+            className={cn(
+                'flex h-full min-w-0 flex-col overflow-y-auto',
+                'rounded-md border bg-card p-3',
+            )}
         >
             <h2 id="trades-title" className="mb-3">
                 Последние сделки
             </h2>
             {isPending && (
-                <p role="status" className="text-sm">
+                <p role="status" className="my-auto text-center text-sm text-muted-foreground">
                     Загрузка сделок…
                 </p>
             )}
@@ -24,44 +29,48 @@ export function RecentTrades({ pair }: { pair: MarketPair }) {
                     Не удалось обновить сделки
                 </p>
             )}
-            {data &&
-                (data.items.length === 0 ? (
-                    <p className="my-auto text-center text-sm text-muted-foreground">
-                        Сделок пока нет
-                    </p>
-                ) : (
-                    <div className="max-h-60 overflow-y-auto">
-                        <table
-                            aria-labelledby="trades-title"
-                            className="w-full table-fixed text-right text-xs wrap-anywhere"
-                        >
-                            <thead className="sticky top-0 bg-card text-muted-foreground">
-                                <tr>
-                                    <th className="pb-1 text-left font-normal">
-                                        Цена, {pair.quote}
-                                    </th>
-                                    <th className="px-1 pb-1 font-normal">Объём, {pair.base}</th>
-                                    <th className="w-16 pb-1 font-normal">UTC</th>
-                                </tr>
-                            </thead>
-                            <tbody className="font-mono">
-                                {data.items.map((trade) => (
-                                    <tr key={trade.id}>
-                                        <td className="py-0.5 text-left">
-                                            {formatDecimal(trade.price)}
-                                        </td>
-                                        <td className="px-1">{formatDecimal(trade.quantity)}</td>
-                                        <td className="text-muted-foreground">
-                                            <time dateTime={trade.executed_at}>
-                                                {formatUtc(trade.executed_at)}
-                                            </time>
-                                        </td>
-                                    </tr>
-                                ))}
-                            </tbody>
-                        </table>
-                    </div>
-                ))}
+            {data && <TradesTable key={pair.market.id} items={data.items} pair={pair} />}
         </section>
+    )
+}
+
+interface TradesTableProps {
+    items: components['schemas']['TradeSummary'][]
+    pair: MarketPair
+}
+
+function TradesTable({ items, pair }: TradesTableProps) {
+    if (!items.length) {
+        return <p className="my-auto text-center text-sm text-muted-foreground">Сделок пока нет</p>
+    }
+
+    return (
+        <div className="max-h-60 overflow-y-auto xl:max-h-none">
+            <table
+                aria-labelledby="trades-title"
+                className="w-full table-fixed text-right text-xs wrap-anywhere"
+            >
+                <thead className="sticky top-0 bg-card text-muted-foreground">
+                    <tr>
+                        <th className="pb-1 text-left font-normal">Цена, {pair.quote}</th>
+                        <th className="px-1 pb-1 font-normal">Объём, {pair.base}</th>
+                        <th className="w-16 pb-1 font-normal">UTC</th>
+                    </tr>
+                </thead>
+                <tbody className="font-mono">
+                    {items.map((trade) => (
+                        <tr key={trade.id}>
+                            <td className="py-0.5 text-left">{formatDecimal(trade.price)}</td>
+                            <td className="px-1">{formatDecimal(trade.quantity)}</td>
+                            <td className="text-muted-foreground">
+                                <time dateTime={trade.executed_at}>
+                                    {formatUtc(trade.executed_at)}
+                                </time>
+                            </td>
+                        </tr>
+                    ))}
+                </tbody>
+            </table>
+        </div>
     )
 }

@@ -1,34 +1,8 @@
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test } from '@playwright/test'
 
-async function register(page: Page) {
-    const email = `s05-${randomUUID()}@example.org`
-    const password = randomUUID()
-
-    await page.goto('/register')
-    await page.getByLabel('Имя', { exact: true }).fill('Трейдер')
-    await page.getByLabel('Электронная почта').fill(email)
-    await page.getByLabel('Пароль', { exact: true }).fill(password)
-    await page.getByLabel('Повторите пароль').fill(password)
-    await page.getByRole('button', { name: 'Создать аккаунт' }).click()
-
-    await expect(page).toHaveURL('/login')
-    await expect(page.getByLabel('Электронная почта')).toHaveValue(email)
-    await expect(page.getByLabel('Пароль', { exact: true })).toHaveValue('')
-
-    return { email, password }
-}
-
-async function submitLogin(page: Page, password: string) {
-    await page.getByLabel('Пароль', { exact: true }).fill(password)
-    await page.getByRole('button', { name: 'Войти' }).click()
-}
-
-async function expectTerminal(page: Page) {
-    await expect(page).toHaveURL((url) => url.pathname === '/trade')
-    await expect(page.getByRole('heading', { name: 'Торговый терминал' })).toBeVisible()
-}
+import { expectTerminal, register, submitLogin } from './session.js'
 
 function expireSession(email: string, token: 'access' | 'refresh') {
     // Сдвигаем начало сессии вместе со сроками, чтобы не нарушить ограничения БД.
@@ -69,52 +43,6 @@ test('rejects a wrong password and denies a registered trader access to admin', 
     await expect(page).toHaveURL('/403')
 })
 
-async function checkMarketLayout(page: Page) {
-    // Добавляем пустую пару только в браузере, не меняя общие данные тестовой БД.
-    await page.route('**/api/v1/assets', async (route) => {
-        const response = await route.fetch()
-        const catalog = await response.json()
-        catalog.items.push({ id: '999', symbol: 'ETH', name: 'Ethereum', decimals: 18 })
-        await route.fulfill({ response, json: catalog })
-    })
-    await page.route('**/api/v1/markets', async (route) => {
-        const response = await route.fetch()
-        const catalog = await response.json()
-        catalog.items.push({
-            ...catalog.items[0],
-            id: '999',
-            base_asset_id: '999',
-            tick_size: '0.001',
-            quantity_step: '0.01',
-            min_quantity: '0.01',
-        })
-        await route.fulfill({ response, json: catalog })
-    })
-    await page.route('**/markets/999/order-book?*', (route) =>
-        route.fulfill({ json: { asks: [], bids: [], spread: null, last_price: null } }),
-    )
-    await page.route('**/markets/999/trades?*', (route) =>
-        route.fulfill({ json: { items: [], next_before: null } }),
-    )
-    await page.reload()
-    await expect(page.getByText('0.01 USDT')).toBeVisible()
-    const positions = () =>
-        page
-            .locator('dt')
-            .evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().x))
-    const before = await positions()
-    await page.getByRole('combobox').selectOption('999')
-    await expect(page.getByText('Стакан пуст')).toBeVisible()
-    await expect(page.getByText('Сделок пока нет')).toBeVisible()
-    expect.soft(await positions()).toEqual(before)
-
-    const trades = page.getByRole('region', { name: 'Последние сделки' })
-    const order = page.getByRole('heading', { name: 'Новая заявка' }).locator('..')
-    const bottom = (element: typeof trades) =>
-        element.evaluate((node) => node.getBoundingClientRect().bottom)
-    expect(await bottom(trades)).toBe(await bottom(order))
-}
-
 test('restores the session on reload and clears it on logout without exposing tokens', async ({
     page,
 }) => {
@@ -134,15 +62,6 @@ test('restores the session on reload and clears it on logout without exposing to
         }
 
         await expectTerminal(page)
-        const pair = page.getByRole('combobox', { name: 'Торговая пара' })
-        await expect(pair.locator('option:checked')).toHaveText('BTC/USDT')
-        await expect(page).toHaveURL(`/trade?market=${await pair.inputValue()}`)
-        await expect(page.getByText('0.01 USDT')).toBeVisible()
-        const book = page.getByRole('region', { name: 'Стакан заявок' })
-        await expect(book.getByText('30000', { exact: true })).toBeVisible()
-        await expect(book.getByText('30100', { exact: true })).toBeVisible()
-        await expect(page.getByText('Сделок пока нет')).toBeVisible()
-
         const { access_token } = await (await response).json()
         const cookies = await page.context().cookies()
         const refresh = cookies.find((cookie) => cookie.name === 'refresh_token')
@@ -155,15 +74,6 @@ test('restores the session on reload and clears it on logout without exposing to
         const storage = await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))
         expect(secrets.some((secret) => storage.includes(secret))).toBe(false)
     }
-
-    for (const width of [320, 768, 1920]) {
-        await page.setViewportSize({ width, height: 900 })
-        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
-            width,
-        )
-    }
-
-    await checkMarketLayout(page)
 
     expect(new Set(secrets).size).toBe(secrets.length)
     await page.getByRole('button', { name: 'Меню пользователя' }).click()

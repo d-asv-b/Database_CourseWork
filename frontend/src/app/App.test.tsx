@@ -36,6 +36,11 @@ function setup(path: string, permissions?: number, initialResponse = denied()) {
         fetch.mockResolvedValueOnce(tokens()).mockResolvedValueOnce(profile(permissions))
     }
 
+    vi.stubGlobal('matchMedia', (query: string) => ({
+        matches: query === '(min-width: 48rem)',
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+    }))
     vi.stubGlobal('fetch', fetch)
     render(
         <QueryClientProvider client={new QueryClient()}>
@@ -103,6 +108,8 @@ it('places best prices next to the spread and clears market data on pair change'
                     { price: '102', quantity: '4' },
                 ],
                 bids: [{ price: '99', quantity: '1' }],
+                best_bid: '99',
+                best_ask: '101',
                 last_price: '100.50',
                 spread: '2.00',
             })
@@ -125,9 +132,11 @@ it('places best prices next to the spread and clears market data on pair change'
     })
 
     await screen.findByText('100.5 USD')
-    expect(screen.getByRole('region', { name: 'Стакан заявок' }).textContent).toMatch(
-        /102.*101.*Спред.*2.*99/,
-    )
+    expect(screen.getByText('99 USD')).toBeDefined()
+    expect(screen.getByText('101 USD')).toBeDefined()
+    expect(screen.getByText('2 USD')).toBeDefined()
+    const book = await screen.findByRole('region', { name: 'Стакан заявок' })
+    expect(book.textContent).toMatch(/102.*101.*Спред.*2.*99/)
     await screen.findByText('12:34:56')
     expect(screen.getByText('0.12345678901234567891')).toBeDefined()
 
@@ -142,11 +151,16 @@ it('restores a pair from the URL and preserves other parameters on change', asyn
     const user = setupMarkets('/trade?market=20&view=all')
     const select = await screen.findByRole('combobox', { name: 'Торговая пара' })
     expect(screen.getByText('Торги остановлены')).toBeDefined()
+    const info = screen.getByRole('button', { name: 'Информация о рынке' })
+    expect(screen.queryByText('Шаг цены')).toBeNull()
+    await user.click(info)
     expect(screen.getByText('0.005 ETH')).toBeDefined()
 
+    await user.keyboard('{Escape}')
     await user.selectOptions(select, 'BTC/USD')
     expect(location.search).toBe('?market=10&view=all')
     expect(screen.getByText('Торги открыты')).toBeDefined()
+    await user.click(info)
     expect(screen.getByText('0.01 USD')).toBeDefined()
 })
 

@@ -18,7 +18,7 @@ export function AppRoutes() {
         <Routes>
             <Route index element={<Navigate to="/trade" replace />} />
             <Route element={<SessionBoundary allowPending />}>
-                <Route element={<MainLayout />}>
+                <Route element={<MainLayout terminal />}>
                     <Route path="trade" element={<TradePage />} />
                 </Route>
             </Route>
