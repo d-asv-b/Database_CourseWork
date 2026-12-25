@@ -14,6 +14,8 @@ test('shows market data and restores panel sizes after reload', async ({ page })
     await expect(book.getByText('30100', { exact: true })).toBeVisible()
     await expect(page.getByText('Сделок пока нет')).toBeVisible()
 
+    await expect(page.getByText('Нет сделок за этот период')).toBeVisible()
+
     for (const width of [320, 768, 1920]) {
         await page.setViewportSize({ width, height: 900 })
         if (width === 320) {
@@ -56,6 +58,7 @@ async function checkMarketLayout(page: Page) {
     await page.route('**/markets/999/trades?*', (route) =>
         route.fulfill({ json: { items: [], next_before: null } }),
     )
+    await page.route('**/markets/999/candles?*', (route) => route.fulfill({ json: { items: [] } }))
     await page.reload()
     await expect(page.getByRole('button', { name: 'Информация о рынке' })).toBeVisible()
     const info = page.getByRole('button', { name: 'Информация о рынке' })
@@ -137,6 +140,25 @@ test('keeps the spread and best levels in view in a compact workspace', async ({
             },
         }),
     )
+    let updates = 0
+    await page.route('**/markets/*/candles?*', (route) => {
+        const params = new URL(route.request().url()).searchParams
+        const end = Date.parse(params.get('to') ?? '')
+        const step = (end - Date.parse(params.get('from') ?? '')) / 500
+        const minute = params.get('interval') === '1m'
+        if (minute) {
+            updates++
+        }
+        const items = Array.from({ length: 30 }, (_, i) => ({
+            start: new Date(end - (30 - i) * step).toISOString(),
+            open: '100',
+            high: '104',
+            low: '98',
+            close: i % 2 ? '103' : '99',
+            volume: minute && i === 29 ? String(updates + 10) : '5',
+        }))
+        return route.fulfill({ json: { items } })
+    })
     await submitLogin(page, password)
 
     const book = page.getByRole('region', { name: 'Стакан заявок' })
@@ -153,4 +175,15 @@ test('keeps the spread and best levels in view in a compact workspace', async ({
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
         1280,
     )
+
+    const plot = page.getByRole('region', { name: 'График' })
+    await expect(plot.locator('canvas').first()).toBeVisible()
+    await plot.getByRole('button', { name: '1m', exact: true }).click()
+    await expect(plot.getByText('V 11 BTC')).toBeVisible()
+    await page.getByRole('button', { name: /Включить .* тему/ }).click()
+    await expect(plot.locator('canvas').first()).toBeVisible()
+    await expect(plot.getByText('V 12 BTC')).toBeVisible({ timeout: 15000 })
+    await page.setViewportSize({ width: 320, height: 740 })
+    await expect(plot.locator('canvas').first()).toBeVisible()
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320)
 })

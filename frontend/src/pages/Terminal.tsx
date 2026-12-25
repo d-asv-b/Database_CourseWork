@@ -1,3 +1,4 @@
+import { MarketChart } from '@/features/market/components/MarketChart'
 import { Navigate } from 'react-router'
 import { MarketHeader } from '@/features/market/components/MarketHeader'
 import { OrderBook } from '@/features/market/components/OrderBook'
@@ -75,7 +76,7 @@ function MarketView({ selection }: { selection: ReadySelection }) {
             />
 
             <TradeLayout
-                chart={<Placeholder title="График" />}
+                chart={<MarketChart pair={pair} />}
                 form={<Placeholder title="Новая заявка" />}
                 orders={null}
                 book={

@@ -1,8 +1,6 @@
 import { skipToken, useQuery } from '@tanstack/react-query'
 import { useAuth } from '@/features/auth/session/useAuth'
-import type { Operation } from '@/shared/api/contract'
-
-type CandleRange = Operation<'/markets/{id}/candles', 'GET'>['parameters']['query']
+import { candleRange, type Interval } from '../candles'
 
 export const marketKeys = {
     all: ['market'] as const,
@@ -11,7 +9,8 @@ export const marketKeys = {
     orderBook: (id: string, depth = 10) => [...marketKeys.all, 'orderBook', id, depth] as const,
     recentTrades: (id: string, limit = 20) =>
         [...marketKeys.all, 'recentTrades', id, limit] as const,
-    candles: (id: string, query: CandleRange) => [...marketKeys.all, 'candles', id, query] as const,
+    candles: (id: string, interval: Interval) =>
+        [...marketKeys.all, 'candles', id, interval] as const,
 }
 
 interface CatalogPage<T> {
@@ -88,14 +87,19 @@ export function useRecentTrades(id: string, limit = 20) {
     })
 }
 
-export function useCandles(id: string, query: CandleRange) {
+export function useCandles(id: string, interval: Interval) {
     const { request } = useAuth()
 
     return useQuery({
-        queryKey: marketKeys.candles(id, query),
+        refetchInterval: 10_000,
+        queryKey: marketKeys.candles(id, interval),
         queryFn: request
             ? ({ signal }) =>
-                  request('GET', '/markets/{id}/candles', { path: { id }, query, signal })
+                  request('GET', '/markets/{id}/candles', {
+                      path: { id },
+                      query: candleRange(interval),
+                      signal,
+                  })
             : skipToken,
     })
 }
