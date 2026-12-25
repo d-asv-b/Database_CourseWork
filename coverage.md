@@ -1,4 +1,4 @@
-## Покрытие строк backend — 85.0% (4494 из 5288)
+## Покрытие строк backend — 85.0% (4493 из 5288)
 
 | Файл в `backend/src` | Покрыто строк | Покрытие |
 |---|---:|---:|
@@ -45,7 +45,7 @@
 | `db/identity_repository.cpp` | 43/43 | 100.0% |
 | `db/ledger_repository.cpp` | 95/102 | 93.1% |
 | `db/market_data_repository.cpp` | 53/55 | 96.4% |
-| `db/order_repository.cpp` | 179/187 | 95.7% |
+| `db/order_repository.cpp` | 178/187 | 95.2% |
 | `db/reservation_repository.cpp` | 53/54 | 98.1% |
 | `db/session_repository.cpp` | 71/74 | 95.9% |
 | `db/simulation_repository.cpp` | 33/35 | 94.3% |
