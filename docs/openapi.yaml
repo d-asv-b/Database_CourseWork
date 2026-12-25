@@ -1403,6 +1403,155 @@ paths:
         '401': {description: Требуется авторизация}
         '403': {description: Недостаточно прав}
         '503': {description: Очередь заполнена или симулятор недоступен}
+  /admin/analytics/trades:
+    get:
+      operationId: getAnalyticsTrades
+      summary: Получить отчёт по сделкам
+      description: >-
+        Группирует сделки с проводкой по рынку и времени исполнения в интервалы
+        от полуночи UTC. Диапазон [from, to) не может превышать 500 интервалов,
+        пустые интервалы пропускаются. Сортировка по началу интервала, затем по
+        market_id. Значения передаются строками; vwap равен turnover / volume.
+        Доступен только роли ADMIN.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/MarketFilter'
+        - $ref: '#/components/parameters/Interval'
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Offset'
+      responses:
+        '200':
+          description: Строки отчёта из одного снимка PostgreSQL. Числа переданы строками.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AnalyticsTradesItem'
+        '400': {description: Некорректные параметры или превышен лимит интервалов}
+        '401': {description: Требуется действующий access-токен}
+        '403': {description: Требуется роль ADMIN}
+        '500': {$ref: '#/components/responses/DatabaseError'}
+        '503': {$ref: '#/components/responses/DatabaseError'}
+        '504': {$ref: '#/components/responses/DatabaseError'}
+  /admin/analytics/orders:
+    get:
+      operationId: getAnalyticsOrders
+      summary: Получить отчёт по заявкам
+      description: >-
+        Группирует заявки по рынку, статусу и времени создания в интервалы от
+        полуночи UTC. Диапазон [from, to) не может превышать 500 интервалов,
+        пустые интервалы пропускаются. Сортировка по началу интервала, market_id
+        и статусу. avg_lifetime_seconds — среднее время до последнего обновления
+        закрытой заявки (0 без обновлений) или возраст открытой. Доступен только
+        роли ADMIN.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/MarketFilter'
+        - $ref: '#/components/parameters/Interval'
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Offset'
+      responses:
+        '200':
+          description: Строки отчёта из одного снимка PostgreSQL. Числа переданы строками.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AnalyticsOrdersItem'
+        '400': {description: Некорректные параметры или превышен лимит интервалов}
+        '401': {description: Требуется действующий access-токен}
+        '403': {description: Требуется роль ADMIN}
+        '500': {$ref: '#/components/responses/DatabaseError'}
+        '503': {$ref: '#/components/responses/DatabaseError'}
+        '504': {$ref: '#/components/responses/DatabaseError'}
+  /admin/analytics/transfers:
+    get:
+      operationId: getAnalyticsTransfers
+      summary: Получить отчёт по переводам
+      description: >-
+        Группирует завершённые переводы с проводкой по активу и направлению за
+        период завершения в интервалы от полуночи UTC. Диапазон [from, to) не
+        может превышать 500 интервалов, пустые интервалы пропускаются. Фильтр
+        market_id не поддерживается. Сортировка по началу интервала, asset_id и
+        направлению. Доступен только роли ADMIN.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Interval'
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Offset'
+      responses:
+        '200':
+          description: Строки отчёта из одного снимка PostgreSQL. Числа переданы строками.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AnalyticsTransfersItem'
+        '400': {description: Некорректные параметры или превышен лимит интервалов}
+        '401': {description: Требуется действующий access-токен}
+        '403': {description: Требуется роль ADMIN}
+        '500': {$ref: '#/components/responses/DatabaseError'}
+        '503': {$ref: '#/components/responses/DatabaseError'}
+        '504': {$ref: '#/components/responses/DatabaseError'}
+  /admin/analytics/book:
+    get:
+      operationId: getAnalyticsBook
+      summary: Получить текущий срез стакана
+      description: >-
+        Текущий срез стакана без временных параметров. Возвращает лучшие цены,
+        спред и суммарные остатки всех уровней по возрастанию market_id. Если
+        сторона стакана пуста, её цена и спред равны null, а объём равен 0.
+        Пагинация выполняется по рынкам параметрами limit и offset.
+        Доступен только роли ADMIN.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/MarketFilter'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Offset'
+      responses:
+        '200':
+          description: Строки отчёта из одного снимка PostgreSQL. Числа переданы строками.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AnalyticsBookItem'
+        '400': {description: Некорректные параметры запроса}
+        '401': {description: Требуется действующий access-токен}
+        '403': {description: Требуется роль ADMIN}
+        '500': {$ref: '#/components/responses/DatabaseError'}
+        '503': {$ref: '#/components/responses/DatabaseError'}
+        '504': {$ref: '#/components/responses/DatabaseError'}
   /metrics:
     get:
       summary: Метрики текущего процесса для ADMIN
@@ -1445,6 +1594,45 @@ components:
       type: apiKey
       in: cookie
       name: refresh_token
+  parameters:
+    Limit:
+      name: limit
+      in: query
+      description: >-
+        Максимальное число строк в ответе: групп отчёта для trades, orders и
+        transfers или рынков для book.
+      schema: {type: integer, minimum: 1, maximum: 100, default: 50}
+    Offset:
+      name: offset
+      in: query
+      description: >-
+        Число строк, пропускаемых перед выборкой: групп отчёта для trades, orders
+        и transfers или рынков для book.
+      schema: {type: integer, minimum: 0, maximum: 1000000, default: 0}
+    MarketFilter:
+      name: market_id
+      in: query
+      description: Положительный идентификатор рынка (bigint > 0).
+      schema:
+        $ref: '#/components/schemas/BigInt'
+    Interval:
+      name: interval
+      in: query
+      required: true
+      description: Ширина интервала группировки. Начало интервалов привязано к полуночи UTC.
+      schema: {type: string, enum: [1m, 5m, 15m, 1h, 4h, 1d]}
+    From:
+      name: from
+      in: query
+      required: true
+      description: Начало диапазона включительно.
+      schema: {type: string, format: date-time}
+    To:
+      name: to
+      in: query
+      required: true
+      description: Конец диапазона исключительно.
+      schema: {type: string, format: date-time}
   schemas:
     StageMetrics:
       type: object
@@ -1642,6 +1830,78 @@ components:
         price: {type: string}
         quantity: {type: string}
         executed_at: {type: string, format: date-time, description: Время исполнения в UTC}
+    AnalyticsTradesItem:
+      type: object
+      required: [start, market_id, trade_count, volume, turnover, low, high, vwap]
+      properties:
+        start:
+          $ref: '#/components/schemas/Timestamp'
+        market_id:
+          $ref: '#/components/schemas/BigInt'
+        trade_count:
+          $ref: '#/components/schemas/BigInt'
+        volume:
+          $ref: '#/components/schemas/Decimal'
+        turnover:
+          $ref: '#/components/schemas/Decimal'
+        low:
+          $ref: '#/components/schemas/Decimal'
+        high:
+          $ref: '#/components/schemas/Decimal'
+        vwap:
+          $ref: '#/components/schemas/Decimal'
+    AnalyticsOrdersItem:
+      type: object
+      required: [start, market_id, status, order_count, avg_lifetime_seconds]
+      properties:
+        start:
+          $ref: '#/components/schemas/Timestamp'
+        market_id:
+          $ref: '#/components/schemas/BigInt'
+        status:
+          type: string
+          enum: [OPEN, PARTIALLY_FILLED, FILLED, CANCELED, REJECTED]
+        order_count:
+          $ref: '#/components/schemas/BigInt'
+        avg_lifetime_seconds:
+          $ref: '#/components/schemas/Decimal'
+    AnalyticsTransfersItem:
+      type: object
+      required: [start, asset_id, direction, transfer_count, amount]
+      properties:
+        start:
+          $ref: '#/components/schemas/Timestamp'
+        asset_id:
+          $ref: '#/components/schemas/BigInt'
+        direction:
+          type: string
+          enum: [DEPOSIT, WITHDRAW]
+        transfer_count:
+          $ref: '#/components/schemas/BigInt'
+        amount:
+          $ref: '#/components/schemas/Decimal'
+    AnalyticsBookItem:
+      type: object
+      required: [market_id, best_bid, best_ask, spread, bid_depth, ask_depth]
+      properties:
+        market_id:
+          $ref: '#/components/schemas/BigInt'
+        best_bid:
+          type: string
+          nullable: true
+          description: Лучшая цена покупки; null, если открытых заявок на покупку нет.
+        best_ask:
+          type: string
+          nullable: true
+          description: Лучшая цена продажи; null, если открытых заявок на продажу нет.
+        spread:
+          type: string
+          nullable: true
+          description: Разность best_ask и best_bid. Если одной стороны нет, возвращается null.
+        bid_depth:
+          $ref: '#/components/schemas/Decimal'
+        ask_depth:
+          $ref: '#/components/schemas/Decimal'
     MarketStatus:
       type: string
       enum: [ACTIVE, INACTIVE]
