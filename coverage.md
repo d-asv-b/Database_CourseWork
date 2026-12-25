@@ -1,4 +1,4 @@
-## Покрытие строк backend — 85.0% (4493 из 5288)
+## Покрытие строк backend — 85.1% (4608 из 5412)
 
 | Файл в `backend/src` | Покрыто строк | Покрытие |
 |---|---:|---:|
@@ -34,19 +34,19 @@
 | `conversion/domain_text.cpp` | 76/78 | 97.4% |
 | `conversion/domain_text.hpp` | 16/16 | 100.0% |
 | `conversion/utf8.hpp` | 28/36 | 77.8% |
-| `db/account_repository.cpp` | 26/30 | 86.7% |
+| `db/account_repository.cpp` | 31/35 | 88.6% |
 | `db/analytics.cpp` | 19/20 | 95.0% |
 | `db/catalog_repository.cpp` | 87/90 | 96.7% |
 | `db/connection.cpp` | 12/22 | 54.5% |
-| `db/database.cpp` | 112/136 | 82.4% |
-| `db/database.hpp` | 13/13 | 100.0% |
+| `db/database.cpp` | 127/151 | 84.1% |
+| `db/database.hpp` | 18/18 | 100.0% |
 | `db/demo_repository.cpp` | 0/15 | 0.0% |
 | `db/domain_sql.hpp` | 16/16 | 100.0% |
 | `db/identity_repository.cpp` | 43/43 | 100.0% |
-| `db/ledger_repository.cpp` | 95/102 | 93.1% |
+| `db/ledger_repository.cpp` | 128/140 | 91.4% |
 | `db/market_data_repository.cpp` | 53/55 | 96.4% |
-| `db/order_repository.cpp` | 178/187 | 95.2% |
-| `db/reservation_repository.cpp` | 53/54 | 98.1% |
+| `db/order_repository.cpp` | 195/206 | 94.7% |
+| `db/reservation_repository.cpp` | 64/66 | 97.0% |
 | `db/session_repository.cpp` | 71/74 | 95.9% |
 | `db/simulation_repository.cpp` | 33/35 | 94.3% |
 | `db/transfer_repository.cpp` | 46/48 | 95.8% |
@@ -67,18 +67,18 @@
 | `identity/registration_service.cpp` | 44/51 | 86.3% |
 | `identity/session_service.cpp` | 47/54 | 87.0% |
 | `identity/token.cpp` | 39/42 | 92.9% |
-| `ledger/ledger_service.cpp` | 134/157 | 85.4% |
+| `ledger/ledger_service.cpp` | 152/176 | 86.4% |
 | `main.cpp` | 0/13 | 0.0% |
 | `matching/order_book.cpp` | 90/100 | 90.0% |
 | `matching/order_book.hpp` | 6/6 | 100.0% |
 | `oms/admission.cpp` | 34/40 | 85.0% |
 | `oms/cancellation.cpp` | 33/40 | 82.5% |
-| `oms/market_queue.cpp` | 187/199 | 94.0% |
+| `oms/market_queue.cpp` | 190/202 | 94.1% |
 | `oms/market_queue.hpp` | 23/28 | 82.1% |
 | `oms/order.cpp` | 59/59 | 100.0% |
 | `oms/placement.cpp` | 203/268 | 75.7% |
 | `oms/recovery.cpp` | 40/49 | 81.6% |
-| `oms/settlement.cpp` | 130/135 | 96.3% |
+| `oms/settlement.cpp` | 138/143 | 96.5% |
 | `simulation/controller.cpp` | 115/143 | 80.4% |
 | `simulation/generator.cpp` | 83/88 | 94.3% |
 | `simulation/scenario.cpp` | 142/168 | 84.5% |
