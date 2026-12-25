@@ -1,0 +1,34 @@
+# Дополнительный профиль: публикация через существующий внешний Traefik.
+# Подключается после deploy/compose.yaml, основной режим не меняет.
+# Требует Docker Compose 2.24.4+ из-за тегов !reset и !override.
+services:
+  db:
+    ports: !reset []
+
+  api:
+    ports: !reset []
+
+  edge:
+    environment:
+      # Caddy слушает только HTTP внутри сети Traefik; TLS завершает Traefik.
+      SITE_HOST: ":80"
+    # Снимаем публикацию 80/443, заданную в основном compose-файле.
+    ports: !reset []
+    networks: !override
+      - private
+      - traefik
+    labels:
+      traefik.enable: "true"
+      # Явно выбираем сеть и порт контейнера для Traefik Docker provider.
+      traefik.docker.network: "${TRAEFIK_NETWORK:-traefik}"
+      traefik.http.routers.exchange.rule: "Host(`${SITE_HOST:?SITE_HOST required}`)"
+      traefik.http.routers.exchange.entrypoints: "${TRAEFIK_ENTRYPOINT:-websecure}"
+      traefik.http.routers.exchange.tls: "true"
+      traefik.http.routers.exchange.tls.certresolver: "${TRAEFIK_CERT_RESOLVER:-letsencrypt}"
+      traefik.http.routers.exchange.service: exchange-edge
+      traefik.http.services.exchange-edge.loadbalancer.server.port: "80"
+
+networks:
+  traefik:
+    external: true
+    name: ${TRAEFIK_NETWORK:-traefik}

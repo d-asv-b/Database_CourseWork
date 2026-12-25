@@ -2,3 +2,6 @@ build
 planning
 
 .env
+/deploy/secrets/
+/deploy/backups/
+/deploy/__pycache__/
