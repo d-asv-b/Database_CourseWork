@@ -1841,15 +1841,15 @@ components:
         trade_count:
           $ref: '#/components/schemas/BigInt'
         volume:
-          $ref: '#/components/schemas/Decimal'
+          $ref: '#/components/schemas/AggregateDecimal'
         turnover:
-          $ref: '#/components/schemas/Decimal'
+          $ref: '#/components/schemas/AggregateDecimal'
         low:
           $ref: '#/components/schemas/Decimal'
         high:
           $ref: '#/components/schemas/Decimal'
         vwap:
-          $ref: '#/components/schemas/Decimal'
+          $ref: '#/components/schemas/AggregateDecimal'
     AnalyticsOrdersItem:
       type: object
       required: [start, market_id, status, order_count, avg_lifetime_seconds]
@@ -1864,7 +1864,7 @@ components:
         order_count:
           $ref: '#/components/schemas/BigInt'
         avg_lifetime_seconds:
-          $ref: '#/components/schemas/Decimal'
+          $ref: '#/components/schemas/AggregateDecimal'
     AnalyticsTransfersItem:
       type: object
       required: [start, asset_id, direction, transfer_count, amount]
@@ -1879,7 +1879,7 @@ components:
         transfer_count:
           $ref: '#/components/schemas/BigInt'
         amount:
-          $ref: '#/components/schemas/Decimal'
+          $ref: '#/components/schemas/AggregateDecimal'
     AnalyticsBookItem:
       type: object
       required: [market_id, best_bid, best_ask, spread, bid_depth, ask_depth]
@@ -1899,9 +1899,9 @@ components:
           nullable: true
           description: Разность best_ask и best_bid. Если одной стороны нет, возвращается null.
         bid_depth:
-          $ref: '#/components/schemas/Decimal'
+          $ref: '#/components/schemas/AggregateDecimal'
         ask_depth:
-          $ref: '#/components/schemas/Decimal'
+          $ref: '#/components/schemas/AggregateDecimal'
     MarketStatus:
       type: string
       enum: [ACTIVE, INACTIVE]
@@ -1940,6 +1940,13 @@ components:
       pattern: '^-?[0-9]{1,20}(\.[0-9]{1,20})?$'
       description: Десятичное число в диапазоне NUMERIC(40,20).
       example: '123.00000000000000000001'
+    AggregateDecimal:
+      type: string
+      pattern: '^-?[0-9]+(\.[0-9]+)?$'
+      description: >-
+        Десятичное число PostgreSQL NUMERIC для агрегатов (суммы, произведения,
+        средние), способных превышать диапазон или масштаб NUMERIC(40,20)/Decimal.
+      example: '123456789012345678901.123456789012345678901'
     Timestamp:
       type: string
       format: date-time

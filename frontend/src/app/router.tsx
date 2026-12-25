@@ -7,6 +7,7 @@ import { ConnectionPage } from '@/pages/ConnectionPage'
 import { SettingsPage } from '@/pages/SettingsPage'
 import { SectionPage } from '@/pages/SectionPage'
 import { TradePage } from '@/pages/TradePage'
+import { WalletPage } from '@/pages/WalletPage'
 import { canAccessAdmin } from '@/features/auth/permissions'
 import { RequireAuth, RequireGuest, RequirePermission } from './guards'
 
@@ -42,15 +43,7 @@ export function AppRoutes() {
                                 }
                             />
                         </Route>
-                        <Route
-                            path="wallet"
-                            element={
-                                <SectionPage
-                                    title="Кошелёк"
-                                    description="Здесь появятся балансы активов и история операций."
-                                />
-                            }
-                        />
+                        <Route path="wallet" element={<WalletPage />} />
                     </Route>
                 </Route>
                 <Route element={<MainLayout />}>
