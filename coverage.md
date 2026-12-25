@@ -1,4 +1,4 @@
-## Покрытие строк backend — 84.8% (4475 из 5275)
+## Покрытие строк backend — 85.0% (4494 из 5288)
 
 | Файл в `backend/src` | Покрыто строк | Покрытие |
 |---|---:|---:|
@@ -19,7 +19,7 @@
 | `api/http.cpp` | 129/166 | 77.7% |
 | `api/http.hpp` | 22/24 | 91.7% |
 | `api/market_data.cpp` | 178/193 | 92.2% |
-| `api/orders.cpp` | 156/190 | 82.1% |
+| `api/orders.cpp` | 178/207 | 86.0% |
 | `api/registration.cpp` | 42/43 | 97.7% |
 | `api/registration_error.cpp` | 11/11 | 100.0% |
 | `api/simulation.cpp` | 32/36 | 88.9% |
@@ -45,7 +45,7 @@
 | `db/identity_repository.cpp` | 43/43 | 100.0% |
 | `db/ledger_repository.cpp` | 95/102 | 93.1% |
 | `db/market_data_repository.cpp` | 53/55 | 96.4% |
-| `db/order_repository.cpp` | 182/191 | 95.3% |
+| `db/order_repository.cpp` | 179/187 | 95.7% |
 | `db/reservation_repository.cpp` | 53/54 | 98.1% |
 | `db/session_repository.cpp` | 71/74 | 95.9% |
 | `db/simulation_repository.cpp` | 33/35 | 94.3% |
