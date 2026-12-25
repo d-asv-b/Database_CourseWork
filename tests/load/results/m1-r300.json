@@ -1,0 +1,405 @@
+{
+  "markets": 1,
+  "rate": 300,
+  "seconds": 20,
+  "auth_seconds": 0.5638227500021458,
+  "pending": [
+    [
+      1.0169438759912737,
+      1
+    ],
+    [
+      2.034057126031257,
+      0
+    ],
+    [
+      3.052428627037443,
+      1
+    ],
+    [
+      4.073152961034793,
+      0
+    ],
+    [
+      5.092331085994374,
+      0
+    ],
+    [
+      6.1094574620365165,
+      1
+    ],
+    [
+      7.1254784620250575,
+      1
+    ],
+    [
+      8.141504254017491,
+      1
+    ],
+    [
+      9.156427629000973,
+      0
+    ],
+    [
+      10.17128012998728,
+      0
+    ],
+    [
+      11.186448880005628,
+      1
+    ],
+    [
+      12.203229006030597,
+      0
+    ],
+    [
+      13.221703048038762,
+      1
+    ],
+    [
+      14.239585049042944,
+      0
+    ],
+    [
+      15.256059007020667,
+      0
+    ],
+    [
+      16.27192675799597,
+      1
+    ],
+    [
+      17.287409217038658,
+      0
+    ],
+    [
+      18.30206834198907,
+      1
+    ],
+    [
+      19.317569759034086,
+      1
+    ]
+  ],
+  "before": {
+    "sql": {
+      "orders": 251,
+      "pending": 0,
+      "trades": 126,
+      "settled": 126
+    },
+    "metrics": {
+      "cancellation": {
+        "error_rate": 0.0,
+        "p50_ms": 2.451792,
+        "p95_ms": 4.35275,
+        "p99_ms": 8.792041,
+        "per_second": {
+          "error": 0.0,
+          "rejected": 0.0,
+          "success": 1.0333333333333334
+        },
+        "total": {
+          "error": 0,
+          "rejected": 0,
+          "success": 62
+        }
+      },
+      "db_pool": {
+        "busy": 0,
+        "capacity": 8,
+        "saturated_total": 0,
+        "saturation": 0.0
+      },
+      "db_queue": {
+        "error_rate": 0.0,
+        "p50_ms": 0.012417,
+        "p95_ms": 0.028583,
+        "p99_ms": 0.052125,
+        "per_second": {
+          "error": 0.0,
+          "rejected": 0.0,
+          "success": 15.966666666666667
+        },
+        "total": {
+          "error": 0,
+          "rejected": 0,
+          "success": 958
+        }
+      },
+      "http": {
+        "error_rate": 0.0,
+        "p50_ms": 5.423209,
+        "p95_ms": 10.647,
+        "p99_ms": 54.707333,
+        "per_second": {
+          "error": 0.0,
+          "rejected": 0.0,
+          "success": 5.4
+        },
+        "total": {
+          "error": 0,
+          "rejected": 0,
+          "success": 324
+        }
+      },
+      "market_queue": {
+        "error_rate": 0.0,
+        "p50_ms": 0.01475,
+        "p95_ms": 0.027666,
+        "p99_ms": 0.042708,
+        "per_second": {
+          "error": 0.0,
+          "rejected": 0.0,
+          "success": 5.216666666666667
+        },
+        "total": {
+          "error": 0,
+          "rejected": 0,
+          "success": 313
+        }
+      },
+      "matching": {
+        "error_rate": 0.0,
+        "p50_ms": 0.001666,
+        "p95_ms": 0.00675,
+        "p99_ms": 0.009166,
+        "per_second": {
+          "error": 0.0,
+          "rejected": 0.0,
+          "success": 4.183333333333334
+        },
+        "total": {
+          "error": 0,
+          "rejected": 0,
+          "success": 251
+        }
+      },
+      "placement": {
+        "error_rate": 0.0,
+        "p50_ms": 5.056375,
+        "p95_ms": 8.645375,
+        "p99_ms": 10.669833,
+        "per_second": {
+          "error": 0.0,
+          "rejected": 0.0,
+          "success": 4.183333333333334
+        },
+        "total": {
+          "error": 0,
+          "rejected": 0,
+          "success": 251
+        }
+      },
+      "recovery": {
+        "error_rate": 0.0,
+        "p50_ms": null,
+        "p95_ms": null,
+        "p99_ms": null,
+        "per_second": {
+          "error": 0.0,
+          "rejected": 0.0,
+          "success": 0.0
+        },
+        "total": {
+          "error": 0,
+          "rejected": 0,
+          "success": 0
+        }
+      },
+      "settlement": {
+        "error_rate": 0.0,
+        "p50_ms": 3.601,
+        "p95_ms": 6.202916,
+        "p99_ms": 6.613333,
+        "per_second": {
+          "error": 0.0,
+          "rejected": 0.0,
+          "success": 2.1
+        },
+        "total": {
+          "error": 0,
+          "rejected": 0,
+          "success": 126
+        }
+      },
+      "transaction": {
+        "error_rate": 0.0,
+        "p50_ms": 1.421625,
+        "p95_ms": 4.39475,
+        "p99_ms": 6.373916,
+        "per_second": {
+          "error": 0.0,
+          "rejected": 0.0,
+          "success": 15.966666666666667
+        },
+        "total": {
+          "error": 0,
+          "rejected": 0,
+          "success": 958
+        }
+      }
+    }
+  },
+  "after": {
+    "sql": {
+      "orders": 5205,
+      "pending": 0,
+      "trades": 2603,
+      "settled": 2603
+    },
+    "metrics": {
+      "cancellation": {
+        "error_rate": 0.0,
+        "p50_ms": 194.918167,
+        "p95_ms": 219.401542,
+        "p99_ms": 425.078126,
+        "per_second": {
+          "error": 0.0,
+          "rejected": 0.0,
+          "success": 21.666666666666668
+        },
+        "total": {
+          "error": 0,
+          "rejected": 0,
+          "success": 1300
+        }
+      },
+      "db_pool": {
+        "busy": 0,
+        "capacity": 8,
+        "saturated_total": 0,
+        "saturation": 0.0
+      },
+      "db_queue": {
+        "error_rate": 0.0,
+        "p50_ms": 0.008875,
+        "p95_ms": 0.023834,
+        "p99_ms": 0.041209,
+        "per_second": {
+          "error": 0.0,
+          "rejected": 0.0,
+          "success": 325.5833333333333
+        },
+        "total": {
+          "error": 0,
+          "rejected": 0,
+          "success": 19535
+        }
+      },
+      "http": {
+        "error_rate": 0.0,
+        "p50_ms": 194.248125,
+        "p95_ms": 226.025375,
+        "p99_ms": 232.504583,
+        "per_second": {
+          "error": 0.0,
+          "rejected": 0.0,
+          "success": 108.61666666666666
+        },
+        "total": {
+          "error": 0,
+          "rejected": 0,
+          "success": 6517
+        }
+      },
+      "market_queue": {
+        "error_rate": 0.0,
+        "p50_ms": 190.286417,
+        "p95_ms": 221.920834,
+        "p99_ms": 228.643376,
+        "per_second": {
+          "error": 0.0,
+          "rejected": 0.0,
+          "success": 108.41666666666667
+        },
+        "total": {
+          "error": 0,
+          "rejected": 0,
+          "success": 6505
+        }
+      },
+      "matching": {
+        "error_rate": 0.0,
+        "p50_ms": 0.000916,
+        "p95_ms": 0.002541,
+        "p99_ms": 0.003959,
+        "per_second": {
+          "error": 0.0,
+          "rejected": 0.0,
+          "success": 86.75
+        },
+        "total": {
+          "error": 0,
+          "rejected": 0,
+          "success": 5205
+        }
+      },
+      "placement": {
+        "error_rate": 0.0,
+        "p50_ms": 194.302459,
+        "p95_ms": 216.204875,
+        "p99_ms": 231.529,
+        "per_second": {
+          "error": 0.0,
+          "rejected": 0.0,
+          "success": 86.75
+        },
+        "total": {
+          "error": 0,
+          "rejected": 0,
+          "success": 5205
+        }
+      },
+      "recovery": {
+        "error_rate": 0.0,
+        "p50_ms": null,
+        "p95_ms": null,
+        "p99_ms": null,
+        "per_second": {
+          "error": 0.0,
+          "rejected": 0.0,
+          "success": 0.0
+        },
+        "total": {
+          "error": 0,
+          "rejected": 0,
+          "success": 0
+        }
+      },
+      "settlement": {
+        "error_rate": 0.0,
+        "p50_ms": 2.547708,
+        "p95_ms": 4.506,
+        "p99_ms": 6.405584,
+        "per_second": {
+          "error": 0.0,
+          "rejected": 0.0,
+          "success": 43.38333333333333
+        },
+        "total": {
+          "error": 0,
+          "rejected": 0,
+          "success": 2603
+        }
+      },
+      "transaction": {
+        "error_rate": 0.0,
+        "p50_ms": 1.085166,
+        "p95_ms": 3.059333,
+        "p99_ms": 4.418416,
+        "per_second": {
+          "error": 0.0,
+          "rejected": 0.0,
+          "success": 325.5833333333333
+        },
+        "total": {
+          "error": 0,
+          "rejected": 0,
+          "success": 19535
+        }
+      }
+    }
+  },
+  "reconciliation_errors": ""
+}
