@@ -6,7 +6,14 @@ import type { MarketPair } from '../types'
 
 type Level = components['schemas']['PriceLevel']
 
-function Levels({ levels, side, max }: { levels: Level[]; side: 'buy' | 'sell'; max: Decimal }) {
+type PricePicker = { onPrice: (price: string) => void }
+
+function Levels({
+    levels,
+    side,
+    max,
+    onPrice,
+}: PricePicker & { levels: Level[]; side: 'buy' | 'sell'; max: Decimal }) {
     const sell = side === 'sell'
     // API отдаёт лучшие цены первыми. Оставляем лучшую продажу у спреда.
     const rows = sell ? [...levels].reverse() : levels
@@ -18,25 +25,30 @@ function Levels({ levels, side, max }: { levels: Level[]; side: 'buy' | 'sell'; 
                     const width = new Decimal(quantity).div(max).times(100).toFixed(2)
 
                     return (
-                        <li
-                            key={price}
-                            className={cn(
-                                'relative isolate grid grid-cols-2 gap-2 px-3 py-0.5',
-                                'font-mono text-xs wrap-anywhere',
-                            )}
-                        >
-                            <span
-                                aria-hidden="true"
+                        <li key={price}>
+                            <button
+                                type="button"
+                                onClick={() => onPrice(price)}
+                                aria-label={`Подставить цену ${formatDecimal(price)}`}
                                 className={cn(
-                                    'absolute inset-y-0 right-0 -z-10',
-                                    sell ? 'bg-sell/15' : 'bg-buy/15',
+                                    'relative isolate grid w-full grid-cols-2 gap-2 px-3 py-0.5',
+                                    'text-left hover:bg-muted focus-visible:-outline-offset-2',
+                                    'font-mono text-xs wrap-anywhere',
                                 )}
-                                style={{ width: `${width}%` }}
-                            />
-                            <span className={sell ? 'text-sell' : 'text-buy'}>
-                                {formatDecimal(price)}
-                            </span>
-                            <span className="text-right">{formatDecimal(quantity)}</span>
+                            >
+                                <span
+                                    aria-hidden="true"
+                                    className={cn(
+                                        'absolute inset-y-0 right-0 -z-10',
+                                        sell ? 'bg-sell/15' : 'bg-buy/15',
+                                    )}
+                                    style={{ width: `${width}%` }}
+                                />
+                                <span className={sell ? 'text-sell' : 'text-buy'}>
+                                    {formatDecimal(price)}
+                                </span>
+                                <span className="text-right">{formatDecimal(quantity)}</span>
+                            </button>
                         </li>
                     )
                 })}
@@ -45,7 +57,11 @@ function Levels({ levels, side, max }: { levels: Level[]; side: 'buy' | 'sell'; 
     )
 }
 
-function Depth({ data, pair }: { data: components['schemas']['OrderBook']; pair: MarketPair }) {
+function Depth({
+    data,
+    pair,
+    onPrice,
+}: PricePicker & { data: components['schemas']['OrderBook']; pair: MarketPair }) {
     const { asks, bids, spread } = data
 
     if (!asks.length && !bids.length) {
@@ -65,7 +81,7 @@ function Depth({ data, pair }: { data: components['schemas']['OrderBook']; pair:
                 <span>Цена, {pair.quote}</span>
                 <span className="text-right">Объём, {pair.base}</span>
             </div>
-            <Levels levels={asks} side="sell" max={max} />
+            <Levels onPrice={onPrice} levels={asks} side="sell" max={max} />
             <div
                 className={cn(
                     'my-1 flex shrink-0 flex-wrap justify-between gap-1',
@@ -75,19 +91,19 @@ function Depth({ data, pair }: { data: components['schemas']['OrderBook']; pair:
                 <span className="text-muted-foreground">Спред</span>
                 <span className="font-mono wrap-anywhere">{formatDecimal(spread)}</span>
             </div>
-            <Levels levels={bids} side="buy" max={max} />
+            <Levels onPrice={onPrice} levels={bids} side="buy" max={max} />
         </>
     )
 }
 
-interface OrderBookProps {
+interface OrderBookProps extends PricePicker {
     pair: MarketPair
     data?: components['schemas']['OrderBook']
     isPending: boolean
     isError: boolean
 }
 
-export function OrderBook({ pair, data, isPending, isError }: OrderBookProps) {
+export function OrderBook({ pair, data, isPending, isError, onPrice }: OrderBookProps) {
     return (
         <section
             aria-labelledby="book-title"
@@ -106,7 +122,7 @@ export function OrderBook({ pair, data, isPending, isError }: OrderBookProps) {
                     Не удалось обновить стакан
                 </p>
             )}
-            {data && <Depth key={pair.market.id} data={data} pair={pair} />}
+            {data && <Depth onPrice={onPrice} key={pair.market.id} data={data} pair={pair} />}
         </section>
     )
 }

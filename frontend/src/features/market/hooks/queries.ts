@@ -9,8 +9,9 @@ export const marketKeys = {
     orderBook: (id: string, depth = 10) => [...marketKeys.all, 'orderBook', id, depth] as const,
     recentTrades: (id: string, limit = 20) =>
         [...marketKeys.all, 'recentTrades', id, limit] as const,
+    marketCandles: (id: string) => [...marketKeys.all, 'candles', id] as const,
     candles: (id: string, interval: Interval) =>
-        [...marketKeys.all, 'candles', id, interval] as const,
+        [...marketKeys.marketCandles(id), interval] as const,
 }
 
 interface CatalogPage<T> {
@@ -48,6 +49,7 @@ export function useMarkets() {
 
     return useQuery({
         queryKey: marketKeys.markets(),
+        refetchInterval: 30_000,
         queryFn: request
             ? ({ signal }) =>
                   loadCatalog((after) => request('GET', '/markets', { query: { after }, signal }))

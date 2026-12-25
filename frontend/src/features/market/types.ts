@@ -4,6 +4,7 @@ export interface MarketPair {
     market: components['schemas']['Market']
     baseName: string
     quoteName: string
+    quoteDecimals: number
     base: string
     quote: string
 }

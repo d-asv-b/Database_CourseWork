@@ -10,6 +10,7 @@ export function useAccounts() {
 
     return useQuery({
         queryKey: accountsKeys.all,
+        refetchInterval: 5000,
         queryFn: request ? ({ signal }) => request('GET', '/accounts', { signal }) : skipToken,
     })
 }

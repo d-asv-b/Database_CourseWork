@@ -6,7 +6,10 @@ export function useMarketSelection() {
     const markets = useMarkets()
     const [params, setParams] = useSearchParams()
 
-    if (assets.isError || markets.isError) {
+    const missingAssets = assets.isError && !assets.data
+    const missingMarkets = markets.isError && !markets.data
+
+    if (missingAssets || missingMarkets) {
         function retry() {
             void assets.refetch()
             void markets.refetch()
@@ -15,7 +18,7 @@ export function useMarketSelection() {
         return { status: 'error', retry } as const
     }
 
-    if (assets.isPending || markets.isPending) {
+    if (!assets.data || !markets.data) {
         return { status: 'pending' } as const
     }
 
@@ -35,6 +38,7 @@ export function useMarketSelection() {
                 quote: quote.symbol,
                 baseName: base.name,
                 quoteName: quote.name,
+                quoteDecimals: quote.decimals,
             },
         ]
     })
@@ -62,5 +66,5 @@ export function useMarketSelection() {
         setParams(withMarket(id))
     }
 
-    return { status: 'ready', pairs, selected, selectMarket } as const
+    return { status: 'ready', pairs, selected, selectMarket, stale: markets.isError } as const
 }

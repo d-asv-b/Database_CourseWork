@@ -1,20 +1,14 @@
-import { MarketChart } from '@/features/market/components/MarketChart'
+import { useRef } from 'react'
 import { Navigate } from 'react-router'
+import { MarketChart } from '@/features/market/components/MarketChart'
 import { MarketHeader } from '@/features/market/components/MarketHeader'
 import { OrderBook } from '@/features/market/components/OrderBook'
 import { RecentTrades } from '@/features/market/components/RecentTrades'
 import { useOrderBook } from '@/features/market/hooks/queries'
 import { useMarketSelection } from '@/features/market/hooks/useMarketSelection'
-import { Button } from '@/shared/ui/button'
+import { OrderForm, type OrderFormHandle } from '@/features/orders/components/OrderForm'
 import TradeLayout from '@/layouts/trade/TradeLayout'
-
-function Placeholder({ title }: { title: string }) {
-    return (
-        <section className="h-full min-w-0 overflow-auto rounded-md border bg-card p-3">
-            <h2>{title}</h2>
-        </section>
-    )
-}
+import { Button } from '@/shared/ui/button'
 
 export default function Terminal() {
     const selection = useMarketSelection()
@@ -64,6 +58,7 @@ type ReadySelection = Extract<ReturnType<typeof useMarketSelection>, { status: '
 function MarketView({ selection }: { selection: ReadySelection }) {
     const pair = selection.selected
     const book = useOrderBook(pair.market.id)
+    const orderForm = useRef<OrderFormHandle>(null)
 
     return (
         <div className="flex h-full min-h-0 flex-col gap-2">
@@ -77,10 +72,18 @@ function MarketView({ selection }: { selection: ReadySelection }) {
 
             <TradeLayout
                 chart={<MarketChart pair={pair} />}
-                form={<Placeholder title="Новая заявка" />}
+                form={
+                    <OrderForm
+                        key={pair.market.id}
+                        pair={pair}
+                        stale={selection.stale}
+                        ref={orderForm}
+                    />
+                }
                 orders={null}
                 book={
                     <OrderBook
+                        onPrice={(value) => orderForm.current?.selectPrice(value)}
                         pair={pair}
                         data={book.data}
                         isError={book.isError}

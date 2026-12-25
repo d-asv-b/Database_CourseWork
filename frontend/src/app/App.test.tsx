@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -55,6 +55,8 @@ function setup(path: string, permissions?: number, initialResponse = denied()) {
 
 afterEach(() => {
     cleanup()
+    onlineManager.setOnline(true)
+    vi.restoreAllMocks()
     vi.unstubAllGlobals()
 })
 
@@ -77,6 +79,9 @@ const markets = [market, { ...market, id: '20', base_asset_id: '3', status: 'INA
 
 async function catalogResponse(url: RequestInfo | URL) {
     const path = String(url)
+    if (path.endsWith('/accounts')) {
+        return Response.json([])
+    }
     if (path.includes('/order-book?')) {
         return Response.json({ bids: [], asks: [], spread: null, last_price: null })
     }
@@ -147,6 +152,128 @@ it('places best prices next to the spread and clears market data on pair change'
     expect(screen.queryByText('12:34:56')).toBeNull()
 })
 
+async function prepareBuy() {
+    const { fetch, user } = setup('/trade?market=10', 0)
+    fetch.mockImplementation(catalogResponse)
+
+    await user.type(await screen.findByLabelText(/^Цена/), '10,05')
+    await user.type(screen.getByLabelText(/^Количество/), '0.005')
+    const submit = screen.getByRole('button', { name: 'Купить BTC' })
+
+    return { fetch, user, submit }
+}
+
+it('does not queue an offline order for reconnect', async () => {
+    const { fetch, user, submit } = await prepareBuy()
+    onlineManager.setOnline(false)
+    await user.click(submit)
+    await screen.findByText(/Нет подключения к сети/)
+    onlineManager.setOnline(true)
+    await user.click(screen.getByLabelText(/^Цена/))
+
+    expect(fetch.mock.calls.some(([url]) => String(url).endsWith('/orders'))).toBe(false)
+})
+
+it('shows a local key generation failure without submitting', async () => {
+    const { fetch, user, submit } = await prepareBuy()
+    vi.spyOn(crypto, 'randomUUID').mockImplementation(() => {
+        throw new Error('unavailable')
+    })
+
+    await user.click(submit)
+    await screen.findByText(/Не удалось создать ключ заявки/)
+    expect(fetch.mock.calls.some(([url]) => String(url).endsWith('/orders'))).toBe(false)
+})
+
+it('checks history before allowing an explicit replay of the same command', async () => {
+    const { fetch, user, submit } = await prepareBuy()
+    const commands: string[] = []
+    const history = deferredResponse()
+    fetch.mockImplementation(async (url, options) => {
+        if (!String(url).endsWith('/orders')) {
+            return catalogResponse(url)
+        }
+
+        if (options?.method === 'GET') {
+            return (await history.pending).clone()
+        }
+
+        commands.push(String(options?.body))
+        if (commands.length === 1) {
+            throw new DOMException('timeout', 'TimeoutError')
+        }
+
+        return Response.json(
+            { id: '123', status: 'OPEN', matching_pending: false },
+            { status: 201 },
+        )
+    })
+
+    await user.click(submit)
+    const retry = await screen.findByRole('button', { name: 'Повторить с тем же ключом' })
+    expect(retry.hasAttribute('disabled')).toBe(true)
+    expect(submit.hasAttribute('disabled')).toBe(true)
+    expect(commands).toHaveLength(1)
+
+    // При смене рынка форма размонтируется. Возврат не должен создавать новую команду.
+    const marketSelect = screen.getByRole('combobox')
+    await user.selectOptions(marketSelect, 'ETH/USD')
+    await user.selectOptions(marketSelect, 'BTC/USD')
+    const replay = await screen.findByRole('button', { name: 'Повторить с тем же ключом' })
+    expect(replay.hasAttribute('disabled')).toBe(true)
+
+    history.finish(
+        Response.json({
+            items: [
+                {
+                    id: '123',
+                    market_id: '10',
+                    side: 'BUY',
+                    order_type: 'LIMIT',
+                    quantity: '0.005',
+                    price: '10.05',
+                    status: 'OPEN',
+                },
+            ],
+            next_before: null,
+        }),
+    )
+    await screen.findByText(/№123 · BUY/)
+    await user.click(replay)
+    await screen.findByText(/Заявка №123/)
+    expect(commands).toHaveLength(2)
+    expect(commands[1]).toBe(commands[0])
+    expect(JSON.parse(commands[0] ?? '{}').request_key).toBeTruthy()
+})
+
+it('blocks duplicate submissions and preserves inputs after insufficient funds', async () => {
+    const { fetch, user } = setup('/trade?market=10', 0)
+    const { pending, finish } = deferredResponse()
+    const orders = vi.fn(() => pending)
+    fetch.mockImplementation(async (url) =>
+        String(url).endsWith('/orders') ? orders() : catalogResponse(url),
+    )
+
+    await user.type(await screen.findByLabelText(/^Цена/), '10,05')
+    await user.type(screen.getByLabelText(/^Количество/), '0.005')
+    const submit = screen.getByRole('button', { name: 'Купить BTC' })
+    await user.dblClick(submit)
+    await screen.findByRole('button', { name: 'Отправка…' })
+    expect(submit.hasAttribute('disabled')).toBe(true)
+    expect(orders).toHaveBeenCalledTimes(1)
+
+    finish(
+        Response.json(
+            { code: 'INSUFFICIENT_FUNDS', message: 'Insufficient funds', correlation_id: 'test' },
+            { status: 422 },
+        ),
+    )
+    await screen.findByText('Недостаточно доступных средств')
+    expect(screen.getByDisplayValue('0.005')).toBeDefined()
+    expect(screen.getByDisplayValue('10,05')).toBeDefined()
+    expect(orders).toHaveBeenCalledTimes(1)
+})
+
 it('restores a pair from the URL and preserves other parameters on change', async () => {
     const user = setupMarkets('/trade?market=20&view=all')
     const select = await screen.findByRole('combobox', { name: 'Торговая пара' })
@@ -174,7 +301,7 @@ it('loads later asset and market pages before resolving the URL', async () => {
     ])
 
     fetch.mockImplementation(async (url) =>
-        String(url).includes('/markets/')
+        String(url).includes('/markets/') || String(url).endsWith('/accounts')
             ? catalogResponse(url)
             : Response.json(pages.get(String(url).split('/').pop() ?? '')),
     )

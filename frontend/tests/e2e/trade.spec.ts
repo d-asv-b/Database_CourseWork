@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { expect, test, type Page } from '@playwright/test'
 import { expectTerminal, register, submitLogin } from './session.js'
 
@@ -44,6 +45,7 @@ async function checkMarketLayout(page: Page) {
         const catalog = await response.json()
         catalog.items.push({
             ...catalog.items[0],
+            status: 'INACTIVE',
             id: '999',
             base_asset_id: '999',
             tick_size: '0.001',
@@ -68,6 +70,7 @@ async function checkMarketLayout(page: Page) {
     await page.keyboard.press('Escape')
     await page.getByRole('combobox').selectOption('999')
     await expect(page.getByText('Стакан пуст')).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Купить ETH' })).toBeDisabled()
     await expect(page.getByText('Сделок пока нет')).toBeVisible()
     await info.click()
     await expect(page.getByText('0.001 USDT')).toBeVisible()
@@ -186,4 +189,109 @@ test('keeps the spread and best levels in view in a compact workspace', async ({
     await page.setViewportSize({ width: 320, height: 740 })
     await expect(plot.locator('canvas').first()).toBeVisible()
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320)
+})
+
+async function fundTrader(page: Page, balances: Record<string, string>) {
+    const { password } = await register(page)
+    const login = page.waitForResponse('**/auth/login')
+    await submitLogin(page, password)
+    const response = await login
+    const { access_token } = await response.json()
+    const headers = { Authorization: `Bearer ${access_token}` }
+    const api = new URL('../', response.url())
+    const catalog = await page.request.get(new URL('assets', api).href, { headers })
+    expect(catalog.ok()).toBe(true)
+    const { items }: { items: { id: string; symbol: string }[] } = await catalog.json()
+
+    for (const [symbol, amount] of Object.entries(balances)) {
+        const asset = items.find((item) => item.symbol === symbol)
+        if (!asset) {
+            throw new Error(`Нет актива ${symbol}`)
+        }
+
+        const transfer = await page.request.post(new URL('transfers', api).href, {
+            headers: { ...headers, 'Idempotency-Key': randomUUID() },
+            data: { asset_id: asset.id, direction: 'DEPOSIT', amount },
+        })
+        expect(transfer.status()).toBe(201)
+        expect((await transfer.json()).status).toBe('COMPLETED')
+    }
+
+    await expectTerminal(page)
+    await page.reload()
+    await expectTerminal(page)
+}
+
+test('places all four order types through the terminal', async ({ page, browser, baseURL }) => {
+    await fundTrader(page, { BTC: '0.1', USDT: '1000' })
+    const form = page.getByRole('region', { name: 'Новая заявка' })
+    const price = form.getByLabel('Цена', { exact: false })
+    const quantity = form.getByLabel('Количество', { exact: false })
+    const button = (name: string) => form.getByRole('button', { name, exact: true })
+    const keys = new Set<string>()
+
+    async function place(label: string, side: string, type: string) {
+        const response = page.waitForResponse(
+            (r) => r.url().endsWith('/orders') && r.request().method() === 'POST',
+        )
+        await button(label).click()
+        const result = await response
+        const body = result.request().postDataJSON()
+        expect(body).toMatchObject({ side, order_type: type, quantity: '0.001' })
+        expect(body.request_key).toBeTruthy()
+        keys.add(body.request_key)
+        expect(result.status()).toBe(201)
+        const order = await result.json()
+        await expect(form.getByRole('status')).toContainText(`№${order.id}`)
+        await expect(quantity).toHaveValue('')
+
+        return order
+    }
+
+    await expect(form.getByText('1000 USDT')).toBeVisible()
+    await page.getByRole('button', { name: 'Подставить цену 30000', exact: true }).click()
+    await expect(price).toHaveValue('30000')
+    await quantity.fill('0.0001')
+    await button('Купить BTC').click()
+    await expect(form.getByText('Минимум: 0.001')).toBeVisible()
+    await price.fill('29000')
+    await quantity.fill('0.001')
+    await expect(form.getByText('29 USDT')).toBeVisible()
+    expect((await place('Купить BTC', 'BUY', 'LIMIT')).status).toBe('OPEN')
+    await expect(form.getByText('971 USDT')).toBeVisible()
+    await button('Продать').click()
+    await expect(form.getByText('0.1 BTC', { exact: true })).toBeVisible()
+    await price.fill('31000')
+    await quantity.fill('0.001')
+    expect((await place('Продать BTC', 'SELL', 'LIMIT')).status).toBe('OPEN')
+    await button('MARKET').click()
+    await expect(price).toHaveCount(0)
+    await button('Купить').click()
+    const budget = form.getByLabel(/Максимальный бюджет/)
+    await budget.fill('30')
+    await quantity.fill('0.001')
+    expect((await place('Купить BTC', 'BUY', 'MARKET')).status).toBe('FILLED')
+    await button('Продать').click()
+    await expect(budget).toHaveCount(0)
+    await quantity.fill('0.001')
+    // Лучшая покупка принадлежит тому же трейдеру: движок не допускает самосделку.
+    expect((await place('Продать BTC', 'SELL', 'MARKET')).status).toBe('CANCELED')
+    expect(keys.size).toBe(4)
+
+    const seller = await browser.newPage({ baseURL })
+    try {
+        await fundTrader(seller, { BTC: '0.01' })
+        const sellForm = seller.getByRole('region', { name: 'Новая заявка' })
+        await sellForm.getByRole('button', { name: 'Продать', exact: true }).click()
+        await sellForm.getByRole('button', { name: 'MARKET' }).click()
+        await sellForm.getByLabel(/^Количество/).fill('0.001')
+        await sellForm.getByRole('button', { name: 'Продать BTC' }).click()
+
+        await expect(sellForm.getByRole('status')).toContainText('Исполнена')
+        await expect(sellForm.getByText('0.009 BTC', { exact: true })).toBeVisible()
+        await page.bringToFront()
+        await expect(form.getByText('0.101 BTC', { exact: true })).toBeVisible({ timeout: 12000 })
+    } finally {
+        await seller.close()
+    }
 })
