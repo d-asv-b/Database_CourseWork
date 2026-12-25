@@ -26,11 +26,10 @@ export function OrderForm({ pair, ref, stale }: OrderFormProps) {
     useImperativeHandle(ref, () => ({ selectPrice: entry.selectPrice }), [entry.selectPrice])
 
     const { market, base, quote } = pair
-    const { form, placement, side, type, quantity, price, pending, disabled, balance, submit } =
-        entry
+    const { form, side, type, quantity, price, pending, disabled, balance, submit } = entry
     const buy = side === 'BUY'
     const limit = type === 'LIMIT'
-    const result = placement.data
+    const result = entry.result
     const cost = limit ? limitCost(price, quantity) : null
     const active = market.status === 'ACTIVE'
 
@@ -54,12 +53,12 @@ export function OrderForm({ pair, ref, stale }: OrderFormProps) {
                 onSubmit={form.handleSubmit(submit)}
                 aria-busy={pending}
                 onChange={() => {
-                    if (!pending) {
+                    if (!pending && !entry.unresolved) {
                         entry.clearFeedback()
                     }
                 }}
             >
-                <fieldset className="min-w-0 space-y-3" disabled={pending || !!entry.unresolved}>
+                <fieldset className="min-w-0 space-y-3" disabled={pending}>
                     <OrderMode side={side} type={type} changeMode={changeMode} />
                     <div className="flex flex-wrap justify-between gap-1 text-xs">
                         <span className="text-muted-foreground">Доступно</span>
@@ -134,16 +133,17 @@ export function OrderForm({ pair, ref, stale }: OrderFormProps) {
                 )}
                 {result && (
                     <p role="status" className="mt-2 text-sm wrap-anywhere">
-                        Заявка №{result.id} ·{' '}
-                        {result.matching_pending ? 'Обрабатывается' : statuses[result.status]}
+                        Заявка №{result.order.id} · {result.pair.base}/{result.pair.quote} ·{' '}
+                        {result.order.matching_pending
+                            ? 'Обрабатывается'
+                            : statuses[result.order.status]}
                     </p>
                 )}
             </form>
             {entry.unresolved && !pending && (
                 <OrderRecovery
-                    pair={pair}
-                    draft={entry.unresolved.draft}
-                    disabled={disabled}
+                    attempt={entry.unresolved}
+                    disabled={entry.retryDisabled}
                     retry={entry.retry}
                     dismiss={entry.dismiss}
                 />

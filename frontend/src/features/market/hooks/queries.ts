@@ -6,9 +6,14 @@ export const marketKeys = {
     all: ['market'] as const,
     assets: () => [...marketKeys.all, 'assets'] as const,
     markets: () => [...marketKeys.all, 'markets'] as const,
-    orderBook: (id: string, depth = 10) => [...marketKeys.all, 'orderBook', id, depth] as const,
-    recentTrades: (id: string, limit = 20) =>
-        [...marketKeys.all, 'recentTrades', id, limit] as const,
+    orderBook: (id: string, depth?: number) =>
+        depth === undefined
+            ? ([...marketKeys.all, 'orderBook', id] as const)
+            : ([...marketKeys.all, 'orderBook', id, depth] as const),
+    recentTrades: (id: string, limit?: number) =>
+        limit === undefined
+            ? ([...marketKeys.all, 'recentTrades', id] as const)
+            : ([...marketKeys.all, 'recentTrades', id, limit] as const),
     marketCandles: (id: string) => [...marketKeys.all, 'candles', id] as const,
     candles: (id: string, interval: Interval) =>
         [...marketKeys.marketCandles(id), interval] as const,

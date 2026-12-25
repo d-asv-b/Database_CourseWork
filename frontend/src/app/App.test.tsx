@@ -1,22 +1,49 @@
 // @vitest-environment jsdom
 import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 import { AuthProvider } from '@/features/auth/session/AuthProvider'
+import { readEntry } from '@/features/orders/recovery'
+import type { Order } from '@/features/orders/types'
 import { App } from './App'
 
 const tokens = () =>
     Response.json({ access_token: 'fixture', expires_in: 60, token_type: 'Bearer' })
-const profile = (permissions: number) =>
+const profile = (permissions: number, id = '1') =>
     Response.json({
         name: 'Тест',
         email: 'test@example.org',
-        id: '1',
+        id,
         roles: ['TRADER'],
         permissions,
     })
 const denied = () => new Response(null, { status: 401 })
+
+let userIdSequence = 1000
+
+function freshUserId() {
+    userIdSequence += 1
+    return String(userIdSequence)
+}
+
+function makeOrder(overrides: Partial<Order> = {}): Order {
+    return {
+        id: '123',
+        market_id: '10',
+        side: 'BUY',
+        order_type: 'LIMIT',
+        status: 'OPEN',
+        quantity: '0.005',
+        filled_quantity: '0',
+        remaining_quantity: '0.005',
+        price: '10.05',
+        created_at: '2026-01-02T03:04:05Z',
+        updated_at: null,
+        matching_pending: false,
+        ...overrides,
+    }
+}
 
 function deferredResponse() {
     let finish!: (response: Response) => void
@@ -27,13 +54,18 @@ function deferredResponse() {
     return { pending, finish }
 }
 
-function setup(path: string, permissions?: number, initialResponse = denied()) {
+function setup(
+    path: string,
+    permissions?: number,
+    initialResponse = denied(),
+    userId = freshUserId(),
+) {
     history.replaceState(null, '', path)
     const fetch = vi.fn<typeof globalThis.fetch>()
     if (permissions === undefined) {
         fetch.mockResolvedValueOnce(initialResponse)
     } else {
-        fetch.mockResolvedValueOnce(tokens()).mockResolvedValueOnce(profile(permissions))
+        fetch.mockResolvedValueOnce(tokens()).mockResolvedValueOnce(profile(permissions, userId))
     }
 
     vi.stubGlobal('matchMedia', (query: string) => ({
@@ -50,11 +82,13 @@ function setup(path: string, permissions?: number, initialResponse = denied()) {
         </QueryClientProvider>,
     )
 
-    return { fetch, user: userEvent.setup() }
+    return { fetch, user: userEvent.setup(), userId }
 }
 
 afterEach(() => {
     cleanup()
+    // Каждый кейс работает под своим пользователем, поэтому память recovery не переносится.
+    sessionStorage.clear()
     onlineManager.setOnline(true)
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
@@ -157,15 +191,15 @@ it('places best prices next to the spread and clears market data on pair change'
     expect(screen.queryByText('12:34:56')).toBeNull()
 })
 
-async function prepareBuy() {
-    const { fetch, user } = setup('/trade?market=10', 0)
+async function prepareBuy(userId?: string) {
+    const { fetch, user, userId: id } = setup('/trade?market=10', 0, denied(), userId)
     fetch.mockImplementation(catalogResponse)
 
     await user.type(await screen.findByLabelText(/^Цена/), '10,05')
     await user.type(screen.getByLabelText(/^Количество/), '0.005')
     const submit = screen.getByRole('button', { name: 'Купить BTC' })
 
-    return { fetch, user, submit }
+    return { fetch, user, submit, userId: id }
 }
 
 it('does not queue an offline order for reconnect', async () => {
@@ -208,14 +242,11 @@ it('checks history before allowing an explicit replay of the same command', asyn
             throw new DOMException('timeout', 'TimeoutError')
         }
 
-        return Response.json(
-            { id: '123', status: 'OPEN', matching_pending: false },
-            { status: 201 },
-        )
+        return Response.json(makeOrder({ id: '123' }), { status: 201 })
     })
 
     await user.click(submit)
-    const retry = await screen.findByRole('button', { name: 'Повторить с тем же ключом' })
+    const retry = await screen.findByRole('button', { name: 'Повторить ту же заявку' })
     expect(retry.hasAttribute('disabled')).toBe(true)
     expect(submit.hasAttribute('disabled')).toBe(true)
     expect(commands).toHaveLength(1)
@@ -224,22 +255,12 @@ it('checks history before allowing an explicit replay of the same command', asyn
     const marketSelect = screen.getByRole('combobox')
     await user.selectOptions(marketSelect, 'ETH/USD')
     await user.selectOptions(marketSelect, 'BTC/USD')
-    const replay = await screen.findByRole('button', { name: 'Повторить с тем же ключом' })
+    const replay = await screen.findByRole('button', { name: 'Повторить ту же заявку' })
     expect(replay.hasAttribute('disabled')).toBe(true)
 
     history.finish(
         Response.json({
-            items: [
-                {
-                    id: '123',
-                    market_id: '10',
-                    side: 'BUY',
-                    order_type: 'LIMIT',
-                    quantity: '0.005',
-                    price: '10.05',
-                    status: 'OPEN',
-                },
-            ],
+            items: [makeOrder({ id: '123' })],
             next_before: null,
         }),
     )
@@ -555,4 +576,329 @@ it('blocks switching to login during registration and redirects after success', 
     finish(Response.json({ id: '1' }, { status: 201 }))
     await screen.findByRole('heading', { name: 'Вход' })
     expect(screen.getByDisplayValue('test@example.org')).toBeDefined()
+})
+
+it('edits the form after an unknown outcome but repeats the immutable snapshot', async () => {
+    const { fetch, user, submit } = await prepareBuy()
+    const commands: string[] = []
+    fetch.mockImplementation(async (url, options) => {
+        if (!String(url).endsWith('/orders')) {
+            return catalogResponse(url)
+        }
+        if (options?.method === 'GET') {
+            return Response.json({ items: [], next_before: null })
+        }
+        commands.push(String(options?.body))
+        if (commands.length === 1) {
+            throw new DOMException('timeout', 'TimeoutError')
+        }
+        return Response.json(makeOrder({ id: '456' }), { status: 201 })
+    })
+
+    await user.click(submit)
+    await screen.findByRole('button', { name: 'Повторить ту же заявку' })
+    expect(screen.getAllByText(/Результат/)).toHaveLength(1)
+
+    const price = screen.getByLabelText(/^Цена/) as HTMLInputElement
+    expect(price.disabled).toBe(false)
+    await user.clear(price)
+    await user.type(price, '11,00')
+    expect(screen.getAllByText(/Результат/)).toHaveLength(1)
+
+    await user.selectOptions(screen.getByRole('combobox'), 'ETH/USD')
+    const recovery = await screen.findByRole('region', { name: 'Восстановление заявки' })
+    expect(within(recovery).getByText('BTC/USD')).toBeDefined()
+    expect(screen.getAllByText(/Результат/)).toHaveLength(1)
+
+    await screen.findByText(/Совпадений нет/)
+    const retry = screen.getByRole('button', { name: 'Повторить ту же заявку' })
+    expect(retry.hasAttribute('disabled')).toBe(false)
+    await user.click(retry)
+
+    const status = await screen.findByText(/Заявка №456/)
+    expect(status.textContent).toContain('BTC/USD')
+    expect(commands).toHaveLength(2)
+    expect(commands[1]).toBe(commands[0])
+    const first = JSON.parse(commands[0] ?? '{}')
+    expect(first).toMatchObject({
+        market_id: '10',
+        side: 'BUY',
+        order_type: 'LIMIT',
+        quantity: '0.005',
+        price: '10.05',
+    })
+    expect(first.request_key).toBeTruthy()
+    expect(screen.queryByRole('region', { name: 'Восстановление заявки' })).toBeNull()
+})
+
+it('protects a single in-flight order across market changes and keeps its response', async () => {
+    const { fetch, user } = setup('/trade?market=10', 0)
+    const { pending, finish } = deferredResponse()
+    const commands: string[] = []
+    fetch.mockImplementation(async (url, options) => {
+        if (String(url).endsWith('/orders') && options?.method === 'POST') {
+            commands.push(String(options?.body))
+            return pending
+        }
+        return catalogResponse(url)
+    })
+
+    await user.type(await screen.findByLabelText(/^Цена/), '10,05')
+    await user.type(screen.getByLabelText(/^Количество/), '0.005')
+    await user.click(screen.getByRole('button', { name: 'Купить BTC' }))
+    await screen.findByRole('button', { name: 'Отправка…' })
+
+    const marketSelect = screen.getByRole('combobox')
+    await user.selectOptions(marketSelect, 'ETH/USD')
+    await screen.findByText('Торги остановлены')
+    await user.selectOptions(screen.getByRole('combobox'), 'BTC/USD')
+    await screen.findByRole('button', { name: 'Отправка…' })
+    expect(commands).toHaveLength(1)
+
+    finish(Response.json(makeOrder({ id: '321' }), { status: 201 }))
+    const status = await screen.findByText(/Заявка №321/)
+    expect(status.textContent).toContain('BTC/USD')
+    expect(commands).toHaveLength(1)
+})
+
+it('keeps recovery and invalidates orders after an in-flight market change fails', async () => {
+    const { fetch, user } = setup('/trade?market=10', 0)
+    let fail!: (error: unknown) => void
+    const pending = new Promise<Response>((_, reject) => {
+        fail = reject
+    })
+    fetch.mockImplementation(async (url, options) => {
+        if (String(url).endsWith('/orders') && options?.method === 'POST') {
+            return pending
+        }
+        return catalogResponse(url)
+    })
+
+    await user.type(await screen.findByLabelText(/^Цена/), '10,05')
+    await user.type(screen.getByLabelText(/^Количество/), '0.005')
+    await user.click(screen.getByRole('button', { name: 'Купить BTC' }))
+    await screen.findByRole('button', { name: 'Отправка…' })
+    await user.selectOptions(screen.getByRole('combobox'), 'ETH/USD')
+    await screen.findByText('Торги остановлены')
+
+    fail(new DOMException('timeout', 'TimeoutError'))
+    const recovery = await screen.findByRole('region', { name: 'Восстановление заявки' })
+    expect(within(recovery).getByText('BTC/USD')).toBeDefined()
+    expect(screen.getAllByText(/Результат/)).toHaveLength(1)
+
+    await waitFor(() =>
+        expect(fetch.mock.calls.some(([url]) => String(url).includes('/accounts'))).toBe(true),
+    )
+})
+
+it('switches to a new order only after confirmation and generates a new key', async () => {
+    const { fetch, user, submit } = await prepareBuy()
+    const commands: string[] = []
+    fetch.mockImplementation(async (url, options) => {
+        if (!String(url).endsWith('/orders')) {
+            return catalogResponse(url)
+        }
+        if (options?.method === 'GET') {
+            return Response.json({ items: [], next_before: null })
+        }
+        commands.push(String(options?.body))
+        if (commands.length === 1) {
+            throw new DOMException('timeout', 'TimeoutError')
+        }
+        return Response.json(makeOrder({ id: '99', price: '10.50' }), { status: 201 })
+    })
+
+    await user.click(submit)
+    await screen.findByRole('button', { name: 'Повторить ту же заявку' })
+    await screen.findByText(/Совпадений нет/)
+    const dismiss = screen.getByRole('button', { name: 'Проверил, новая заявка' })
+    expect(dismiss.hasAttribute('disabled')).toBe(false)
+    await user.click(dismiss)
+
+    expect(commands).toHaveLength(1)
+    expect(screen.queryByRole('region', { name: 'Восстановление заявки' })).toBeNull()
+
+    const price = screen.getByLabelText(/^Цена/) as HTMLInputElement
+    await user.clear(price)
+    await user.type(price, '10,50')
+    const nextSubmit = screen.getByRole('button', { name: 'Купить BTC' })
+    expect(nextSubmit.hasAttribute('disabled')).toBe(false)
+    await user.click(nextSubmit)
+    await screen.findByText(/Заявка №99/)
+
+    expect(commands).toHaveLength(2)
+    const first = JSON.parse(commands[0] ?? '{}')
+    const second = JSON.parse(commands[1] ?? '{}')
+    expect(second.request_key).not.toBe(first.request_key)
+    expect(second.price).toBe('10.50')
+    expect(second.quantity).toBe('0.005')
+})
+
+it('keeps the same key after an order request conflict', async () => {
+    const { fetch, user, submit } = await prepareBuy()
+    const commands: string[] = []
+    fetch.mockImplementation(async (url, options) => {
+        if (!String(url).endsWith('/orders')) {
+            return catalogResponse(url)
+        }
+        if (options?.method === 'GET') {
+            return Response.json({ items: [], next_before: null })
+        }
+        commands.push(String(options?.body))
+        if (commands.length === 1) {
+            return Response.json(
+                {
+                    code: 'ORDER_REQUEST_CONFLICT',
+                    message: 'conflict',
+                    correlation_id: 'test',
+                },
+                { status: 409 },
+            )
+        }
+        return Response.json(makeOrder({ id: '77' }), { status: 201 })
+    })
+
+    await user.click(submit)
+    await screen.findByText(/Ключ заявки/)
+    const retry = await screen.findByRole('button', { name: 'Повторить ту же заявку' })
+    expect(screen.getByRole('button', { name: 'Купить BTC' }).hasAttribute('disabled')).toBe(true)
+    await screen.findByText(/Совпадений нет/)
+    expect(retry.hasAttribute('disabled')).toBe(false)
+    await user.click(retry)
+    await screen.findByText(/Заявка №77/)
+
+    expect(commands).toHaveLength(2)
+    expect(JSON.parse(commands[1] ?? '{}').request_key).toBe(
+        JSON.parse(commands[0] ?? '{}').request_key,
+    )
+})
+
+it('treats a canceled order response as a result rather than a rejection', async () => {
+    const { fetch, user, submit } = await prepareBuy()
+    const commands: string[] = []
+    fetch.mockImplementation(async (url, options) => {
+        if (!String(url).endsWith('/orders')) {
+            return catalogResponse(url)
+        }
+        if (options?.method === 'GET') {
+            return Response.json({ items: [], next_before: null })
+        }
+        commands.push(String(options?.body))
+        if (commands.length === 1) {
+            return Response.json(
+                makeOrder({ id: '88', status: 'CANCELED', remaining_quantity: '0' }),
+                { status: 201 },
+            )
+        }
+        return Response.json(makeOrder({ id: '89' }), { status: 201 })
+    })
+
+    await user.click(submit)
+    await screen.findByText(/Заявка №88/)
+    expect(screen.getByText(/Отменена/)).toBeDefined()
+    expect(screen.queryByRole('region', { name: 'Восстановление заявки' })).toBeNull()
+    expect(screen.queryByText(/Результат/)).toBeNull()
+
+    await user.type(screen.getByLabelText(/^Количество/), '0.005')
+    await user.click(screen.getByRole('button', { name: 'Купить BTC' }))
+    await screen.findByText(/Заявка №89/)
+    expect(JSON.parse(commands[1] ?? '{}').request_key).not.toBe(
+        JSON.parse(commands[0] ?? '{}').request_key,
+    )
+})
+
+it('refreshes the session after 401 on order submission without replaying POST', async () => {
+    const { fetch, user, submit, userId } = await prepareBuy()
+    const commands: string[] = []
+    fetch.mockImplementation(async (url, options) => {
+        const path = String(url)
+        if (path.endsWith('/orders') && options?.method === 'POST') {
+            commands.push(String(options?.body))
+            return Response.json(
+                { code: 'INVALID_TOKEN', message: 'Invalid session', correlation_id: 'test' },
+                { status: 401 },
+            )
+        }
+        if (path.endsWith('/auth/refresh')) {
+            return tokens()
+        }
+        if (path.endsWith('/auth/me')) {
+            return profile(0, userId)
+        }
+        return catalogResponse(url)
+    })
+
+    const start = fetch.mock.calls.length
+    await user.click(submit)
+    await screen.findByText('Сессия истекла. Обновите страницу.')
+
+    const calls = fetch.mock.calls.slice(start)
+    const orderPosts = calls.filter(
+        ([url, options]) => String(url).endsWith('/orders') && options?.method === 'POST',
+    )
+    expect(orderPosts).toHaveLength(1)
+    expect(commands).toHaveLength(1)
+    expect(calls.some(([url]) => String(url).endsWith('/auth/refresh'))).toBe(true)
+    expect(calls.some(([url]) => String(url).endsWith('/auth/me'))).toBe(true)
+    expect(screen.queryByRole('button', { name: 'Повторить ту же заявку' })).toBeNull()
+})
+
+it('keeps the request key when a sent order gets SESSION_CLOSED', async () => {
+    const { fetch, user, submit, userId } = await prepareBuy()
+    const { pending, finish } = deferredResponse()
+    const commands: string[] = []
+    fetch.mockImplementation(async (url, options) => {
+        const path = String(url)
+        if (path.endsWith('/orders') && options?.method === 'POST') {
+            commands.push(String(options?.body))
+            return pending
+        }
+        if (path.endsWith('/auth/logout')) {
+            return new Response(null, { status: 204 })
+        }
+        return catalogResponse(url)
+    })
+
+    await user.click(submit)
+    await screen.findByRole('button', { name: 'Отправка…' })
+    await user.click(screen.getByRole('button', { name: 'Меню пользователя' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Выйти' }))
+    await screen.findByRole('link', { name: 'Войти для торговли' })
+
+    finish(Response.json(makeOrder({ id: '501' }), { status: 201 }))
+    const storageId = `trade.attempt.${userId}`
+    await waitFor(() => expect(readEntry(storageId).pending).toBe(false))
+
+    const key = JSON.parse(commands[0] ?? '{}').request_key
+    expect(commands).toHaveLength(1)
+    expect(readEntry(storageId).attempt?.key).toBe(key)
+    expect(JSON.parse(sessionStorage.getItem(storageId) ?? '{}').body.request_key).toBe(key)
+})
+
+it('does not transfer an unresolved order to another user', async () => {
+    const first = await prepareBuy('1')
+    first.fetch.mockImplementation(async (url, options) => {
+        if (String(url).endsWith('/orders') && options?.method === 'POST') {
+            throw new DOMException('timeout', 'TimeoutError')
+        }
+        return catalogResponse(url)
+    })
+    await first.user.click(first.submit)
+    await screen.findByRole('button', { name: 'Повторить ту же заявку' })
+    expect(sessionStorage.getItem('trade.attempt.1')).not.toBeNull()
+
+    cleanup()
+    const second = setup('/trade?market=10', 0, denied(), '2')
+    second.fetch.mockImplementation(catalogResponse)
+    await screen.findByLabelText(/^Цена/)
+
+    expect(screen.queryByRole('region', { name: 'Восстановление заявки' })).toBeNull()
+    expect(screen.queryByText(/Результат/)).toBeNull()
+    await waitFor(() =>
+        expect(screen.getByRole('button', { name: 'Купить BTC' }).hasAttribute('disabled')).toBe(
+            false,
+        ),
+    )
+    expect(sessionStorage.getItem('trade.attempt.2')).toBeNull()
+    expect(sessionStorage.getItem('trade.attempt.1')).not.toBeNull()
 })

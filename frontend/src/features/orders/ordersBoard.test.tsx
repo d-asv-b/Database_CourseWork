@@ -367,7 +367,7 @@ describe('OrdersBoard', () => {
         await user.click(screen.getByRole('button', { name: 'Отменить' }))
         expect(
             await screen.findByText(
-                'Ордер уже исполнен или отменён, либо на рынке обрабатывается другой ордер',
+                'Ордер нельзя отменить: заявка уже исполнена или отменена либо обрабатывается на рынке',
             ),
         ).toBeDefined()
         expect(await screen.findByText('Открытых ордеров нет')).toBeDefined()

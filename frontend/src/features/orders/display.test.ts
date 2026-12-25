@@ -85,7 +85,10 @@ describe('order display', () => {
 
     it('explains cancellation races and errors', () => {
         expect(cancelOrderError(new ApiError(409, 'INVALID_ORDER_STATE', 'state'))).toBe(
-            'Ордер уже исполнен или отменён, либо на рынке обрабатывается другой ордер',
+            'Ордер нельзя отменить: заявка уже исполнена или отменена либо обрабатывается на рынке',
+        )
+        expect(cancelOrderError(new ApiError(409, 'CONFLICT', 'conflict'))).toBe(
+            'Не удалось отменить ордер. Попробуйте ещё раз.',
         )
         expect(cancelOrderError(new ApiError(404, 'ORDER_NOT_FOUND', 'missing'))).toBe(
             'Ордер не найден',

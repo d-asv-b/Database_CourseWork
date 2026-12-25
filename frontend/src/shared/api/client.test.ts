@@ -6,6 +6,27 @@ const body = { id: '9223372036854775807', amount: '12.00000000000000000001' }
 const failure = { code: 'INVALID_TOKEN', message: 'Invalid session', correlation_id: 'request-1' }
 const unauthorized = () => Response.json(failure, { status: 401 })
 const tokens = () => Response.json({ access_token: 'new', token_type: 'Bearer', expires_in: 60 })
+const orderBody = {
+    market_id: '10',
+    side: 'BUY' as const,
+    order_type: 'LIMIT' as const,
+    quantity: '1',
+    price: '1',
+}
+const order = {
+    id: '1',
+    market_id: '10',
+    side: 'BUY' as const,
+    order_type: 'LIMIT' as const,
+    status: 'OPEN' as const,
+    quantity: '1',
+    filled_quantity: '0',
+    remaining_quantity: '1',
+    price: '1',
+    created_at: '2026-01-02T03:04:05Z',
+    updated_at: null,
+    matching_pending: false,
+}
 
 function deferred<T>() {
     let resolve!: (value: T) => void
@@ -130,6 +151,200 @@ describe('API client', () => {
         await expect(api.request('GET', '/auth/me')).rejects.toMatchObject({ status: 401 })
         expect(fetch).toHaveBeenCalledTimes(2)
         expect(onExpired).toHaveBeenCalledOnce()
+    })
+
+    it('never replays POST /orders after a 401 even when refresh succeeds', async () => {
+        const { api, fetch, onExpired } = setup()
+        fetch.mockResolvedValueOnce(unauthorized()).mockResolvedValueOnce(tokens())
+
+        await expect(api.request('POST', '/orders', { body: orderBody })).rejects.toMatchObject({
+            status: 401,
+        })
+        expect(fetch).toHaveBeenCalledTimes(2)
+        expect(fetch.mock.calls.filter(([url]) => String(url).endsWith('/orders'))).toHaveLength(1)
+        expect(
+            fetch.mock.calls.filter(([url]) => String(url).endsWith('/auth/refresh')),
+        ).toHaveLength(1)
+        expect(onExpired).not.toHaveBeenCalled()
+    })
+
+    it('never replays POST /orders when refresh is rejected and expires the session', async () => {
+        const { api, fetch, onExpired } = setup()
+        fetch.mockImplementation(async () => unauthorized())
+
+        await expect(api.request('POST', '/orders', { body: orderBody })).rejects.toMatchObject({
+            status: 401,
+        })
+        expect(fetch).toHaveBeenCalledTimes(2)
+        expect(fetch.mock.calls.filter(([url]) => String(url).endsWith('/orders'))).toHaveLength(1)
+        expect(onExpired).toHaveBeenCalledOnce()
+    })
+
+    it('refreshes after an explicit 401 on POST /orders without replaying it', async () => {
+        const { api, fetch, onExpired } = setup()
+        fetch.mockResolvedValueOnce(unauthorized()).mockResolvedValueOnce(tokens())
+
+        await expect(api.request('POST', '/orders', { body: orderBody })).rejects.toMatchObject({
+            status: 401,
+            code: 'INVALID_TOKEN',
+        })
+        expect(fetch).toHaveBeenCalledTimes(2)
+        expect(fetch.mock.calls.filter(([url]) => String(url).endsWith('/orders'))).toHaveLength(1)
+        expect(
+            fetch.mock.calls.filter(([url]) => String(url).endsWith('/auth/refresh')),
+        ).toHaveLength(1)
+        expect(onExpired).not.toHaveBeenCalled()
+    })
+
+    it('reports an explicit 401 POST /orders as authorization failure even if refresh fails', async () => {
+        const { api, fetch, onExpired } = setup()
+        fetch
+            .mockResolvedValueOnce(unauthorized())
+            .mockResolvedValueOnce(
+                Response.json(
+                    { code: 'DB_UNAVAILABLE', message: 'unavailable', correlation_id: 'request-2' },
+                    { status: 503 },
+                ),
+            )
+
+        await expect(api.request('POST', '/orders', { body: orderBody })).rejects.toMatchObject({
+            status: 401,
+            code: 'INVALID_TOKEN',
+        })
+        expect(fetch).toHaveBeenCalledTimes(2)
+        expect(fetch.mock.calls.filter(([url]) => String(url).endsWith('/orders'))).toHaveLength(1)
+        expect(onExpired).not.toHaveBeenCalled()
+    })
+
+    it('reports SESSION_CLOSED when the session closes after an accepted POST /orders', async () => {
+        const { api, fetch } = setup()
+        const accepted = deferred<Response>()
+        fetch.mockReturnValueOnce(accepted.promise)
+
+        const request = api.request('POST', '/orders', { body: orderBody })
+        await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce())
+        await api.close()
+        accepted.resolve(Response.json(order, { status: 201 }))
+
+        await expect(request).rejects.toMatchObject({ status: 401, code: 'SESSION_CLOSED' })
+        expect(fetch).toHaveBeenCalledOnce()
+    })
+
+    it('cancels a POST /orders waiting for refresh without replaying it', async () => {
+        const { api, fetch } = setup()
+        const controller = new AbortController()
+        const rotation = deferred<Response>()
+        fetch.mockResolvedValueOnce(unauthorized()).mockReturnValueOnce(rotation.promise)
+
+        const request = api.request('POST', '/orders', {
+            body: orderBody,
+            signal: controller.signal,
+        })
+        await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
+        controller.abort()
+
+        await expect(request).rejects.toMatchObject({ name: 'AbortError' })
+        expect(fetch.mock.calls.filter(([url]) => String(url).endsWith('/orders'))).toHaveLength(1)
+        rotation.resolve(tokens())
+        await Promise.resolve()
+        expect(fetch).toHaveBeenCalledTimes(2)
+    })
+
+    it.each([
+        'id',
+        'market_id',
+        'side',
+        'order_type',
+        'status',
+        'quantity',
+        'filled_quantity',
+        'remaining_quantity',
+        'price',
+        'created_at',
+        'updated_at',
+        'matching_pending',
+    ])('rejects a POST /orders success response missing required field: %s', async (field) => {
+        const { api, fetch } = setup()
+        const data = { ...order } as Record<string, unknown>
+        delete data[field]
+        fetch.mockResolvedValueOnce(Response.json(data, { status: 201 }))
+
+        await expect(api.request('POST', '/orders', { body: orderBody })).rejects.toMatchObject({
+            code: 'INVALID_RESPONSE',
+            status: 201,
+        })
+        expect(fetch).toHaveBeenCalledOnce()
+    })
+
+    it.each([
+        { label: 'non-object', data: null },
+        { label: 'empty object', data: {} },
+        { label: 'unknown status', data: { ...order, status: 'UNKNOWN' } },
+        { label: 'invalid pending flag', data: { ...order, matching_pending: 'false' } },
+        { label: 'invalid side', data: { ...order, side: 'HOLD' } },
+        { label: 'invalid order type', data: { ...order, order_type: 'STOP' } },
+        { label: 'numeric id', data: { ...order, id: 1 } },
+        { label: 'invalid quantity type', data: { ...order, quantity: 1 } },
+        { label: 'invalid price type', data: { ...order, price: 1 } },
+        { label: 'invalid updated_at type', data: { ...order, updated_at: 1 } },
+    ])('rejects an invalid POST /orders success response: $label', async ({ data }) => {
+        const { api, fetch } = setup()
+        fetch.mockResolvedValueOnce(Response.json(data, { status: 201 }))
+
+        await expect(api.request('POST', '/orders', { body: orderBody })).rejects.toMatchObject({
+            code: 'INVALID_RESPONSE',
+            status: 201,
+        })
+        expect(fetch).toHaveBeenCalledOnce()
+    })
+
+    it.each(['TIMEOUT', 'NETWORK_ERROR'] as const)(
+        'never replays POST /orders after %s',
+        async (code) => {
+            const { api, fetch } = setup()
+            fetch.mockRejectedValueOnce(
+                code === 'TIMEOUT'
+                    ? new DOMException('timeout', 'TimeoutError')
+                    : new TypeError('offline'),
+            )
+
+            await expect(api.request('POST', '/orders', { body: orderBody })).rejects.toMatchObject(
+                { code },
+            )
+            expect(fetch).toHaveBeenCalledOnce()
+        },
+    )
+
+    it('accepts CANCELED as a successful POST /orders response', async () => {
+        const { api, fetch } = setup()
+        const canceled = { ...order, status: 'CANCELED' as const, remaining_quantity: '0' }
+        fetch.mockResolvedValueOnce(Response.json(canceled, { status: 201 }))
+
+        await expect(api.request('POST', '/orders', { body: orderBody })).resolves.toEqual(canceled)
+    })
+
+    it('stops GET after refresh while a concurrent POST /orders still does not replay', async () => {
+        const { api, fetch } = setup()
+        fetch.mockImplementation(async (url, init) => {
+            if (String(url).endsWith('/auth/refresh')) {
+                return tokens()
+            }
+            if (String(url).endsWith('/orders')) {
+                return unauthorized()
+            }
+            return new Headers(init?.headers).get('Authorization') === 'Bearer new'
+                ? Response.json({ id: '1' })
+                : unauthorized()
+        })
+
+        const [profile, placement] = await Promise.allSettled([
+            api.request('GET', '/auth/me'),
+            api.request('POST', '/orders', { body: orderBody }),
+        ])
+        expect(profile).toMatchObject({ status: 'fulfilled' })
+        expect(placement).toMatchObject({ status: 'rejected' })
+        expect(fetch.mock.calls.filter(([url]) => String(url).endsWith('/orders'))).toHaveLength(1)
+        expect(fetch.mock.calls.filter(([url]) => String(url).endsWith('/auth/me'))).toHaveLength(2)
     })
 
     it('does not expire the session on a gateway failure or expose non-JSON bodies', async () => {

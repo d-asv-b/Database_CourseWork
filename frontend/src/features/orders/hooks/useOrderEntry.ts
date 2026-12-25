@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react'
 import { useForm, useWatch } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { onlineManager, useMutation, useQueryClient } from '@tanstack/react-query'
@@ -6,36 +6,92 @@ import { useAuth } from '@/features/auth/session/useAuth'
 import { accountsKeys, useAccounts } from '@/features/accounts/hooks/queries'
 import { marketKeys } from '@/features/market/hooks/queries'
 import type { MarketPair } from '@/features/market/types'
+import { ApiError } from '@/shared/api/error'
 import { formatDecimal } from '@/shared/utils/decimal'
 import { isDefiniteRejection, orderError } from '../errors'
-import { clearAttempt, readAttempt, saveAttempt, type Attempt } from '../recovery'
+import {
+    beginAttempt,
+    clearFeedback as clearEntryFeedback,
+    completeAttempt,
+    createAttempt,
+    dismissAttempt,
+    holdAttempt,
+    readEntry,
+    rejectAttempt,
+    releaseEntry,
+    setError as setEntryError,
+    subscribeEntry,
+    type Attempt,
+} from '../recovery'
 import { ordersKeys } from './queries'
 import { orderSchema, orderBody, type OrderBody, type OrderDraft } from '../schemas'
 
-export function useOrderEntry({ market, quoteDecimals }: MarketPair, stale: boolean) {
+const emptyDraft: OrderDraft = {
+    side: 'BUY',
+    type: 'LIMIT',
+    price: '',
+    quantity: '',
+    budget: '',
+}
+
+function draftFromBody(body: OrderBody): OrderDraft {
+    return {
+        side: body.side,
+        type: body.order_type,
+        price: body.price ?? '',
+        quantity: body.quantity,
+        budget: body.max_quote_amount ?? '',
+    }
+}
+
+function initialDraft(attempt: Attempt | undefined, marketId: string): OrderDraft {
+    if (!attempt || attempt.body.market_id !== marketId) {
+        return { ...emptyDraft }
+    }
+
+    return draftFromBody(attempt.body)
+}
+
+function isConflict(error: unknown) {
+    return (
+        error instanceof ApiError &&
+        (error.status === 409 || error.code === 'ORDER_REQUEST_CONFLICT')
+    )
+}
+
+export function useOrderEntry(pair: MarketPair, stale: boolean) {
+    const { market, quoteDecimals } = pair
     const { request, user } = useAuth()
     const cache = useQueryClient()
     const accounts = useAccounts()
     const locked = useRef(false)
-    const storageId = `trade.attempt.${user?.id}.${market.id}`
-    const [unresolved, setUnresolved] = useState(() => readAttempt(storageId))
-    const [error, setError] = useState('')
-
+    const mounted = useRef(true)
+    const storageId = `trade.attempt.${user?.id}`
+    const subscribe = useCallback(
+        (listener: () => void) => subscribeEntry(storageId, listener),
+        [storageId],
+    )
+    const read = useCallback(() => readEntry(storageId), [storageId])
+    const entry = useSyncExternalStore(subscribe, read, read)
+    const unresolved = entry.attempt
     const form = useForm<OrderDraft>({
         resolver: zodResolver(orderSchema(market, quoteDecimals)),
-        defaultValues: unresolved?.draft ?? {
-            side: 'BUY',
-            type: 'LIMIT',
-            quantity: '',
-            price: '',
-            budget: '',
-        },
+        defaultValues: initialDraft(unresolved, market.id),
     })
 
     const [side, type, price, quantity] = useWatch({
         control: form.control,
         name: ['side', 'type', 'price', 'quantity'],
     })
+
+    useEffect(() => {
+        mounted.current = true
+
+        return () => {
+            mounted.current = false
+            releaseEntry(storageId)
+        }
+    }, [storageId])
 
     const asset = side === 'BUY' ? market.quote_asset_id : market.base_asset_id
     const available = accounts.data?.find((account) => account.asset_id === asset)?.available
@@ -49,33 +105,40 @@ export function useOrderEntry({ market, quoteDecimals }: MarketPair, stale: bool
                 throw new Error('Нет активной сессии')
             }
 
-            return request('POST', '/orders', { body, signal: AbortSignal.timeout(15000) })
-        },
-        onSettled: () => {
-            for (const queryKey of [
-                accountsKeys.all,
-                ordersKeys.all,
-                marketKeys.orderBook(market.id),
-                marketKeys.recentTrades(market.id),
-                marketKeys.marketCandles(market.id),
-            ]) {
-                void cache.invalidateQueries({ queryKey })
-            }
+            return request('POST', '/orders', {
+                body,
+                signal: AbortSignal.timeout(15000),
+            })
         },
     })
 
-    const pending = placement.isPending || form.formState.isSubmitting
+    const pending = entry.pending || form.formState.isSubmitting
     const marketReady = !stale && market.status === 'ACTIVE'
     const ready = marketReady && balance !== null && !!request
     const disabled = pending || !ready
+    const retryDisabled = pending || !request
+
+    function invalidate(marketId: string) {
+        for (const queryKey of [
+            accountsKeys.all,
+            ordersKeys.all,
+            marketKeys.orderBook(marketId),
+            marketKeys.recentTrades(marketId),
+            marketKeys.marketCandles(marketId),
+        ]) {
+            void cache.invalidateQueries({ queryKey })
+        }
+    }
 
     function clearFeedback() {
-        setError('')
-        placement.reset()
+        const current = readEntry(storageId)
+        if (!current.attempt && !current.pending) {
+            clearEntryFeedback(storageId)
+        }
     }
 
     function selectPrice(value: string) {
-        if (locked.current || pending || unresolved) {
+        if (locked.current || pending) {
             return
         }
 
@@ -86,72 +149,92 @@ export function useOrderEntry({ market, quoteDecimals }: MarketPair, stale: bool
     }
 
     function dismiss() {
-        if (!unresolved || locked.current) {
+        const current = readEntry(storageId)
+        if (!current.attempt || locked.current || current.pending) {
             return
         }
 
-        clearAttempt(storageId, unresolved.key)
-        setUnresolved(undefined)
-        form.reset({ ...unresolved.draft, quantity: '', budget: '' })
-        clearFeedback()
+        dismissAttempt(storageId, current.attempt.key)
     }
 
-    async function send(draft: OrderDraft, previous?: Attempt) {
-        if (disabled || locked.current) {
+    async function send(draft: OrderDraft | undefined, previous?: Attempt) {
+        const current = readEntry(storageId)
+        if (locked.current || current.pending) {
             return
         }
 
-        clearFeedback()
+        if (!request) {
+            setEntryError(storageId, 'Нет активной сессии')
+            return
+        }
+
+        if (!previous && (!draft || !ready)) {
+            return
+        }
+
+        clearEntryFeedback(storageId)
 
         if (!onlineManager.isOnline() || !navigator.onLine) {
-            setError('Нет подключения к сети. Заявка не отправлена.')
+            setEntryError(storageId, 'Нет подключения к сети. Заявка не отправлена.')
             return
         }
 
         let attempt: Attempt
-        try {
-            attempt = previous ?? { draft, key: crypto.randomUUID() }
-        } catch {
-            setError('Не удалось создать ключ заявки. Заявка не отправлена.')
-            return
+        if (previous) {
+            attempt = previous
+        } else {
+            try {
+                const key = crypto.randomUUID()
+                const body = orderBody(market.id, draft ?? emptyDraft, key)
+                attempt = createAttempt(pair, body)
+            } catch {
+                setEntryError(storageId, 'Не удалось создать ключ заявки. Заявка не отправлена.')
+                return
+            }
         }
 
         locked.current = true
-        saveAttempt(storageId, attempt)
+        beginAttempt(storageId, attempt)
 
         try {
-            const body = orderBody(market.id, attempt.draft, attempt.key)
-            const result = await placement.mutateAsync(body)
+            const result = await placement.mutateAsync(attempt.body)
+            completeAttempt(storageId, attempt.key, { order: result, pair: attempt.pair })
 
-            clearAttempt(storageId, attempt.key)
-            setUnresolved(undefined)
-
-            if (result.status !== 'REJECTED') {
-                form.reset({ ...draft, quantity: '', budget: '' })
+            if (
+                mounted.current &&
+                result.status !== 'REJECTED' &&
+                attempt.body.market_id === market.id
+            ) {
+                form.reset({ ...draftFromBody(attempt.body), quantity: '', budget: '' })
             }
         } catch (cause) {
-            setError(orderError(cause))
+            const message = orderError(cause)
 
             // Отказ повтора не доказывает, что первая отправка не прошла.
-            if (!previous && isDefiniteRejection(cause)) {
-                clearAttempt(storageId, attempt.key)
+            // Конфликт ключа тоже не даёт права автоматически создать новый ключ.
+            if (!previous && isDefiniteRejection(cause) && !isConflict(cause)) {
+                rejectAttempt(storageId, attempt.key, message)
             } else {
-                setUnresolved(attempt)
+                holdAttempt(storageId, attempt.key, message)
             }
         } finally {
+            invalidate(attempt.body.market_id)
             locked.current = false
         }
     }
 
     function submit(draft: OrderDraft) {
-        if (!unresolved) {
-            return send(draft)
+        if (readEntry(storageId).attempt || unresolved) {
+            return
         }
+
+        return send(draft)
     }
 
     function retry() {
-        if (unresolved) {
-            return send(unresolved.draft, unresolved)
+        const current = readEntry(storageId).attempt
+        if (current) {
+            return send(undefined, current)
         }
     }
 
@@ -162,11 +245,13 @@ export function useOrderEntry({ market, quoteDecimals }: MarketPair, stale: bool
         retry,
         dismiss,
         unresolved,
-        error,
+        error: entry.error,
+        result: entry.result,
         clearFeedback,
         selectPrice,
         pending,
         disabled,
+        retryDisabled,
         side,
         type,
         price,

@@ -1,35 +1,42 @@
-import type { MarketPair } from '@/features/market/types'
 import { Button } from '@/shared/ui/button'
 import { formatDecimal } from '@/shared/utils/decimal'
 import { useOrders } from '../hooks/queries'
-import type { OrderDraft } from '../schemas'
+import type { Attempt } from '../recovery'
 import { statuses } from '../statuses'
 
 interface RecoveryProps {
-    pair: MarketPair
-    draft: OrderDraft
+    attempt: Attempt
     disabled: boolean
     retry: () => void
     dismiss: () => void
 }
 
-export function OrderRecovery({ pair, draft, disabled, retry, dismiss }: RecoveryProps) {
+export function OrderRecovery({ attempt, disabled, retry, dismiss }: RecoveryProps) {
     const history = useOrders()
     const checked =
         history.isFetchedAfterMount && history.isSuccess && history.fetchStatus === 'idle'
-    const orders = history.data?.items.filter((order) => order.market_id === pair.market.id)
+    const { body, pair } = attempt
+    const orders = history.data?.items.filter((order) => order.market_id === body.market_id)
 
     return (
-        <div className="mt-3 space-y-2 text-sm wrap-anywhere">
+        <div
+            role="region"
+            aria-label="Восстановление заявки"
+            className="mt-3 space-y-2 text-sm wrap-anywhere"
+        >
             <p role="alert" className="text-warning">
                 Проверьте ордера перед повтором. Заявка могла исполниться.
             </p>
+            <p className="font-medium">
+                {pair.base}/{pair.quote}
+            </p>
             <p>
-                {draft.side} {draft.type} · {draft.quantity} {pair.base}
-                {draft.type === 'LIMIT' && ` по ${draft.price} ${pair.quote}`}
-                {draft.type === 'MARKET' &&
-                    draft.side === 'BUY' &&
-                    ` · бюджет ${draft.budget} ${pair.quote}`}
+                {body.side} {body.order_type} · {body.quantity} {pair.base}
+                {body.order_type === 'LIMIT' && body.price && ` по ${body.price} ${pair.quote}`}
+                {body.order_type === 'MARKET' &&
+                    body.side === 'BUY' &&
+                    body.max_quote_amount &&
+                    ` · бюджет ${body.max_quote_amount} ${pair.quote}`}
             </p>
             {history.isFetching && <p role="status">Проверяем ордера…</p>}
             {history.isError && <p>Не удалось загрузить ордера.</p>}
@@ -62,7 +69,7 @@ export function OrderRecovery({ pair, draft, disabled, retry, dismiss }: Recover
                     Обновить ордера
                 </Button>
                 <Button type="button" size="sm" disabled={disabled || !checked} onClick={retry}>
-                    Повторить с тем же ключом
+                    Повторить ту же заявку
                 </Button>
                 <Button
                     type="button"
