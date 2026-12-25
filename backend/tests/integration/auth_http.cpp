@@ -41,6 +41,7 @@
 #include <string_view>
 #include <thread>
 #include <utility>
+#include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 #include <drogon/Cookie.h>
@@ -132,8 +133,10 @@ namespace {
 
     void verifyStoredTokens(test::IdentitySchema& schema, const IssuedTokens& tokens) {
         pqxx::read_transaction tx(schema.admin);
+        constexpr auto selectSession =
+            "SELECT id FROM user_sessions WHERE access_token_hash = $1 AND refresh_token_hash = $2";
         const auto matches = tx.exec(
-            "SELECT id FROM user_sessions WHERE access_token_hash = $1 AND refresh_token_hash = $2",
+            selectSession,
             pqxx::params{
                 identity::Token::hash(tokens.access),
                 identity::Token::hash(tokens.refresh)
@@ -401,23 +404,23 @@ namespace {
         CHECK(jsonBody(next)["items"].empty());
         {
             pqxx::read_transaction tx(schema.admin);
-            const auto historical =
-                tx.exec("SELECT price, quantity FROM orders WHERE market_id = $1", pqxx::params{id})
-                    .one_row();
+            constexpr auto selectHistorical =
+                "SELECT price, quantity FROM orders WHERE market_id = $1";
+            const auto historical = tx.exec(selectHistorical, pqxx::params{id}).one_row();
             CHECK(historical[0].as<std::string>().starts_with("10.000"));
             CHECK(historical[1].as<std::string>().starts_with("0.002"));
         }
 
         {
             pqxx::work tx(schema.admin);
-            tx.exec(
+            constexpr auto insertTestAssets =
                 "INSERT INTO assets (symbol, name, decimals) "
-                "SELECT 'TEST' || n, 'Test asset', 6 FROM generate_series(1, 99) AS n"
-            );
-            tx.exec(
+                "SELECT 'TEST' || n, 'Test asset', 6 FROM generate_series(1, 99) AS n";
+            constexpr auto insertTestAccounts =
                 "INSERT INTO accounts (asset_id, account_type) "
-                "SELECT id, 'SYSTEM' FROM assets WHERE symbol = 'TEST99'"
-            );
+                "SELECT id, 'SYSTEM' FROM assets WHERE symbol = 'TEST99'";
+            tx.exec(insertTestAssets);
+            tx.exec(insertTestAccounts);
             tx.commit();
         }
         const auto assetPage = call(Get, assetsPath, {}, k200OK, traderToken);
@@ -457,15 +460,18 @@ namespace {
         CHECK(jsonBody(empty).empty());
         {
             pqxx::work tx(schema.admin);
-            const auto rows = tx.exec(
-                "INSERT INTO assets (symbol, name, decimals) VALUES ('USD', 'Dollar', 2) RETURNING id"
-            );
+            constexpr auto insertAsset = R"sql(
+                INSERT INTO assets (symbol, name, decimals)
+                VALUES ('USD', 'Dollar', 2)
+                RETURNING id
+            )sql";
+            constexpr auto insertAccounts = R"sql(
+                INSERT INTO accounts (user_id, asset_id, account_type, balance)
+                VALUES ($1, $3, 'USER', 1.25), ($2, $3, 'USER', 7), (NULL, $3, 'SYSTEM', 20)
+            )sql";
+            const auto rows = tx.exec(insertAsset);
             const auto assetId = rows.one_row_ref()[0].as<std::string>();
-            tx.exec(
-                "INSERT INTO accounts(user_id,asset_id,account_type,balance) VALUES "
-                "($1,$3,'USER',1.25),($2,$3,'USER',7),(NULL,$3,'SYSTEM',20)",
-                pqxx::params{traderId, adminId, assetId}
-            );
+            tx.exec(insertAccounts, pqxx::params{traderId, adminId, assetId});
             tx.commit();
         }
         auto get = [&](const std::string& access, const std::string& owner) {
@@ -509,9 +515,8 @@ namespace {
 
         const auto asset = [&] {
             pqxx::read_transaction tx(schema.admin);
-            return tx.exec("SELECT id FROM assets WHERE symbol = 'USD'")
-                .one_row_ref()[0]
-                .as<std::string>();
+            constexpr auto selectAsset = "SELECT id FROM assets WHERE symbol = 'USD'";
+            return tx.exec(selectAsset).one_row_ref()[0].as<std::string>();
         }();
         const auto body =
             "{\"asset_id\":\"" + asset + "\",\"direction\":\"DEPOSIT\",\"amount\":\"5.00\"}";
@@ -777,6 +782,263 @@ namespace {
         for (const auto& value : totals.one_row_ref()) {
             CHECK(value.as<bool>());
         }
+    }
+
+    struct OrderOpenFilterSeed {
+            std::string openId;
+            std::string partialId;
+            std::string otherOpenId;
+    };
+
+    Json::Value readOrderOpenFilterPage(
+        const drogon::HttpClientPtr& client,
+        const std::string& query,
+        const IssuedTokens& tokens
+    ) {
+        using namespace drogon;
+        constexpr auto path = "/api/v1/orders";
+        const auto response = send(client, Get, path + query, {.access = tokens.access});
+        REQUIRE(response->statusCode() == k200OK);
+        return jsonBody(response);
+    }
+
+    bool hasOrderId(const Json::Value& items, const std::string& id) {
+        for (const auto& item : items) {
+            if (item["id"].asString() == id) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    OrderOpenFilterSeed seedOrderOpenFilter(
+        test::IdentitySchema& schema,
+        const std::string& traderId,
+        const std::string& otherId
+    ) {
+        constexpr auto createMarket = R"sql(
+            INSERT INTO assets (id, symbol, name, decimals) VALUES
+                (902, 'OHB', 'History Base', 8),
+                (903, 'OHQ', 'History Quote', 6);
+            INSERT INTO markets VALUES (902, 902, 903, 0.01, 0.001, 0.005, 'ACTIVE')
+        )sql";
+        constexpr auto insertOpenOrder = R"sql(
+            INSERT INTO orders (
+                user_id, market_id, side, order_type, status, quantity,
+                filled_quantity, price, matching_pending, created_at
+            )
+            VALUES (
+                $1, 902, 'SELL', 'LIMIT', 'OPEN', 0.01, 0, 10, false,
+                '2000-01-01 00:00:00+00'
+            )
+            RETURNING id
+        )sql";
+        constexpr auto insertPartialOrder = R"sql(
+            INSERT INTO orders (
+                user_id, market_id, side, order_type, status, quantity,
+                filled_quantity, price, matching_pending, created_at
+            )
+            VALUES (
+                $1, 902, 'SELL', 'LIMIT', 'PARTIALLY_FILLED', 0.01, 0.004, 9, false,
+                '2000-01-02 00:00:00+00'
+            )
+            RETURNING id
+        )sql";
+        constexpr auto insertOtherOpenOrder = R"sql(
+            INSERT INTO orders (
+                user_id, market_id, side, order_type, status, quantity,
+                filled_quantity, price, matching_pending, created_at
+            )
+            VALUES (
+                $1, 902, 'SELL', 'LIMIT', 'OPEN', 0.01, 0, 10, false,
+                '2099-12-31 23:00:00+00'
+            )
+            RETURNING id
+        )sql";
+        constexpr auto insertClosedOrders = R"sql(
+            INSERT INTO orders (
+                user_id, market_id, side, order_type, status, quantity,
+                filled_quantity, price, matching_pending, created_at
+            )
+            SELECT
+                $1::bigint, 902, 'SELL', 'LIMIT',
+                CASE g % 3
+                    WHEN 0 THEN 'FILLED'
+                    WHEN 1 THEN 'CANCELED'
+                    ELSE 'REJECTED'
+                END,
+                0.01,
+                CASE WHEN g % 3 = 0 THEN 0.01 ELSE 0 END,
+                10, false,
+                TIMESTAMPTZ '2099-01-01 00:00:00+00' + g * INTERVAL '1 second'
+            FROM generate_series(1, 51) AS g
+        )sql";
+
+        OrderOpenFilterSeed seed;
+        pqxx::work tx(schema.admin);
+        tx.exec(createMarket);
+        seed.openId =
+            tx.exec(insertOpenOrder, pqxx::params{traderId}).one_row()[0].as<std::string>();
+        seed.partialId =
+            tx.exec(insertPartialOrder, pqxx::params{traderId}).one_row()[0].as<std::string>();
+        seed.otherOpenId =
+            tx.exec(insertOtherOpenOrder, pqxx::params{otherId}).one_row()[0].as<std::string>();
+        tx.exec(insertClosedOrders, pqxx::params{traderId});
+        tx.commit();
+        return seed;
+    }
+
+    void verifyOpenFilterDefaultView(
+        const drogon::HttpClientPtr& client,
+        const IssuedTokens& trader,
+        const OrderOpenFilterSeed& seed
+    ) {
+        const auto legacy = readOrderOpenFilterPage(client, "", trader);
+        REQUIRE(legacy["items"].size() == 50);
+        CHECK(legacy["next_before"].isString());
+        for (const auto& item : legacy["items"]) {
+            CHECK(item["status"].asString() != "OPEN");
+        }
+        // Регрессия: старый открытый ордер не виден за полной страницей закрытых.
+        CHECK_FALSE(hasOrderId(legacy["items"], seed.openId));
+        CHECK_FALSE(hasOrderId(legacy["items"], seed.partialId));
+
+        const auto explicitFalse = readOrderOpenFilterPage(client, "?open_only=false", trader);
+        CHECK(explicitFalse == legacy);
+    }
+
+    void verifyOpenFilterActiveView(
+        const drogon::HttpClientPtr& client,
+        const IssuedTokens& trader,
+        const IssuedTokens& other,
+        const OrderOpenFilterSeed& seed
+    ) {
+        const auto active = readOrderOpenFilterPage(client, "?open_only=true", trader);
+        REQUIRE(active["items"].size() == 2);
+        CHECK(active["items"][0]["id"].asString() == seed.partialId);
+        CHECK(active["items"][0]["status"].asString() == "PARTIALLY_FILLED");
+        CHECK(active["items"][1]["id"].asString() == seed.openId);
+        CHECK(active["items"][1]["status"].asString() == "OPEN");
+        CHECK(active["next_before"].isNull());
+        for (const auto* field :
+             {"id",
+              "market_id",
+              "side",
+              "order_type",
+              "status",
+              "quantity",
+              "filled_quantity",
+              "remaining_quantity",
+              "price",
+              "created_at",
+              "updated_at",
+              "matching_pending"}) {
+            CHECK(active["items"][1].isMember(field));
+        }
+
+        const auto otherActive = readOrderOpenFilterPage(client, "?open_only=true", other);
+        REQUIRE(otherActive["items"].size() == 1);
+        CHECK(otherActive["items"][0]["id"].asString() == seed.otherOpenId);
+    }
+
+    void verifyOpenFilterInvalidQuery(
+        const drogon::HttpClientPtr& client,
+        const IssuedTokens& trader
+    ) {
+        using namespace drogon;
+        constexpr auto path = "/api/v1/orders";
+        const auto invalidQuery =
+            send(client, Get, std::string(path) + "?open_only=yes", {.access = trader.access});
+        REQUIRE(invalidQuery->statusCode() == k400BadRequest);
+        CHECK(jsonBody(invalidQuery)["code"].asString() == "INVALID_QUERY");
+    }
+
+    void verifyOpenFilterPagination(
+        const drogon::HttpClientPtr& client,
+        test::IdentitySchema& schema,
+        const IssuedTokens& other,
+        const std::string& otherId
+    ) {
+        constexpr auto addPagedOrders = R"sql(
+            INSERT INTO orders (
+                user_id, market_id, side, order_type, status, quantity,
+                filled_quantity, price, matching_pending, created_at
+            )
+            SELECT
+                $1::bigint, 902, 'SELL', 'LIMIT',
+                CASE
+                    WHEN g % 4 = 0 THEN
+                        CASE g % 3
+                            WHEN 0 THEN 'FILLED'
+                            WHEN 1 THEN 'CANCELED'
+                            ELSE 'REJECTED'
+                        END
+                    WHEN g % 5 = 0 THEN 'PARTIALLY_FILLED'
+                    ELSE 'OPEN'
+                END,
+                0.01,
+                CASE
+                    WHEN g % 4 = 0 AND g % 3 = 0 THEN 0.01
+                    WHEN g % 4 <> 0 AND g % 5 = 0 THEN 0.004
+                    ELSE 0
+                END,
+                10, false,
+                TIMESTAMPTZ '2030-01-01 00:00:00+00' + g * INTERVAL '1 minute'
+            FROM generate_series(1, 75) AS g
+        )sql";
+        {
+            pqxx::work tx(schema.admin);
+            tx.exec(addPagedOrders, pqxx::params{otherId});
+            tx.commit();
+        }
+
+        constexpr auto selectExpected = R"sql(
+            SELECT id
+            FROM orders
+            WHERE user_id = $1::bigint AND status IN ('OPEN', 'PARTIALLY_FILLED')
+            ORDER BY created_at DESC, id DESC
+        )sql";
+        pqxx::nontransaction expectedTx(schema.admin);
+        const auto expectedRows = expectedTx.exec(selectExpected, pqxx::params{otherId});
+        std::vector<std::string> expected;
+        expected.reserve(expectedRows.size());
+        for (const auto row : expectedRows) {
+            expected.push_back(row[0].as<std::string>());
+        }
+        REQUIRE(expected.size() > 50);
+
+        const auto firstPage = readOrderOpenFilterPage(client, "?open_only=true", other);
+        REQUIRE(firstPage["items"].size() == 50);
+        REQUIRE(firstPage["next_before"].isString());
+        std::vector<std::string> collected;
+        collected.reserve(expected.size());
+        for (const auto& item : firstPage["items"]) {
+            collected.push_back(item["id"].as<std::string>());
+        }
+        const auto cursor = firstPage["next_before"].asString();
+        const auto secondPage =
+            readOrderOpenFilterPage(client, "?open_only=true&before=" + cursor, other);
+        REQUIRE(firstPage["items"].size() + secondPage["items"].size() == expected.size());
+        CHECK(secondPage["next_before"].isNull());
+        for (const auto& item : secondPage["items"]) {
+            collected.push_back(item["id"].as<std::string>());
+        }
+        CHECK(collected == expected);
+    }
+
+    void verifyOrderOpenFilter(
+        const drogon::HttpClientPtr& client,
+        test::IdentitySchema& schema,
+        const IssuedTokens& trader,
+        const IssuedTokens& other,
+        const std::string& traderId,
+        const std::string& otherId
+    ) {
+        const auto seed = seedOrderOpenFilter(schema, traderId, otherId);
+        verifyOpenFilterDefaultView(client, trader, seed);
+        verifyOpenFilterActiveView(client, trader, other, seed);
+        verifyOpenFilterInvalidQuery(client, trader);
+        verifyOpenFilterPagination(client, schema, other, otherId);
     }
 
     void verifyMarketData(
@@ -1402,11 +1664,10 @@ namespace {
         const auto adminId = registerUser(adminRegistration);
         {
             pqxx::work tx(schema.admin);
-            tx.exec(
+            constexpr auto insertAdminRole =
                 "INSERT INTO user_roles (user_id, role_id) "
-                "SELECT $1::bigint, id FROM roles WHERE name = 'ADMIN'",
-                pqxx::params{adminId}
-            );
+                "SELECT $1::bigint, id FROM roles WHERE name = 'ADMIN'";
+            tx.exec(insertAdminRole, pqxx::params{adminId});
             tx.commit();
         }
 
@@ -1457,10 +1718,15 @@ namespace {
         expectDenied(R"({"email":"trader@example.com","password":"wrong password"})");
         {
             pqxx::nontransaction db(schema.admin);
-            db.exec("UPDATE users SET status = 'BLOCKED' WHERE email = 'trader@example.com'");
+            constexpr auto blockTrader =
+                "UPDATE users SET status = 'BLOCKED' WHERE email = 'trader@example.com'";
+            constexpr auto selectSessions = "SELECT id FROM user_sessions";
+            constexpr auto activateTrader =
+                "UPDATE users SET status = 'ACTIVE' WHERE email = 'trader@example.com'";
+            db.exec(blockTrader);
             expectDenied(traderLogin);
-            CHECK(db.exec("SELECT id FROM user_sessions").empty());
-            db.exec("UPDATE users SET status = 'ACTIVE' WHERE email = 'trader@example.com'");
+            CHECK(db.exec(selectSessions).empty());
+            db.exec(activateTrader);
         }
         const auto trader =
             issuedTokens(send(client, drogon::Post, loginPath, {.csrf = "1", .body = traderLogin}));
@@ -1473,6 +1739,7 @@ namespace {
         verifyTransfers(client, schema, trader, admin);
         verifyAnalytics(client, schema, trader, admin);
         verifyOrders(client, schema, trader, admin, traderId, adminId);
+        verifyOrderOpenFilter(client, schema, trader, admin, traderId, adminId);
         verifyMarketData(client, schema, trader, traderId);
         verifyCandles(client, schema, trader);
         verifyCancellation(client, schema, trader, admin);
@@ -1515,15 +1782,13 @@ namespace {
         CHECK(longAgentLogin->statusCode() == drogon::k200OK);
         {
             pqxx::nontransaction db(schema.admin);
-            const auto oversized =
-                db.exec("SELECT count(*) FROM user_sessions WHERE length(user_agent) > 256")
-                    .one_row()[0]
-                    .as<std::size_t>();
+            constexpr auto countOversized =
+                "SELECT count(*) FROM user_sessions WHERE length(user_agent) > 256";
+            constexpr auto countTruncated =
+                "SELECT count(*) FROM user_sessions WHERE length(user_agent) = 256";
+            const auto oversized = db.exec(countOversized).one_row()[0].as<std::size_t>();
             CHECK(oversized == 0);
-            const auto truncated =
-                db.exec("SELECT count(*) FROM user_sessions WHERE length(user_agent) = 256")
-                    .one_row()[0]
-                    .as<std::size_t>();
+            const auto truncated = db.exec(countTruncated).one_row()[0].as<std::size_t>();
             CHECK(truncated == 1);
         }
         CHECK(send(client, drogon::Get, mePath)->statusCode() == drogon::k401Unauthorized);
@@ -1563,11 +1828,10 @@ namespace {
         );
         {
             pqxx::nontransaction db(schema.admin);
-            db.exec(
+            constexpr auto extendSession =
                 "UPDATE user_sessions SET expires_at = now() + INTERVAL '1 hour' "
-                "WHERE access_token_hash = $1",
-                pqxx::params{identity::Token::hash(trader.access)}
-            );
+                "WHERE access_token_hash = $1";
+            db.exec(extendSession, pqxx::params{identity::Token::hash(trader.access)});
         }
         const auto rotated = issuedTokens(
             send(client, drogon::Post, refreshPath, {.csrf = "1", .refresh = trader.refresh}),

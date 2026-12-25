@@ -24,4 +24,14 @@ export function checkContract(api: ReturnType<typeof createApiClient>) {
 
     // @ts-expect-error Курсор называется before.
     api.request('GET', '/orders', { query: { after: '10' } })
+
+    const path = { id: '42' }
+    api.request('GET', '/markets/{id}/order-book', { path, query: { depth: 10 } })
+    api.request('GET', '/markets/{id}/trades', { path, query: { limit: 20 } })
+
+    // @ts-expect-error Глубина должна быть числом.
+    api.request('GET', '/markets/{id}/order-book', { path, query: { depth: '10' } })
+
+    // @ts-expect-error Для свечей обязательны интервал и диапазон времени.
+    api.request('GET', '/markets/{id}/candles', { path })
 }

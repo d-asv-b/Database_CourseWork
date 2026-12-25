@@ -1,5 +1,5 @@
 import type { ComponentProps } from 'react'
-import { Link } from 'react-router'
+import { Link, useLocation } from 'react-router'
 import { Button } from '@/shared/ui/button'
 
 interface FormProps extends ComponentProps<'form'> {
@@ -9,6 +9,7 @@ interface FormProps extends ComponentProps<'form'> {
 }
 
 export function AuthForm({ mode, pending, error, children, ...props }: FormProps) {
+    const { state } = useLocation()
     const register = mode === 'register'
     const title = register ? 'Регистрация' : 'Вход'
     const submit = register ? 'Создать аккаунт' : 'Войти'
@@ -39,6 +40,7 @@ export function AuthForm({ mode, pending, error, children, ...props }: FormProps
                 ) : (
                     <Link
                         className="text-primary hover:underline"
+                        state={{ tradeSearch: state?.tradeSearch }}
                         to={register ? '/login' : '/register'}
                     >
                         {switchLabel}

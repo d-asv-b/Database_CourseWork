@@ -1,4 +1,4 @@
-import { Navigate, Outlet } from 'react-router'
+import { Navigate, Outlet, useLocation } from 'react-router'
 import { useAuth } from '@/features/auth/session/useAuth'
 
 export function RequireAuth() {
@@ -10,7 +10,10 @@ export function RequireAuth() {
 export function RequireGuest() {
     const { user } = useAuth()
 
-    return user ? <Navigate to="/trade" replace /> : <Outlet />
+    const { state } = useLocation()
+    const search = typeof state?.tradeSearch === 'string' ? state.tradeSearch : ''
+
+    return user ? <Navigate to={{ pathname: '/trade', search }} replace /> : <Outlet />
 }
 
 export function RequirePermission({ check }: { check: (permissions: number) => boolean }) {

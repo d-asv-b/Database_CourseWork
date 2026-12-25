@@ -88,7 +88,8 @@ namespace exchange::database {
                 Transaction& tx,
                 types::UserId userId,
                 std::int32_t limit,
-                std::optional<OrderHistoryCursor> before = std::nullopt
+                std::optional<OrderHistoryCursor> before = std::nullopt,
+                bool openOnly = false
             ) const;
 
             // Сначала блокирует рынок, затем два ордера по возрастанию ID.
