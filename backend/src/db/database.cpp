@@ -197,14 +197,26 @@ namespace exchange::database {
             }
 
             Transaction tx(*lease);
-            if (_writer && !_writer->fence(tx)) {
-                return Status::Unavailable;
+            if (_writer) {
+                const auto started = metrics::Clock::now();
+                const bool held = _writer->fence(tx);
+                const auto outcome = held ? metrics::Outcome::Success : metrics::Outcome::Error;
+                metrics::observe(
+                    metrics::Stage::WriterFence,
+                    metrics::Clock::now() - started,
+                    outcome
+                );
+                if (!held) {
+                    return Status::Unavailable;
+                }
             }
             job.work(tx);
             if (_writer && !_writer->active()) {
                 return Status::Unavailable;
             }
+            const auto committing = metrics::Clock::now();
             tx._work.commit();
+            metrics::observe(metrics::Stage::TransactionCommit, metrics::Clock::now() - committing);
 
             return Status::OK;
         }
