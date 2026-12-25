@@ -56,10 +56,13 @@ export function useMarkets() {
     })
 }
 
+const liveMarketInterval = 2000
+
 export function useOrderBook(id: string, depth = 10) {
     const { request } = useAuth()
 
     return useQuery({
+        refetchInterval: liveMarketInterval,
         queryKey: marketKeys.orderBook(id, depth),
         queryFn: request
             ? ({ signal }) =>
@@ -76,6 +79,7 @@ export function useRecentTrades(id: string, limit = 20) {
     const { request } = useAuth()
 
     return useQuery({
+        refetchInterval: liveMarketInterval,
         queryKey: marketKeys.recentTrades(id, limit),
         queryFn: request
             ? ({ signal }) =>

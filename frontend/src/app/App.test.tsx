@@ -71,6 +71,15 @@ const assets = [
 const markets = [market, { ...market, id: '20', base_asset_id: '3', status: 'INACTIVE' }]
 
 async function catalogResponse(url: RequestInfo | URL) {
+    const path = String(url)
+    if (path.includes('/order-book?')) {
+        return Response.json({ bids: [], asks: [], spread: null, last_price: null })
+    }
+
+    if (path.includes('/trades?')) {
+        return Response.json({ items: [], next_before: null })
+    }
+
     const items = String(url).endsWith('/assets') ? assets : markets
 
     return Response.json({ items, next_after: null })
@@ -82,6 +91,52 @@ function setupMarkets(path: string) {
 
     return user
 }
+
+it('places best prices next to the spread and clears market data on pair change', async () => {
+    const { fetch, user } = setup('/trade?market=10', 0)
+    fetch.mockImplementation(async (url) => {
+        const path = String(url)
+        if (path.includes('/10/order-book?')) {
+            return Response.json({
+                asks: [
+                    { price: '101', quantity: '2' },
+                    { price: '102', quantity: '4' },
+                ],
+                bids: [{ price: '99', quantity: '1' }],
+                last_price: '100.50',
+                spread: '2.00',
+            })
+        }
+
+        if (path.includes('/10/trades?')) {
+            return Response.json({
+                items: [
+                    {
+                        id: '1',
+                        price: '100.50',
+                        quantity: '0.12345678901234567891',
+                        executed_at: '2026-01-01T12:34:56Z',
+                    },
+                ],
+            })
+        }
+
+        return catalogResponse(url)
+    })
+
+    await screen.findByText('100.5 USD')
+    expect(screen.getByRole('region', { name: 'Стакан заявок' }).textContent).toMatch(
+        /102.*101.*Спред.*2.*99/,
+    )
+    await screen.findByText('12:34:56')
+    expect(screen.getByText('0.12345678901234567891')).toBeDefined()
+
+    await user.selectOptions(screen.getByRole('combobox'), 'ETH/USD')
+    await screen.findByText('Стакан пуст')
+    await screen.findByText('Сделок пока нет')
+    expect(screen.queryByText('100.5 USD')).toBeNull()
+    expect(screen.queryByText('12:34:56')).toBeNull()
+})
 
 it('restores a pair from the URL and preserves other parameters on change', async () => {
     const user = setupMarkets('/trade?market=20&view=all')
@@ -105,7 +160,9 @@ it('loads later asset and market pages before resolving the URL', async () => {
     ])
 
     fetch.mockImplementation(async (url) =>
-        Response.json(pages.get(String(url).split('/').pop() ?? '')),
+        String(url).includes('/markets/')
+            ? catalogResponse(url)
+            : Response.json(pages.get(String(url).split('/').pop() ?? '')),
     )
 
     await screen.findByDisplayValue('ETH/USD')

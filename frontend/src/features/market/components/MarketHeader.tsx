@@ -3,19 +3,20 @@ import { Badge } from '@/shared/ui/badge'
 import { cn } from '@/shared/utils'
 import { formatDecimal } from '@/shared/utils/decimal'
 
-interface MarketPair {
+export interface MarketPair {
     market: components['schemas']['Market']
     base: string
     quote: string
 }
 
-interface MarketSelectorProps {
+interface MarketHeaderProps {
+    lastPrice: string | null | undefined
     pairs: MarketPair[]
     selected: MarketPair
     selectMarket: (id: string) => void
 }
 
-export function MarketSelector({ pairs, selected, selectMarket }: MarketSelectorProps) {
+export function MarketHeader({ pairs, selected, selectMarket, lastPrice }: MarketHeaderProps) {
     const { market, base, quote } = selected
     const active = market.status === 'ACTIVE'
     const rules = [
@@ -49,7 +50,18 @@ export function MarketSelector({ pairs, selected, selectMarket }: MarketSelector
             <Badge variant="secondary" className={active ? 'text-buy' : 'text-warning'}>
                 {active ? 'Торги открыты' : 'Торги остановлены'}
             </Badge>
-            <dl className="flex min-w-0 flex-wrap gap-x-8 gap-y-3 xl:ml-auto">
+            <div className="min-w-0">
+                <div className="text-xs text-muted-foreground">Последняя цена</div>
+                <div className="font-mono text-lg font-semibold wrap-anywhere">
+                    {lastPrice == null ? '—' : `${formatDecimal(lastPrice)} ${quote}`}
+                </div>
+            </div>
+            <dl
+                className={cn(
+                    'grid w-full min-w-0 gap-x-4 gap-y-3 sm:grid-cols-3',
+                    'xl:ml-auto xl:w-[27rem]',
+                )}
+            >
                 {rules.map(([label, value, symbol]) => (
                     <div key={label} className="min-w-0">
                         <dt className="text-xs text-muted-foreground">{label}</dt>
