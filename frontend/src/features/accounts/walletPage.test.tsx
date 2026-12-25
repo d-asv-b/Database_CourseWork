@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
-import { QueryClient, QueryClientProvider, focusManager } from '@tanstack/react-query'
+import { QueryClientProvider, focusManager } from '@tanstack/react-query'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { marketKeys } from '@/features/market/hooks/queries'
 import { WalletPage } from '@/pages/WalletPage'
 import { ApiError } from '@/shared/api/error'
+import type { TransferBody } from '@/features/transfers/types'
 import type { Account } from './types'
+import { catalog, makeAccount, makeClient, requestByEndpoint, stubMedia } from './testHelpers'
 
 const mocks = vi.hoisted(() => ({ request: vi.fn() }))
 
@@ -14,41 +15,53 @@ vi.mock('@/features/auth/session/useAuth', () => ({
     useAuth: () => ({ request: mocks.request }),
 }))
 
-function makeAccount(overrides: Partial<Account> = {}): Account {
+type TransferStatus = 'idle' | 'pending' | 'success' | 'error' | 'unknown'
+
+const transferMock = vi.hoisted(() => ({
+    calls: 0,
+    submitted: [] as TransferBody[],
+    submitCalls: 0,
+    retryCalls: 0,
+    clearCalls: 0,
+    state: { status: 'idle' as TransferStatus, message: '' },
+    set: null as null | ((status: TransferStatus, message?: string) => void),
+    submitImpl: null as null | ((body: TransferBody) => Promise<void>),
+    retryImpl: null as null | (() => Promise<void>),
+}))
+
+vi.mock('@/features/transfers/hooks/useTransfer', async () => {
+    const { useCallback, useRef, useState } = await import('react')
     return {
-        id: '1',
-        asset_id: '1',
-        symbol: 'BTC',
-        balance: '1',
-        reserved: '0',
-        available: '0.5',
-        ...overrides,
+        useTransfer: () => {
+            const counted = useRef(false)
+            if (!counted.current) {
+                counted.current = true
+                transferMock.calls += 1
+            }
+            const [state, setState] = useState(transferMock.state)
+            transferMock.set = (status, message = '') => {
+                transferMock.state = { status, message }
+                setState({ status, message })
+            }
+            const submit = useCallback(async (body: TransferBody) => {
+                transferMock.submitCalls += 1
+                transferMock.submitted.push(body)
+                transferMock.set?.('pending', '')
+                await transferMock.submitImpl?.(body)
+            }, [])
+            const retry = useCallback(async () => {
+                transferMock.retryCalls += 1
+                transferMock.set?.('pending', '')
+                await transferMock.retryImpl?.()
+            }, [])
+            const clear = useCallback(() => {
+                transferMock.clearCalls += 1
+                transferMock.set?.('idle', '')
+            }, [])
+            return { ...state, submit, retry, clear }
+        },
     }
-}
-
-const assets = [
-    { id: '1', symbol: 'BTC', name: 'Bitcoin', decimals: 8 },
-    { id: '2', symbol: 'USDT', name: 'Tether', decimals: 6 },
-    { id: '3', symbol: 'ETH', name: 'Ethereum', decimals: 18 },
-]
-
-function catalog() {
-    return { items: assets, next_after: null }
-}
-
-function stubMedia(desktop = true) {
-    vi.stubGlobal('matchMedia', (query: string) => ({
-        matches: desktop && query === '(min-width: 48rem)',
-        addEventListener: vi.fn(),
-        removeEventListener: vi.fn(),
-    }))
-}
-
-function makeClient() {
-    return new QueryClient({
-        defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-    })
-}
+})
 
 function renderWallet(client = makeClient()) {
     return {
@@ -61,18 +74,6 @@ function renderWallet(client = makeClient()) {
     }
 }
 
-function requestByEndpoint(
-    handlers: Record<string, (options?: { query?: { after?: string } }) => unknown>,
-) {
-    mocks.request.mockImplementation(async (method, endpoint, options) => {
-        const handler = handlers[endpoint]
-        if (!handler) {
-            throw new Error(`unexpected ${method} ${endpoint}`)
-        }
-        return handler(options)
-    })
-}
-
 const originalScrollIntoView = Object.getOwnPropertyDescriptor(
     HTMLElement.prototype,
     'scrollIntoView',
@@ -83,6 +84,15 @@ beforeEach(() => {
     stubMedia(true)
     focusManager.setFocused(true)
     HTMLElement.prototype.scrollIntoView = vi.fn()
+    transferMock.calls = 0
+    transferMock.submitted = []
+    transferMock.submitCalls = 0
+    transferMock.retryCalls = 0
+    transferMock.clearCalls = 0
+    transferMock.state = { status: 'idle', message: '' }
+    transferMock.set = null
+    transferMock.submitImpl = null
+    transferMock.retryImpl = null
 })
 
 afterEach(() => {
@@ -142,55 +152,6 @@ describe('WalletPage', () => {
         expect(await screen.findByText('Не удалось загрузить балансы')).toBeDefined()
         expect(withdraw.hasAttribute('disabled')).toBe(true)
         expect(withdraw.getAttribute('title')).toBeNull()
-    })
-
-    it('renders exact large fractional and fully reserved balances for multiple assets', async () => {
-        const large = '12345678901234567890.12345678901234567891'
-        mocks.request.mockResolvedValueOnce([
-            makeAccount({ balance: large, available: large }),
-            makeAccount({
-                id: '2',
-                asset_id: '2',
-                symbol: 'USDT',
-                balance: '1000.50',
-                reserved: '1000.50',
-                available: '0',
-            }),
-            makeAccount({
-                id: '3',
-                asset_id: '3',
-                symbol: 'ETH',
-                balance: '0.00000000000000000001',
-                reserved: '0.000000000000000000005',
-                available: '0.000000000000000000005',
-            }),
-        ])
-        renderWallet()
-
-        const btc = (await screen.findByText('BTC')).closest('tr') as HTMLTableRowElement
-        expect(within(btc).getAllByText(large)).toHaveLength(2)
-        expect(within(btc).getByRole('button', { name: 'Пополнить BTC' })).toBeDefined()
-        expect(within(btc).getByRole('button', { name: 'Вывести BTC' })).toBeDefined()
-
-        const largeCells = within(btc).getAllByText(large)
-        for (const cell of largeCells) {
-            expect(cell.classList.contains('whitespace-nowrap')).toBe(true)
-            expect(cell.classList.contains('wrap-anywhere')).toBe(false)
-        }
-        const actions = within(btc).getByRole('button', { name: 'Пополнить BTC' })
-            .parentElement as HTMLElement
-        expect(actions.classList.contains('flex-nowrap')).toBe(true)
-
-        const usdt = screen.getByText('USDT').closest('tr') as HTMLTableRowElement
-        expect(within(usdt).getAllByText('1000.5')).toHaveLength(2)
-        expect(within(usdt).getByText('0')).toBeDefined()
-
-        const eth = screen.getByText('ETH').closest('tr') as HTMLTableRowElement
-        expect(within(eth).getByText('0.00000000000000000001')).toBeDefined()
-        expect(within(eth).getAllByText('0.000000000000000000005')).toHaveLength(2)
-
-        expect(screen.getByRole('columnheader', { name: 'В резерве' })).toBeDefined()
-        expect(screen.getByRole('columnheader', { name: 'Доступно' })).toBeDefined()
     })
 
     it('shows a retryable load error and blocks retry while loading', async () => {
@@ -276,8 +237,8 @@ describe('WalletPage', () => {
         expect(screen.getByRole('alert').textContent).toContain('Не удалось обновить балансы')
     })
 
-    it('opens the deposit panel and lets a new user select an asset without an account', async () => {
-        requestByEndpoint({
+    it('opens the deposit panel from an empty wallet and lets a new user select an asset', async () => {
+        requestByEndpoint(mocks.request, {
             '/accounts': () => [],
             '/assets': () => catalog(),
         })
@@ -289,7 +250,7 @@ describe('WalletPage', () => {
 
         const panel = screen.getByRole('region', { name: 'Пополнение' })
         expect(document.activeElement).toBe(panel)
-        expect(within(panel).getByText(/появится позже/)).toBeDefined()
+        expect(within(panel).getByLabelText('Сумма')).toBeDefined()
         expect(within(panel).queryByRole('spinbutton')).toBeNull()
         const select = await within(panel).findByRole('combobox', { name: 'Актив' })
         expect(select.className).toContain('text-base')
@@ -301,280 +262,61 @@ describe('WalletPage', () => {
         expect(mocks.request).toHaveBeenCalledWith('GET', '/assets', expect.anything())
     })
 
-    it('loads all asset pages before showing deposit options', async () => {
-        let assetCalls = 0
-        mocks.request.mockImplementation(async (method, endpoint, options) => {
-            if (endpoint === '/accounts') {
-                return []
-            }
-            if (endpoint === '/assets') {
-                assetCalls += 1
-                const after = (options as { query?: { after?: string } } | undefined)?.query?.after
-                if (!after) {
-                    return { items: assets.slice(0, 1), next_after: '1' }
-                }
-                expect(after).toBe('1')
-                return { items: assets.slice(1), next_after: null }
-            }
-            throw new Error(`unexpected ${method} ${endpoint}`)
-        })
-        const user = userEvent.setup()
-        renderWallet()
-
-        await screen.findByText('В кошельке пока нет активов')
-        await user.click(screen.getByRole('button', { name: 'Пополнить кошелёк' }))
-
-        const panel = screen.getByRole('region', { name: 'Пополнение' })
-        const select = await within(panel).findByRole('combobox', { name: 'Актив' })
-        expect(within(select).getByRole('option', { name: 'ETH — Ethereum' })).toBeDefined()
-        expect(assetCalls).toBe(2)
-    })
-
-    it('handles asset loading and errors on retry and resets a missing selected asset', async () => {
-        let failAssets!: (error: unknown) => void
-        const firstAssets = new Promise((_, reject) => {
-            failAssets = reject
-        })
-        let finishRetry!: (value: unknown) => void
-        const retryAssets = new Promise((resolve) => {
-            finishRetry = resolve
-        })
-        let assetCalls = 0
-        mocks.request.mockImplementation(async (method, endpoint) => {
-            if (endpoint === '/accounts') {
-                return [makeAccount()]
-            }
-            if (endpoint === '/assets') {
-                assetCalls += 1
-                if (assetCalls === 1) {
-                    return firstAssets
-                }
-                if (assetCalls === 2) {
-                    return retryAssets
-                }
-                return { items: assets.slice(1), next_after: null }
-            }
-            throw new Error(`unexpected ${method} ${endpoint}`)
+    it('moves focus to the panel on open and returns it to the trigger on close', async () => {
+        requestByEndpoint(mocks.request, {
+            '/accounts': () => [makeAccount()],
+            '/assets': () => catalog(),
         })
         const user = userEvent.setup()
         renderWallet()
 
         await screen.findByText('BTC')
-        await user.click(screen.getByRole('button', { name: 'Пополнить BTC' }))
+        const trigger = screen.getByRole('button', { name: 'Пополнить BTC' })
+        await user.click(trigger)
 
         const panel = screen.getByRole('region', { name: 'Пополнение' })
-        expect(within(panel).getByText('Загрузка активов…')).toBeDefined()
+        expect(document.activeElement).toBe(panel)
+        expect(HTMLElement.prototype.scrollIntoView).toHaveBeenCalled()
 
-        await act(async () => {
-            failAssets(new ApiError(503, 'DB_UNAVAILABLE', 'unavailable'))
-        })
-
-        expect(await within(panel).findByText('Не удалось загрузить активы')).toBeDefined()
-        const retry = within(panel).getByRole('button', { name: 'Повторить' })
-        await user.click(retry)
-        await waitFor(() => {
-            expect(retry.hasAttribute('disabled')).toBe(true)
-        })
-        expect(retry.textContent).toBe('Загрузка…')
-
-        await act(async () => {
-            finishRetry({ items: assets.slice(1), next_after: null })
-        })
-        const select = (await within(panel).findByRole('combobox', {
-            name: 'Актив',
-        })) as HTMLSelectElement
-        expect(select.value).toBe('')
-        expect(within(select).queryByRole('option', { name: /BTC/ })).toBeNull()
+        await user.click(within(panel).getByRole('button', { name: 'Закрыть' }))
+        expect(screen.queryByRole('region', { name: 'Пополнение' })).toBeNull()
+        expect(document.activeElement).toBe(trigger)
     })
 
-    it('warns when the asset list refresh fails and keeps the current selection', async () => {
-        let assetCalls = 0
-        mocks.request.mockImplementation(async (method, endpoint) => {
-            if (endpoint === '/accounts') {
-                return [makeAccount()]
-            }
-            if (endpoint === '/assets') {
-                assetCalls += 1
-                if (assetCalls === 1) {
-                    return catalog()
-                }
-                throw new ApiError(503, 'DB_UNAVAILABLE', 'unavailable')
-            }
-            throw new Error(`unexpected ${method} ${endpoint}`)
+    it('marks only the matching trigger as expanded and links it to the panel', async () => {
+        requestByEndpoint(mocks.request, {
+            '/accounts': () => [makeAccount()],
+            '/assets': () => catalog(),
         })
         const user = userEvent.setup()
         renderWallet()
 
         await screen.findByText('BTC')
-        await user.click(screen.getByRole('button', { name: 'Пополнить BTC' }))
-        const panel = screen.getByRole('region', { name: 'Пополнение' })
-        const select = (await within(panel).findByRole('combobox', {
-            name: 'Актив',
-        })) as HTMLSelectElement
-        expect(select.value).toBe('1')
+        const triggers = ['Пополнить', 'Вывести', 'Пополнить BTC', 'Вывести BTC'].map((name) =>
+            screen.getByRole('button', { name }),
+        )
+        const expectExpanded = (open: HTMLElement | null, panelId: string | null) => {
+            for (const trigger of triggers) {
+                expect(trigger.getAttribute('aria-expanded')).toBe(String(trigger === open))
+                expect(trigger.getAttribute('aria-controls')).toBe(
+                    trigger === open ? panelId : null,
+                )
+            }
+        }
+        expectExpanded(null, null)
 
-        await act(async () => {
-            focusManager.setFocused(false)
-            focusManager.setFocused(true)
-        })
-
-        expect(
-            await within(panel).findByText(
-                'Не удалось обновить список активов. Показаны последние известные данные.',
-            ),
-        ).toBeDefined()
-        expect(select.value).toBe('1')
-        expect(assetCalls).toBe(2)
+        for (const trigger of triggers) {
+            await user.click(trigger)
+            const panel = screen.getByRole('region', { name: /Пополнение|Вывод/ })
+            expect(panel.id).not.toBe('')
+            expectExpanded(trigger, panel.id)
+            await user.click(screen.getByRole('button', { name: 'Закрыть' }))
+        }
+        expectExpanded(null, null)
     })
 
-    it('keeps the selected deposit asset while a cached catalog is being refreshed', async () => {
-        let finishAssets!: (value: unknown) => void
-        const pendingAssets = new Promise((resolve) => {
-            finishAssets = resolve
-        })
-        let assetCalls = 0
-        mocks.request.mockImplementation(async (method, endpoint) => {
-            if (endpoint === '/accounts') {
-                return [makeAccount()]
-            }
-            if (endpoint === '/assets') {
-                assetCalls += 1
-                return pendingAssets
-            }
-            throw new Error(`unexpected ${method} ${endpoint}`)
-        })
-        const client = makeClient()
-        client.setQueryData(marketKeys.assets(), assets.slice(1, 2))
-        const user = userEvent.setup()
-        renderWallet(client)
-
-        await screen.findByText('BTC')
-        await user.click(screen.getByRole('button', { name: 'Пополнить BTC' }))
-        const panel = screen.getByRole('region', { name: 'Пополнение' })
-        const select = within(panel).getByRole('combobox', { name: 'Актив' }) as HTMLSelectElement
-        await waitFor(() => {
-            expect(assetCalls).toBe(1)
-        })
-        expect(within(select).queryByRole('option', { name: /BTC/ })).toBeNull()
-
-        await act(async () => {
-            finishAssets(catalog())
-        })
-
-        await waitFor(() => {
-            expect(within(select).getByRole('option', { name: 'BTC — Bitcoin' })).toBeDefined()
-        })
-        expect(select.value).toBe('1')
-    })
-
-    it('keeps the deposit selection on refresh error and clears it after a refresh without the asset', async () => {
-        let assetCalls = 0
-        mocks.request.mockImplementation(async (method, endpoint) => {
-            if (endpoint === '/accounts') {
-                return [makeAccount()]
-            }
-            if (endpoint === '/assets') {
-                assetCalls += 1
-                if (assetCalls === 1) {
-                    throw new ApiError(503, 'DB_UNAVAILABLE', 'unavailable')
-                }
-                if (assetCalls === 2) {
-                    return catalog()
-                }
-                return { items: assets.slice(1, 2), next_after: null }
-            }
-            throw new Error(`unexpected ${method} ${endpoint}`)
-        })
-        const client = makeClient()
-        client.setQueryData(marketKeys.assets(), assets.slice(1, 2))
-        const user = userEvent.setup()
-        renderWallet(client)
-
-        await screen.findByText('BTC')
-        await user.click(screen.getByRole('button', { name: 'Пополнить BTC' }))
-        const panel = screen.getByRole('region', { name: 'Пополнение' })
-        const select = within(panel).getByRole('combobox', { name: 'Актив' }) as HTMLSelectElement
-        expect(
-            await within(panel).findByText(
-                'Не удалось обновить список активов. Показаны последние известные данные.',
-            ),
-        ).toBeDefined()
-        expect(within(select).queryByRole('option', { name: /BTC/ })).toBeNull()
-
-        await act(async () => {
-            focusManager.setFocused(false)
-            focusManager.setFocused(true)
-        })
-        await waitFor(() => {
-            expect(assetCalls).toBe(2)
-        })
-        await waitFor(() => {
-            expect(within(select).getByRole('option', { name: 'BTC — Bitcoin' })).toBeDefined()
-        })
-        expect(select.value).toBe('1')
-
-        await act(async () => {
-            focusManager.setFocused(false)
-            focusManager.setFocused(true)
-        })
-        await waitFor(() => {
-            expect(assetCalls).toBe(3)
-        })
-        await waitFor(() => {
-            expect(within(select).queryByRole('option', { name: /BTC/ })).toBeNull()
-        })
-        expect(select.value).toBe('')
-    })
-
-    it('clears a selected deposit asset when it disappears from the refreshed list', async () => {
-        const lists = [catalog(), { items: assets.slice(1), next_after: null }, catalog()]
-        let assetCalls = 0
-        mocks.request.mockImplementation(async (method, endpoint) => {
-            if (endpoint === '/accounts') {
-                return [makeAccount()]
-            }
-            if (endpoint === '/assets') {
-                const index = Math.min(assetCalls, lists.length - 1)
-                assetCalls += 1
-                return lists[index]
-            }
-            throw new Error(`unexpected ${method} ${endpoint}`)
-        })
-        const user = userEvent.setup()
-        renderWallet()
-
-        await screen.findByText('BTC')
-        await user.click(screen.getByRole('button', { name: 'Пополнить BTC' }))
-        const panel = screen.getByRole('region', { name: 'Пополнение' })
-        const select = (await within(panel).findByRole('combobox', {
-            name: 'Актив',
-        })) as HTMLSelectElement
-        expect(select.value).toBe('1')
-
-        await act(async () => {
-            focusManager.setFocused(false)
-            focusManager.setFocused(true)
-        })
-        await waitFor(() => {
-            expect(assetCalls).toBe(2)
-        })
-        await waitFor(() => {
-            expect(select.value).toBe('')
-        })
-
-        await act(async () => {
-            focusManager.setFocused(false)
-            focusManager.setFocused(true)
-        })
-        await waitFor(() => {
-            expect(assetCalls).toBe(3)
-        })
-        expect(await within(select).findByRole('option', { name: /BTC/ })).toBeDefined()
-        expect(select.value).toBe('')
-    })
-
-    it('reselects the row asset when the same row action is clicked again', async () => {
-        requestByEndpoint({
+    it('re-selects the row asset when the same row action is clicked again', async () => {
+        requestByEndpoint(mocks.request, {
             '/accounts': () => [
                 makeAccount(),
                 makeAccount({ id: '2', asset_id: '2', symbol: 'USDT' }),
@@ -605,63 +347,9 @@ describe('WalletPage', () => {
         expect(screen.getAllByRole('region', { name: 'Пополнение' })).toHaveLength(1)
     })
 
-    it('moves focus to the panel on open and returns it to the trigger on close', async () => {
-        requestByEndpoint({
-            '/accounts': () => [makeAccount()],
-            '/assets': () => catalog(),
-        })
-        const user = userEvent.setup()
-        renderWallet()
-
-        await screen.findByText('BTC')
-        const trigger = screen.getByRole('button', { name: 'Пополнить BTC' })
-        await user.click(trigger)
-
-        const panel = screen.getByRole('region', { name: 'Пополнение' })
-        expect(document.activeElement).toBe(panel)
-        expect(HTMLElement.prototype.scrollIntoView).toHaveBeenCalled()
-
-        await user.click(within(panel).getByRole('button', { name: 'Закрыть' }))
-        expect(screen.queryByRole('region', { name: 'Пополнение' })).toBeNull()
-        expect(document.activeElement).toBe(trigger)
-    })
-
-    it('marks only the matching trigger as expanded and links it to the panel', async () => {
-        requestByEndpoint({
-            '/accounts': () => [makeAccount()],
-            '/assets': () => catalog(),
-        })
-        const user = userEvent.setup()
-        renderWallet()
-
-        await screen.findByText('BTC')
-        const triggers = ['Пополнить', 'Вывести', 'Пополнить BTC', 'Вывести BTC'].map((name) =>
-            screen.getByRole('button', { name }),
-        )
-        const expectExpanded = (open: HTMLElement | null, panelId: string | null) => {
-            for (const trigger of triggers) {
-                expect(trigger.getAttribute('aria-expanded')).toBe(String(trigger === open))
-                expect(trigger.getAttribute('aria-controls')).toBe(
-                    trigger === open ? panelId : null,
-                )
-            }
-        }
-        expectExpanded(null, null)
-
-        for (const trigger of triggers) {
-            await user.click(trigger)
-            const panel = screen.getByRole('region', { name: /Пополнение|Вывод/ })
-            expect(panel.id).not.toBe('')
-            expectExpanded(trigger, panel.id)
-        }
-
-        await user.click(screen.getByRole('button', { name: 'Закрыть' }))
-        expectExpanded(null, null)
-    })
-
     it('limits withdrawal to own accounts and preselects the asset from a row', async () => {
-        mocks.request
-            .mockResolvedValueOnce([
+        requestByEndpoint(mocks.request, {
+            '/accounts': () => [
                 makeAccount(),
                 makeAccount({
                     id: '2',
@@ -671,8 +359,9 @@ describe('WalletPage', () => {
                     reserved: '5',
                     available: '15',
                 }),
-            ])
-            .mockResolvedValueOnce(catalog())
+            ],
+            '/assets': () => catalog(),
+        })
         const user = userEvent.setup()
         renderWallet()
 
@@ -687,8 +376,10 @@ describe('WalletPage', () => {
         expect(select.className).toContain('sm:text-sm')
         expect(within(select).queryByRole('option', { name: /ETH/ })).toBeNull()
         expect(within(select).getAllByRole('option')).toHaveLength(3)
-        expect(within(panel).getByText(/появится позже/)).toBeDefined()
+        expect(within(panel).getByLabelText('Сумма')).toBeDefined()
         expect(within(panel).queryByRole('spinbutton')).toBeNull()
+        expect(within(panel).getByText('Доступно')).toBeDefined()
+        expect(within(panel).getByRole('button', { name: 'Максимум' })).toBeDefined()
         expect(mocks.request.mock.calls.some(([method]) => method !== 'GET')).toBe(false)
     })
 
@@ -712,6 +403,9 @@ describe('WalletPage', () => {
                         available: '15',
                     }),
                 ]
+            }
+            if (endpoint === '/assets') {
+                return catalog()
             }
             throw new Error(`unexpected ${method} ${endpoint}`)
         })
@@ -739,21 +433,88 @@ describe('WalletPage', () => {
         expect(select.value).toBe('')
     })
 
-    it('renders account cards on narrow screens', async () => {
-        stubMedia(false)
-        const large = '12345678901234567890.12345678901234567891'
-        mocks.request.mockResolvedValueOnce([
-            makeAccount({ balance: large, reserved: '1', available: '9' }),
-        ])
+    it('creates the transfer controller once and clears feedback on close and on a new operation', async () => {
+        requestByEndpoint(mocks.request, {
+            '/accounts': () => [
+                makeAccount(),
+                makeAccount({
+                    id: '2',
+                    asset_id: '2',
+                    symbol: 'USDT',
+                    balance: '20',
+                    reserved: '5',
+                    available: '15',
+                }),
+            ],
+            '/assets': () => catalog(),
+        })
+        const user = userEvent.setup()
         renderWallet()
 
-        const list = await screen.findByRole('list', { name: 'Балансы активов' })
-        expect(screen.queryByRole('table')).toBeNull()
-        expect(screen.getByText(large)).toBeDefined()
-        expect(screen.getByText('1')).toBeDefined()
-        expect(screen.getByText('9')).toBeDefined()
-        expect(screen.getByText(large).classList.contains('wrap-anywhere')).toBe(true)
-        expect(within(list).getByRole('button', { name: 'Пополнить BTC' })).toBeDefined()
-        expect(within(list).getByRole('button', { name: 'Вывести BTC' })).toBeDefined()
+        await screen.findByText('USDT')
+        expect(transferMock.calls).toBe(1)
+
+        await user.click(screen.getByRole('button', { name: 'Пополнить BTC' }))
+        const panel = await screen.findByRole('region', { name: 'Пополнение' })
+        expect(transferMock.clearCalls).toBe(1)
+        await user.click(within(panel).getByRole('button', { name: 'Закрыть' }))
+        expect(transferMock.clearCalls).toBe(2)
+
+        await user.click(screen.getByRole('button', { name: 'Вывести USDT' }))
+        expect(screen.getByRole('region', { name: 'Вывод' })).toBeDefined()
+        expect(transferMock.calls).toBe(1)
+        expect(transferMock.clearCalls).toBe(3)
+    })
+
+    it('blocks closing and switching the operation while pending or unknown', async () => {
+        requestByEndpoint(mocks.request, {
+            '/accounts': () => [
+                makeAccount(),
+                makeAccount({
+                    id: '2',
+                    asset_id: '2',
+                    symbol: 'USDT',
+                    balance: '20',
+                    reserved: '5',
+                    available: '15',
+                }),
+            ],
+            '/assets': () => catalog(),
+        })
+        const user = userEvent.setup()
+        renderWallet()
+
+        await screen.findByText('USDT')
+        const trigger = screen.getByRole('button', { name: 'Пополнить BTC' })
+        await user.click(trigger)
+        const panel = await screen.findByRole('region', { name: 'Пополнение' })
+        await within(panel).findByRole('combobox', { name: 'Актив' })
+
+        for (const status of ['pending', 'unknown'] as const) {
+            act(() => {
+                transferMock.set?.(status, status === 'unknown' ? 'Результат неизвестен' : '')
+            })
+            expect(screen.getByRole('button', { name: 'Закрыть' }).hasAttribute('disabled')).toBe(
+                true,
+            )
+            const withdraw = screen.getByRole('button', { name: 'Вывести USDT' })
+            expect(withdraw.hasAttribute('disabled')).toBe(true)
+            expect(trigger.hasAttribute('disabled')).toBe(true)
+
+            fireEvent.click(withdraw)
+            fireEvent.click(screen.getByRole('button', { name: 'Закрыть' }))
+            expect(screen.getByRole('region', { name: 'Пополнение' })).toBeDefined()
+            expect(screen.queryByRole('region', { name: 'Вывод' })).toBeNull()
+        }
+
+        act(() => {
+            transferMock.set?.('success', 'Пополнение выполнено')
+        })
+        expect(screen.getByRole('button', { name: 'Закрыть' }).hasAttribute('disabled')).toBe(false)
+        expect(screen.getByRole('button', { name: 'Вывести USDT' }).hasAttribute('disabled')).toBe(
+            false,
+        )
+        await user.click(screen.getByRole('button', { name: 'Закрыть' }))
+        expect(screen.queryByRole('region', { name: 'Пополнение' })).toBeNull()
     })
 })

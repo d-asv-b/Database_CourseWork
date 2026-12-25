@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { WalletBalances } from '@/features/accounts/components/WalletBalances'
-import { TransferPanel, type TransferMode } from '@/features/accounts/components/TransferPanel'
+import { useRetry } from '@/shared/hooks/useRetry'
 import { useAccounts } from '@/features/accounts/hooks/queries'
+import { TransferPanel } from '@/features/transfers/components/TransferPanel'
+import { useTransfer } from '@/features/transfers/hooks/useTransfer'
+import type { TransferMode } from '@/features/transfers/types'
 import { Button } from '@/shared/ui/button'
 
 interface TransferPanelState {
@@ -15,15 +18,19 @@ const TRANSFER_PANEL_ID = 'wallet-transfer-panel'
 
 export function WalletPage() {
     const accounts = useAccounts()
+    const transfer = useTransfer()
     const [panel, setPanel] = useState<TransferPanelState | null>(null)
-    const [retryingAccounts, setRetryingAccounts] = useState(false)
+    const accountsRetry = useRetry(accounts.refetch)
     const nonce = useRef(0)
     const returnFocus = useRef<HTMLElement | null>(null)
     const data = accounts.data
     const hasAccounts = Boolean(data && data.length > 0)
     const noAccountsLoaded = Boolean(data && data.length === 0)
+    const retryingAccounts = accountsRetry.retrying
+    const busyAccounts = accounts.isFetching || retryingAccounts
     const missingData = (accounts.isError && !data) || retryingAccounts
     const stale = accounts.isError && Boolean(data)
+    const locked = transfer.status === 'pending' || transfer.status === 'unknown'
 
     useEffect(() => {
         if (panel !== null || !returnFocus.current) {
@@ -43,22 +50,23 @@ export function WalletPage() {
         triggerKey: string,
         trigger: HTMLElement,
     ) {
+        if (locked) {
+            return
+        }
+
+        transfer.clear()
         nonce.current += 1
         returnFocus.current = trigger
         setPanel({ mode, assetId, nonce: nonce.current, triggerKey })
     }
 
     function closePanel() {
-        setPanel(null)
-    }
-
-    async function retryAccounts() {
-        setRetryingAccounts(true)
-        try {
-            await accounts.refetch()
-        } finally {
-            setRetryingAccounts(false)
+        if (locked) {
+            return
         }
+
+        transfer.clear()
+        setPanel(null)
     }
 
     return (
@@ -68,6 +76,7 @@ export function WalletPage() {
                 <h1>Кошелёк</h1>
                 <div className="flex flex-wrap gap-2">
                     <Button
+                        disabled={locked}
                         aria-expanded={panel?.triggerKey === 'header:DEPOSIT'}
                         aria-controls={
                             panel?.triggerKey === 'header:DEPOSIT' ? TRANSFER_PANEL_ID : undefined
@@ -80,7 +89,7 @@ export function WalletPage() {
                     </Button>
                     <Button
                         variant="outline"
-                        disabled={!hasAccounts}
+                        disabled={!hasAccounts || locked}
                         title={noAccountsLoaded ? 'Нет счетов для вывода' : undefined}
                         aria-expanded={panel?.triggerKey === 'header:WITHDRAW'}
                         aria-controls={
@@ -101,6 +110,7 @@ export function WalletPage() {
                     mode={panel.mode}
                     accounts={data ?? []}
                     initialAssetId={panel.assetId}
+                    transfer={transfer}
                     onClose={closePanel}
                 />
             )}
@@ -118,10 +128,10 @@ export function WalletPage() {
                     <Button
                         size="sm"
                         variant="outline"
-                        disabled={accounts.isFetching || retryingAccounts}
-                        onClick={() => void retryAccounts()}
+                        disabled={busyAccounts}
+                        onClick={() => void accountsRetry.retry()}
                     >
-                        {accounts.isFetching || retryingAccounts ? 'Загрузка…' : 'Повторить'}
+                        {busyAccounts ? 'Загрузка…' : 'Повторить'}
                     </Button>
                 </div>
             )}
@@ -138,6 +148,7 @@ export function WalletPage() {
                     </p>
                     <Button
                         variant="outline"
+                        disabled={locked}
                         aria-expanded={panel?.triggerKey === 'empty:DEPOSIT'}
                         aria-controls={
                             panel?.triggerKey === 'empty:DEPOSIT' ? TRANSFER_PANEL_ID : undefined
@@ -155,6 +166,7 @@ export function WalletPage() {
                     accounts={data}
                     expandedTrigger={panel?.triggerKey ?? null}
                     panelId={TRANSFER_PANEL_ID}
+                    disabled={locked}
                     onTransfer={openPanel}
                 />
             )}

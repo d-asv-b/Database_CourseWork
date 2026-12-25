@@ -1,4 +1,4 @@
-import { lazy } from 'react'
+import { lazy, Suspense } from 'react'
 import { Navigate, Route, Routes } from 'react-router'
 import { SessionBoundary } from '@/features/auth/session/SessionBoundary'
 import { AuthLayout } from '@/layouts/AuthLayout'
@@ -7,12 +7,14 @@ import { ConnectionPage } from '@/pages/ConnectionPage'
 import { SettingsPage } from '@/pages/SettingsPage'
 import { SectionPage } from '@/pages/SectionPage'
 import { TradePage } from '@/pages/TradePage'
-import { WalletPage } from '@/pages/WalletPage'
 import { canAccessAdmin } from '@/features/auth/permissions'
 import { RequireAuth, RequireGuest, RequirePermission } from './guards'
 
 const LoginPage = lazy(() => import('@/pages/LoginPage'))
 const RegisterPage = lazy(() => import('@/pages/RegisterPage'))
+const WalletPage = lazy(() =>
+    import('@/pages/WalletPage').then((module) => ({ default: module.WalletPage })),
+)
 
 export function AppRoutes() {
     return (
@@ -43,7 +45,14 @@ export function AppRoutes() {
                                 }
                             />
                         </Route>
-                        <Route path="wallet" element={<WalletPage />} />
+                        <Route
+                            path="wallet"
+                            element={
+                                <Suspense fallback={<p role="status">Загрузка кошелька…</p>}>
+                                    <WalletPage />
+                                </Suspense>
+                            }
+                        />
                     </Route>
                 </Route>
                 <Route element={<MainLayout />}>

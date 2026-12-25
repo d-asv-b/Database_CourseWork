@@ -1,5 +1,74 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 import { expectTerminal, register, submitLogin } from './session.js'
+
+interface CapturedTransfer {
+    key: string | undefined
+    body: Record<string, unknown>
+}
+
+async function selectAsset(select: Locator, symbol: string) {
+    const options = await select.locator('option').evaluateAll((nodes) =>
+        nodes.map((node) => ({
+            value: (node as HTMLOptionElement).value,
+            label: node.textContent ?? '',
+        })),
+    )
+    const option = options.find(
+        (candidate) => candidate.value !== '' && candidate.label.trim().split(/\s+/)[0] === symbol,
+    )
+    expect(option).toBeDefined()
+    if (!option) {
+        throw new Error(`Нет актива ${symbol}`)
+    }
+    await select.selectOption(option.value)
+    return option.value
+}
+
+function captureTransfers(page: Page) {
+    const transfers: CapturedTransfer[] = []
+    page.on('request', (request) => {
+        const isTransfer =
+            request.method() === 'POST' && request.url().endsWith('/api/v1/transfers')
+        if (!isTransfer) {
+            return
+        }
+
+        const body: unknown = request.postDataJSON()
+        if (typeof body !== 'object' || body === null) {
+            throw new Error('Тело перевода должно быть JSON-объектом')
+        }
+
+        transfers.push({
+            key: request.headers()['idempotency-key'],
+            body: body as Record<string, unknown>,
+        })
+    })
+    return transfers
+}
+
+async function confirmTransfer(page: Page, button: Locator) {
+    const pending = page.waitForResponse(
+        (response) =>
+            response.request().method() === 'POST' && response.url().endsWith('/api/v1/transfers'),
+    )
+    await button.click()
+    const response = await pending
+    expect(response.status()).toBe(201)
+}
+
+function usdtRow(page: Page) {
+    return page.getByRole('row').filter({
+        has: page.getByRole('button', { name: 'Вывести USDT', exact: true }),
+    })
+}
+
+async function expectUsdtBalances(page: Page, values: [string, string, string]) {
+    const row = usdtRow(page)
+    await expect(row).toBeVisible({ timeout: 15_000 })
+    for (const [index, value] of values.entries()) {
+        await expect(row.getByRole('cell').nth(index + 1)).toHaveText(value)
+    }
+}
 
 test('opens an empty wallet for a new user and lets them pick a deposit asset', async ({
     page,
@@ -19,33 +88,99 @@ test('opens an empty wallet for a new user and lets them pick a deposit asset', 
     const panel = page.getByRole('region', { name: 'Пополнение' })
     await expect(panel).toBeVisible()
     await expect(panel).toBeFocused()
-    await expect(panel.getByText(/появится позже/)).toBeVisible()
-    await expect(panel.getByRole('spinbutton')).toHaveCount(0)
 
     const select = panel.getByRole('combobox', { name: 'Актив' })
     await expect(select.locator('option:not([value=""])').first()).toBeAttached()
-    const options = await select.locator('option').evaluateAll((nodes) =>
-        nodes.map((node) => ({
-            value: (node as HTMLOptionElement).value,
-            label: node.textContent ?? '',
-        })),
-    )
-    const option = options.find((candidate) => candidate.value !== '')
-    expect(option).toBeDefined()
-    expect(option?.value).not.toBe('')
-    expect(option?.label).not.toBe('')
-    if (!option) {
-        throw new Error('Нет активов для пополнения')
-    }
-
-    await select.selectOption(option.value)
-    await expect(select).toHaveValue(option.value)
+    await selectAsset(select, 'USDT')
+    await expect(select).not.toHaveValue('')
+    await expect(panel.getByRole('textbox', { name: 'Сумма' })).toBeVisible()
+    await expect(panel.getByRole('button', { name: 'Продолжить', exact: true })).toBeVisible()
 
     for (const width of [320, 768, 1920]) {
         await page.setViewportSize({ width, height: 800 })
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
             width,
         )
+    }
+})
+
+test('deposits and withdraws funds through the real API without request_key', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 900 })
+    const { password } = await register(page)
+    await submitLogin(page, password)
+    await expectTerminal(page)
+    const transfers = captureTransfers(page)
+
+    await page.goto('/wallet')
+    await expect(page.getByText('В кошельке пока нет активов')).toBeVisible()
+
+    await page.getByRole('button', { name: 'Пополнить кошелёк' }).click()
+    const deposit = page.getByRole('region', { name: 'Пополнение' })
+    const assetSelect = deposit.getByRole('combobox', { name: 'Актив' })
+    await expect(assetSelect.locator('option:not([value=""])').first()).toBeAttached()
+    const assetId = await selectAsset(assetSelect, 'USDT')
+    await expect(assetSelect).toHaveValue(assetId)
+
+    await deposit.getByRole('textbox', { name: 'Сумма' }).fill('100')
+    await deposit.getByRole('button', { name: 'Продолжить', exact: true }).click()
+    const confirmDeposit = deposit.getByRole('button', {
+        name: 'Подтвердить пополнение',
+        exact: true,
+    })
+    await expect(confirmDeposit).toBeVisible()
+    await confirmTransfer(page, confirmDeposit)
+    await expectUsdtBalances(page, ['100', '0', '100'])
+
+    await page.getByRole('button', { name: 'Вывести USDT', exact: true }).click()
+    const withdrawal = page.getByRole('region', { name: 'Вывод' })
+    await expect(withdrawal).toBeVisible()
+    await expect(
+        withdrawal.getByRole('combobox', { name: 'Счёт' }).locator('option:checked'),
+    ).toHaveText('USDT')
+    await withdrawal.getByRole('textbox', { name: 'Сумма' }).fill('40')
+    await withdrawal.getByRole('button', { name: 'Продолжить', exact: true }).click()
+    const confirmWithdrawal = withdrawal.getByRole('button', {
+        name: 'Подтвердить вывод',
+        exact: true,
+    })
+    await expect(confirmWithdrawal).toBeVisible()
+    await confirmTransfer(page, confirmWithdrawal)
+    await expectUsdtBalances(page, ['60', '0', '60'])
+
+    await page.reload()
+    await expectUsdtBalances(page, ['60', '0', '60'])
+
+    await page.getByRole('button', { name: 'Вывести USDT', exact: true }).click()
+    const nextWithdrawal = page.getByRole('region', { name: 'Вывод' })
+    const amount = nextWithdrawal.getByRole('textbox', { name: 'Сумма' })
+    await expect(amount).toBeVisible()
+    await nextWithdrawal.getByRole('button', { name: 'Максимум', exact: true }).click()
+    await expect(amount).toHaveValue('60')
+    await amount.fill('70')
+    await expect(amount).toHaveValue('70')
+
+    const continueButton = nextWithdrawal.getByRole('button', { name: 'Продолжить', exact: true })
+    if (await continueButton.isEnabled()) {
+        await continueButton.click()
+    }
+    await expect(
+        nextWithdrawal.getByRole('button', { name: 'Подтвердить вывод', exact: true }),
+    ).toHaveCount(0)
+    await nextWithdrawal.getByRole('button', { name: 'Закрыть', exact: true }).click()
+    await expect(nextWithdrawal).toHaveCount(0)
+
+    expect(transfers).toHaveLength(2)
+    for (const [index, direction] of ['DEPOSIT', 'WITHDRAW'].entries()) {
+        const transfer = transfers[index]
+        expect(transfer).toBeDefined()
+        if (!transfer) {
+            throw new Error('Не хватает запроса перевода')
+        }
+        expect(transfer.key).toMatch(/^[A-Za-z0-9._:-]{1,64}$/)
+        expect(Object.keys(transfer.body).sort()).toEqual(['amount', 'asset_id', 'direction'])
+        expect('request_key' in transfer.body).toBe(false)
+        expect(transfer.body.asset_id).toBe(assetId)
+        expect(transfer.body.direction).toBe(direction)
     }
 })
 

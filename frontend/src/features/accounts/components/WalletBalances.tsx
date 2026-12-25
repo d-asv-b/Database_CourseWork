@@ -2,13 +2,14 @@ import { Button } from '@/shared/ui/button'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/shared/ui/table'
 import { useMediaQuery } from '@/shared/hooks/useMediaQuery'
 import { formatDecimal } from '@/shared/utils/decimal'
+import type { TransferMode } from '@/features/transfers/types'
 import type { Account } from '../types'
-import type { TransferMode } from './TransferPanel'
 
 export interface WalletBalancesProps {
     accounts: Account[]
     expandedTrigger: string | null
     panelId: string
+    disabled?: boolean
     onTransfer: (
         mode: TransferMode,
         assetId: string,
@@ -21,10 +22,17 @@ interface AccountActionsProps {
     account: Account
     expandedTrigger: string | null
     panelId: string
+    disabled: boolean
     onTransfer: WalletBalancesProps['onTransfer']
 }
 
-function AccountActions({ account, expandedTrigger, panelId, onTransfer }: AccountActionsProps) {
+function AccountActions({
+    account,
+    expandedTrigger,
+    panelId,
+    disabled,
+    onTransfer,
+}: AccountActionsProps) {
     const depositKey = `row:DEPOSIT:${account.asset_id}`
     const withdrawKey = `row:WITHDRAW:${account.asset_id}`
 
@@ -33,6 +41,7 @@ function AccountActions({ account, expandedTrigger, panelId, onTransfer }: Accou
             <Button
                 size="sm"
                 variant="outline"
+                disabled={disabled}
                 aria-label={`Пополнить ${account.symbol}`}
                 aria-expanded={expandedTrigger === depositKey}
                 aria-controls={expandedTrigger === depositKey ? panelId : undefined}
@@ -45,6 +54,7 @@ function AccountActions({ account, expandedTrigger, panelId, onTransfer }: Accou
             <Button
                 size="sm"
                 variant="outline"
+                disabled={disabled}
                 aria-label={`Вывести ${account.symbol}`}
                 aria-expanded={expandedTrigger === withdrawKey}
                 aria-controls={expandedTrigger === withdrawKey ? panelId : undefined}
@@ -67,7 +77,13 @@ function BalanceRow({ label, value }: { label: string; value: string }) {
     )
 }
 
-function BalancesTable({ accounts, expandedTrigger, panelId, onTransfer }: WalletBalancesProps) {
+function BalancesTable({
+    accounts,
+    expandedTrigger,
+    panelId,
+    disabled = false,
+    onTransfer,
+}: WalletBalancesProps) {
     return (
         <Table aria-label="Балансы активов" className="text-sm">
             <TableHeader>
@@ -99,6 +115,7 @@ function BalancesTable({ accounts, expandedTrigger, panelId, onTransfer }: Walle
                                 account={account}
                                 expandedTrigger={expandedTrigger}
                                 panelId={panelId}
+                                disabled={disabled}
                                 onTransfer={onTransfer}
                             />
                         </TableCell>
@@ -109,7 +126,13 @@ function BalancesTable({ accounts, expandedTrigger, panelId, onTransfer }: Walle
     )
 }
 
-function BalanceCards({ accounts, expandedTrigger, panelId, onTransfer }: WalletBalancesProps) {
+function BalanceCards({
+    accounts,
+    expandedTrigger,
+    panelId,
+    disabled = false,
+    onTransfer,
+}: WalletBalancesProps) {
     return (
         <ul aria-label="Балансы активов" className="space-y-3">
             {accounts.map((account) => (
@@ -120,6 +143,7 @@ function BalanceCards({ accounts, expandedTrigger, panelId, onTransfer }: Wallet
                             account={account}
                             expandedTrigger={expandedTrigger}
                             panelId={panelId}
+                            disabled={disabled}
                             onTransfer={onTransfer}
                         />
                     </div>
@@ -138,6 +162,7 @@ export function WalletBalances({
     accounts,
     expandedTrigger,
     panelId,
+    disabled = false,
     onTransfer,
 }: WalletBalancesProps) {
     const desktop = useMediaQuery('(min-width: 48rem)')
@@ -148,6 +173,7 @@ export function WalletBalances({
                 accounts={accounts}
                 expandedTrigger={expandedTrigger}
                 panelId={panelId}
+                disabled={disabled}
                 onTransfer={onTransfer}
             />
         )
@@ -158,6 +184,7 @@ export function WalletBalances({
             accounts={accounts}
             expandedTrigger={expandedTrigger}
             panelId={panelId}
+            disabled={disabled}
             onTransfer={onTransfer}
         />
     )
