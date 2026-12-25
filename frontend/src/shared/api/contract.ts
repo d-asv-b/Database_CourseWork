@@ -15,7 +15,7 @@ export type Operation<P extends Endpoint, M extends Method<P>> = paths[P][Lowerc
 export interface RequestOptions {
     body?: unknown
     path?: Record<string, string>
-    query?: Record<string, string | undefined>
+    query?: Record<string, string | number | undefined>
     signal?: AbortSignal
     refreshOnUnauthorized?: boolean
     idempotencyKey?: string
@@ -41,10 +41,14 @@ type PathOptions<Op> = Op extends {
     : { path?: never }
 
 type QueryOptions<Op> = Op extends {
-    parameters: { query?: infer Query extends Record<string, string | undefined> }
+    parameters: { query: infer Query extends NonNullable<RequestOptions['query']> }
 }
-    ? { query?: Query }
-    : { query?: never }
+    ? { query: Query }
+    : Op extends {
+            parameters: { query?: infer Query extends NonNullable<RequestOptions['query']> }
+        }
+      ? { query?: Query }
+      : { query?: never }
 
 type IdempotencyOptions<Op> = Op extends {
     parameters: { header: { 'Idempotency-Key': infer Key extends string } }

@@ -26,7 +26,7 @@ function requestUrl(endpoint: Endpoint, { path, query }: RequestOptions) {
     const params = new URLSearchParams()
     for (const [key, value] of Object.entries(query ?? {})) {
         if (value !== undefined) {
-            params.set(key, value)
+            params.set(key, String(value))
         }
     }
     return apiBaseUrl + route + (params.size ? `?${params}` : '')

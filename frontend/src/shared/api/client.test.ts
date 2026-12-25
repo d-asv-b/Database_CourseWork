@@ -44,6 +44,18 @@ describe('API client', () => {
         expect(new Headers(fetch.mock.calls[0]?.[1]?.headers).has('Authorization')).toBe(false)
     })
 
+    it('serializes numeric market parameters and omits absent cursors', async () => {
+        const { api, fetch } = setup()
+        fetch.mockImplementation(async () => Response.json({}))
+        const path = { id: '42' }
+
+        await api.request('GET', '/markets/{id}/trades', { path, query: { limit: 20 } })
+        await api.request('GET', '/markets/{id}/order-book', { path, query: { depth: 10 } })
+
+        expect(fetch.mock.calls[0]?.[0]).toMatch(/markets\/42\/trades\?limit=20$/)
+        expect(fetch.mock.calls[1]?.[0]).toMatch(/markets\/42\/order-book\?depth=10$/)
+    })
+
     it('encodes paths and cursors and attaches bearer only to protected endpoints', async () => {
         const { api, fetch } = setup()
         fetch.mockImplementation(async () => Response.json({}))
