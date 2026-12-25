@@ -81,13 +81,13 @@ namespace exchange::database {
         }
 
         oms::Order lockOrder(Transaction& tx, types::MarketId marketId, types::OrderId id) {
-            const auto result = tx.exec(
-                "SELECT * FROM orders WHERE market_id = $1 AND id = $2 FOR UPDATE",
-                pqxx::params{marketId, id}
-            );
+            constexpr auto query =
+                "SELECT * FROM orders WHERE market_id = $1 AND id = $2 FOR UPDATE";
+            const auto result = tx.exec(query, pqxx::params{marketId, id});
             if (result.empty()) {
                 throw std::out_of_range("Order not found on this market");
             }
+
             return readOrder(result.one_row_ref());
         }
 
@@ -241,8 +241,7 @@ namespace exchange::database {
     }
 
     OrderMarket OrderRepository::lockMarket(Transaction& tx, types::MarketId id) const {
-        const auto result = tx.exec(
-            R"sql(
+        constexpr auto query = R"sql(
                 SELECT m.status, m.base_asset_id, m.quote_asset_id,
                     m.tick_size, m.quantity_step, m.min_quantity,
                     b.decimals AS base_decimals, q.decimals AS quote_decimals
@@ -251,13 +250,14 @@ namespace exchange::database {
                 JOIN assets AS q ON q.id = m.quote_asset_id
                 WHERE m.id = $1
                 FOR UPDATE OF m
-            )sql",
-            pqxx::params{id}
-        );
+            )sql";
+        const auto result = tx.exec(query, pqxx::params{id});
         if (result.empty()) {
             throw std::out_of_range("Market not found");
         }
+
         const auto row = result.one_row();
+
         return {
             row["status"].as<types::MarketStatus>(),
             row["base_asset_id"].as<types::AssetId>(),
@@ -289,7 +289,8 @@ namespace exchange::database {
     }
 
     std::optional<oms::Order> OrderRepository::find(Transaction& tx, types::OrderId id) const {
-        return readOptional(tx.exec("SELECT * FROM orders WHERE id = $1", pqxx::params{id}));
+        constexpr auto query = "SELECT * FROM orders WHERE id = $1";
+        return readOptional(tx.exec(query, pqxx::params{id}));
     }
 
     std::optional<oms::Order> OrderRepository::findOpen(Transaction& tx, types::OrderId id) const {
@@ -304,33 +305,30 @@ namespace exchange::database {
         Transaction& tx,
         types::MarketId marketId
     ) const {
-        return readOptional(tx.exec(
-            "SELECT * FROM orders WHERE market_id = $1 AND matching_pending",
-            pqxx::params{marketId}
-        ));
+        constexpr auto query = "SELECT * FROM orders WHERE market_id = $1 AND matching_pending";
+        return readOptional(tx.exec(query, pqxx::params{marketId}));
     }
 
     std::vector<oms::Order> OrderRepository::listResting(
         Transaction& tx,
         types::MarketId marketId
     ) const {
-        return readOrders(tx.exec(
-            R"sql(
+        constexpr auto query = R"sql(
                 SELECT *
                 FROM orders
                 WHERE market_id = $1 AND order_type = 'LIMIT'
                     AND status IN ('OPEN', 'PARTIALLY_FILLED') AND NOT matching_pending
                 ORDER BY created_at, id
-            )sql",
-            pqxx::params{marketId}
-        ));
+            )sql";
+        return readOrders(tx.exec(query, pqxx::params{marketId}));
     }
 
     std::vector<oms::Order> OrderRepository::history(
         Transaction& tx,
         types::UserId userId,
         std::int32_t limit,
-        std::optional<OrderHistoryCursor> before
+        std::optional<OrderHistoryCursor> before,
+        bool openOnly
     ) const {
         if (limit < 1 || limit > 200) {
             throw std::invalid_argument("History page size must be between 1 and 200");
@@ -338,17 +336,19 @@ namespace exchange::database {
 
         const auto createdAt = before ? std::optional{before->createdAt} : std::nullopt;
         const auto id = before ? std::optional{before->id} : std::nullopt;
-        return readOrders(tx.exec(
-            R"sql(
+        constexpr auto query = R"sql(
                 SELECT *
                 FROM orders
                 WHERE user_id = $1
                     AND ($2::timestamptz IS NULL OR (created_at, id) < ($2, $3))
+                    AND (
+                        NOT $5::boolean OR status IN ('OPEN', 'PARTIALLY_FILLED')
+                    )
                 ORDER BY created_at DESC, id DESC
                 LIMIT $4
-            )sql",
-            pqxx::params{userId, createdAt, id, limit}
-        ));
+            )sql";
+
+        return readOrders(tx.exec(query, pqxx::params{userId, createdAt, id, limit, openOnly}));
     }
 
     std::array<oms::Order, 2> OrderRepository::lockForMatching(
@@ -358,6 +358,7 @@ namespace exchange::database {
         types::OrderId second
     ) const {
         requireActiveMarket(lockMarket(tx, marketId));
+
         return lockActiveOrders(tx, marketId, first, second);
     }
 
@@ -378,6 +379,7 @@ namespace exchange::database {
         }
         const auto leftProgress = left.afterFill(amount, market.rules);
         const auto rightProgress = right.afterFill(amount, market.rules);
+
         return {saveProgress(tx, left.id, leftProgress), saveProgress(tx, right.id, rightProgress)};
     }
 
@@ -390,6 +392,7 @@ namespace exchange::database {
         const auto market = lockMarket(tx, marketId);
         requireActiveMarket(market);
         const auto order = lockOrder(tx, marketId, id);
+
         return saveProgress(tx, id, order.afterFill(amount, market.rules));
     }
 

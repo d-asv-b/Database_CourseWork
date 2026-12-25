@@ -11,13 +11,13 @@ const navigation = [{ to: '/trade', label: 'Торги', icon: ChartNoAxesCombin
 
 const admin = { to: '/admin', label: 'Управление', icon: Shield }
 
-export function MainLayout() {
+export function MainLayout({ terminal = false }: { terminal?: boolean } = {}) {
     const { user, status } = useAuth()
     const showAdmin = user && canAccessAdmin(user.permissions)
     const links = showAdmin ? [...navigation, admin] : navigation
 
     return (
-        <>
+        <div className={terminal ? 'flex h-dvh flex-col' : undefined}>
             <header className="border-b bg-card">
                 <div className="flex flex-wrap items-center gap-x-2 px-3 md:gap-x-8 md:px-4">
                     <Link
@@ -65,9 +65,13 @@ export function MainLayout() {
                     </div>
                 </div>
             </header>
-            <main className="mx-auto max-w-[96rem] px-4 py-8 sm:px-6">
+            <main
+                className={
+                    terminal ? 'flex-1 p-2 xl:min-h-0' : 'mx-auto max-w-[96rem] px-4 py-8 sm:px-6'
+                }
+            >
                 <Outlet />
             </main>
-        </>
+        </div>
     )
 }

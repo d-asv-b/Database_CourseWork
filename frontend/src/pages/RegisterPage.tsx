@@ -2,7 +2,7 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { useEffect, useRef } from 'react'
 import { useForm } from 'react-hook-form'
 import type { z } from 'zod'
-import { useNavigate } from 'react-router'
+import { useLocation, useNavigate } from 'react-router'
 import { AuthField } from '@/features/auth/components/AuthField'
 import { AuthForm } from '@/features/auth/components/AuthForm'
 import { formError } from '@/features/auth/formError'
@@ -10,6 +10,7 @@ import { passwordHint, registrationSchema } from '@/features/auth/schemas'
 import { createApiClient } from '@/shared/api/client'
 
 function useRegistrationForm() {
+    const { state } = useLocation()
     const navigate = useNavigate()
     const pending = useRef<AbortController | null>(null)
     const {
@@ -37,7 +38,7 @@ function useRegistrationForm() {
             if (!controller.signal.aborted) {
                 await navigate('/login', {
                     replace: true,
-                    state: { registeredEmail: body.email },
+                    state: { registeredEmail: body.email, tradeSearch: state?.tradeSearch },
                 })
             }
         } catch (error) {

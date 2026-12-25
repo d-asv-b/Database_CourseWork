@@ -272,10 +272,27 @@ namespace exchange::server {
             return positiveId<OrderId>(request->getParameter("before"));
         }
 
+        bool parseOpenOnly(const HttpRequestPtr& request) {
+            if (!request->parameters().contains("open_only")) {
+                return false;
+            }
+
+            const auto value = request->getParameter("open_only");
+            if (value == "true") {
+                return true;
+            }
+            if (value == "false") {
+                return false;
+            }
+
+            throw std::invalid_argument("Expected a boolean open_only.");
+        }
+
         HistoryPage loadOrderHistory(
             database::Transaction& tx,
             UserId owner,
-            std::optional<OrderId> before
+            std::optional<OrderId> before,
+            bool openOnly
         ) {
             const database::OrderRepository orders;
             std::optional<database::OrderHistoryCursor> cursor;
@@ -288,7 +305,7 @@ namespace exchange::server {
                 cursor = database::OrderHistoryCursor{order->createdAt, order->id};
             }
 
-            return orders.history(tx, owner, pageSize + 1, cursor);
+            return orders.history(tx, owner, pageSize + 1, cursor, openOnly);
         }
 
         HttpResponsePtr renderOrderHistory(const HttpRequestPtr& request, const HistoryPage& page) {
@@ -324,13 +341,24 @@ namespace exchange::server {
                 return;
             }
 
+            bool openOnly = false;
+            try {
+                openOnly = parseOpenOnly(request);
+            }
+            catch (const std::invalid_argument&) {
+                callback(
+                    http::error(request, k400BadRequest, "INVALID_QUERY", "Invalid open_only.")
+                );
+                return;
+            }
+
             http::dispatch(
                 request,
                 std::move(callback),
-                [&db, owner, before](auto done) {
+                [&db, owner, before, openOnly](auto done) {
                     db.queryReadOnly(
-                        [owner, before](database::Transaction& tx) {
-                            return loadOrderHistory(tx, owner, before);
+                        [owner, before, openOnly](database::Transaction& tx) {
+                            return loadOrderHistory(tx, owner, before, openOnly);
                         },
                         std::move(done)
                     );

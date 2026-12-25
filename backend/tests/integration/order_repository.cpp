@@ -263,13 +263,13 @@ TEST_CASE("History cursor preserves equal timestamps and separates owners", "[po
     Fixture fixture;
     using database::Transaction;
     const auto older = fixture.run([&](Transaction& tx) {
-        tx.exec("UPDATE accounts SET balance = 0.02 WHERE id = -2");
+        constexpr auto setBalance = "UPDATE accounts SET balance = 0.02 WHERE id = -2";
+        tx.exec(setBalance);
         const auto first = acceptOrder(tx, limit());
         (void)fixture.orders.rest(tx, activeMarket, first.id);
-        tx.exec(
-            "UPDATE orders SET created_at = '2099-01-01 00:00:00+00' WHERE id = $1",
-            pqxx::params{first.id}
-        );
+        constexpr auto setCreatedAt =
+            "UPDATE orders SET created_at = '2099-01-01 00:00:00+00' WHERE id = $1";
+        tx.exec(setCreatedAt, pqxx::params{first.id});
         return fixture.orders.find(tx, first.id).value();
     });
     const auto newer = fixture.run([&](Transaction& tx) {
@@ -293,6 +293,158 @@ TEST_CASE("History cursor preserves equal timestamps and separates owners", "[po
         fixture.run([&](Transaction& tx) { return fixture.orders.history(tx, seller, 0); }),
         std::invalid_argument
     );
+}
+
+TEST_CASE(
+    "Open-only history filters active orders before the limit and paginates cleanly",
+    "[postgres]"
+) {
+    Fixture fixture;
+    using database::Transaction;
+
+    struct Seeded {
+            OrderId open;
+            OrderId partial;
+    };
+    const auto seeded = fixture.run([&](Transaction& tx) {
+        constexpr auto insertOpen = R"sql(
+                INSERT INTO orders (
+                    user_id, market_id, side, order_type, status, quantity,
+                    filled_quantity, price, matching_pending, created_at
+                )
+                VALUES (
+                    -2, -1, 'SELL', 'LIMIT', 'OPEN', 0.01, 0, 10, false,
+                    '2000-01-01 00:00:00+00'
+                )
+                RETURNING id
+            )sql";
+        constexpr auto insertPartial = R"sql(
+                INSERT INTO orders (
+                    user_id, market_id, side, order_type, status, quantity,
+                    filled_quantity, price, matching_pending, created_at
+                )
+                VALUES (
+                    -2, -1, 'SELL', 'LIMIT', 'PARTIALLY_FILLED', 0.01, 0.004, 9, false,
+                    '2000-01-02 00:00:00+00'
+                )
+                RETURNING id
+            )sql";
+        constexpr auto insertClosed = R"sql(
+                INSERT INTO orders (
+                    user_id, market_id, side, order_type, status, quantity,
+                    filled_quantity, price, matching_pending, created_at
+                )
+                SELECT
+                    -2, -1, 'SELL', 'LIMIT',
+                    CASE g % 3
+                        WHEN 0 THEN 'FILLED'
+                        WHEN 1 THEN 'CANCELED'
+                        ELSE 'REJECTED'
+                    END,
+                    0.01,
+                    CASE WHEN g % 3 = 0 THEN 0.01 ELSE 0 END,
+                    10, false,
+                    TIMESTAMPTZ '2099-01-01 00:00:00+00' + g * INTERVAL '1 second'
+                FROM generate_series(1, 51) AS g
+            )sql";
+        const auto open = tx.exec(insertOpen).one_row()[0].as<OrderId>();
+        const auto partial = tx.exec(insertPartial).one_row()[0].as<OrderId>();
+        tx.exec(insertClosed);
+        return Seeded{open, partial};
+    });
+
+    const auto legacy =
+        fixture.run([&](Transaction& tx) { return fixture.orders.history(tx, seller, 50); });
+    REQUIRE(legacy.size() == 50);
+    bool legacyHasActive = false;
+    for (const auto& order : legacy) {
+        legacyHasActive = legacyHasActive || order.isActive();
+    }
+    CHECK_FALSE(legacyHasActive);
+
+    const auto active = fixture.run([&](Transaction& tx) {
+        return fixture.orders.history(tx, seller, 50, std::nullopt, true);
+    });
+    REQUIRE(active.size() == 2);
+    CHECK(active[0].id == seeded.partial);
+    CHECK(active[0].progress.status == OrderStatus::PartiallyFilled);
+    CHECK(active[1].id == seeded.open);
+    CHECK(active[1].progress.status == OrderStatus::Open);
+
+    const auto limited = fixture.run([&](Transaction& tx) {
+        return fixture.orders.history(tx, seller, 1, std::nullopt, true);
+    });
+    REQUIRE(limited.size() == 1);
+    CHECK(limited.front().id == seeded.partial);
+
+    fixture.run([&](Transaction& tx) {
+        constexpr auto insertMixed = R"sql(
+                INSERT INTO orders (
+                    user_id, market_id, side, order_type, status, quantity,
+                    filled_quantity, price, matching_pending, created_at
+                )
+                SELECT
+                    -2, -1, 'SELL', 'LIMIT',
+                    CASE
+                        WHEN g % 4 = 0 THEN
+                            CASE g % 3
+                                WHEN 0 THEN 'FILLED'
+                                WHEN 1 THEN 'CANCELED'
+                                ELSE 'REJECTED'
+                            END
+                        WHEN g % 5 = 0 THEN 'PARTIALLY_FILLED'
+                        ELSE 'OPEN'
+                    END,
+                    0.01,
+                    CASE
+                        WHEN g % 4 = 0 AND g % 3 = 0 THEN 0.01
+                        WHEN g % 4 <> 0 AND g % 5 = 0 THEN 0.004
+                        ELSE 0
+                    END,
+                    10, false,
+                    TIMESTAMPTZ '2030-01-01 00:00:00+00' + g * INTERVAL '1 minute'
+                FROM generate_series(1, 75) AS g
+            )sql";
+        tx.exec(insertMixed);
+        return 0;
+    });
+
+    const auto expected = fixture.run([&](Transaction& tx) {
+        constexpr auto selectActive = R"sql(
+                SELECT id
+                FROM orders
+                WHERE user_id = $1 AND status IN ('OPEN', 'PARTIALLY_FILLED')
+                ORDER BY created_at DESC, id DESC
+            )sql";
+        const auto rows = tx.exec(selectActive, pqxx::params{seller});
+        std::vector<OrderId> ids;
+        ids.reserve(rows.size());
+        for (const auto row : rows) {
+            ids.push_back(row[0].as<OrderId>());
+        }
+        return ids;
+    });
+    REQUIRE(expected.size() > 50);
+
+    std::vector<OrderId> collected;
+    std::optional<database::OrderHistoryCursor> cursor;
+    for (int guard = 0; guard < 10; ++guard) {
+        const auto page = fixture.run([&](Transaction& tx) {
+            return fixture.orders.history(tx, seller, 50, cursor, true);
+        });
+        for (const auto& order : page) {
+            CHECK(order.userId == seller);
+            CHECK(order.isActive());
+            collected.push_back(order.id);
+        }
+        REQUIRE(collected.size() <= expected.size());
+        if (page.size() < 50) {
+            break;
+        }
+        cursor = database::OrderHistoryCursor{page.back().createdAt, page.back().id};
+    }
+    REQUIRE(collected.size() == expected.size());
+    CHECK(collected == expected);
 }
 
 TEST_CASE("Concurrent fills validate the remainder after taking the market lock", "[postgres]") {
@@ -334,12 +486,14 @@ namespace {
 
     void addSecondMarket(Fixture& fixture) {
         fixture.run([](Transaction& tx) {
-            tx.exec(R"sql(
+            constexpr auto insertAsset = R"sql(
                 INSERT INTO assets VALUES (-3, 'ETH', 'Ether', 8);
-            )sql");
-            tx.exec(R"sql(
+            )sql";
+            constexpr auto insertMarket = R"sql(
                 INSERT INTO markets VALUES (-3, -3, -2, 0.01, 0.001, 0.005, 'ACTIVE');
-            )sql");
+            )sql";
+            tx.exec(insertAsset);
+            tx.exec(insertMarket);
             return true;
         });
     }
@@ -404,8 +558,9 @@ TEST_CASE("Admission failure leaves neither order nor reservation", "[postgres][
     }
     SECTION("Rollback after both inserts") {
         auto result = fixture.runResult([](Transaction& tx) {
+            constexpr auto fail = "SELECT 1 / 0";
             auto accepted = AdmissionService::accept(tx, marketBuy());
-            tx.exec("SELECT 1 / 0");
+            tx.exec(fail);
             return accepted;
         });
         REQUIRE_FALSE(result.has_value());
@@ -421,8 +576,9 @@ TEST_CASE("Two markets contend for the same quote balance", "[postgres][reserve]
     auto held = std::make_shared<std::promise<int>>();
     auto ready = held->get_future();
     auto first = fixture.start([held, gate](Transaction& tx) {
+        constexpr auto backendPid = "SELECT pg_backend_pid()";
         auto accepted = AdmissionService::accept(tx, marketBuy());
-        held->set_value(tx.exec("SELECT pg_backend_pid()").one_row()[0].as<int>());
+        held->set_value(tx.exec(backendPid).one_row()[0].as<int>());
         if (gate.wait_for(5s) != std::future_status::ready) {
             throw std::runtime_error("Admission test timed out");
         }

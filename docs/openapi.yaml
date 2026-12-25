@@ -1116,6 +1116,13 @@ paths:
           in: query
           schema: {type: string}
           description: ID из next_before предыдущей страницы
+        - name: open_only
+          in: query
+          schema: {type: boolean, default: false}
+          description: >-
+            true — только собственные заявки со статусом OPEN или PARTIALLY_FILLED.
+            false или отсутствие параметра — прежняя история всех статусов.
+            Курсор before и формат ответа не меняются.
       responses:
         '200':
           description: До 50 заявок от новых к старым
@@ -1130,7 +1137,7 @@ paths:
                     items:
                       $ref: '#/components/schemas/Order'
                   next_before: {type: string, nullable: true}
-        '400': {description: Некорректный курсор}
+        '400': {description: Некорректный курсор или open_only}
         '401': {description: Требуется действующий access-токен}
         '404': {description: Заявка курсора не найдена}
   /orders/{id}:

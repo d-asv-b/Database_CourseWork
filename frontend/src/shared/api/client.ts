@@ -26,7 +26,7 @@ function requestUrl(endpoint: Endpoint, { path, query }: RequestOptions) {
     const params = new URLSearchParams()
     for (const [key, value] of Object.entries(query ?? {})) {
         if (value !== undefined) {
-            params.set(key, value)
+            params.set(key, String(value))
         }
     }
     return apiBaseUrl + route + (params.size ? `?${params}` : '')
@@ -80,6 +80,36 @@ function isUnauthorized(error: unknown) {
     return error instanceof ApiError && error.status === 401
 }
 
+function isOrder(value: unknown): value is components['schemas']['Order'] {
+    if (typeof value !== 'object' || value === null) {
+        return false
+    }
+
+    const order = value as Record<string, unknown>
+    const stringField = (key: string) => Object.hasOwn(order, key) && typeof order[key] === 'string'
+    const nullableString = (key: string) =>
+        Object.hasOwn(order, key) && (typeof order[key] === 'string' || order[key] === null)
+    const validStatus =
+        typeof order.status === 'string' &&
+        ['OPEN', 'PARTIALLY_FILLED', 'FILLED', 'CANCELED', 'REJECTED'].includes(order.status)
+
+    return (
+        stringField('id') &&
+        (order.id as string).length > 0 &&
+        stringField('market_id') &&
+        (order.side === 'BUY' || order.side === 'SELL') &&
+        (order.order_type === 'LIMIT' || order.order_type === 'MARKET') &&
+        validStatus &&
+        stringField('quantity') &&
+        stringField('filled_quantity') &&
+        stringField('remaining_quantity') &&
+        nullableString('price') &&
+        stringField('created_at') &&
+        nullableString('updated_at') &&
+        typeof order.matching_pending === 'boolean'
+    )
+}
+
 function prepareRequest(method: string, endpoint: Endpoint, options: RequestOptions) {
     const cookies = cookieEndpoints.has(endpoint)
     const url = requestUrl(endpoint, options)
@@ -120,6 +150,15 @@ function prepareRequest(method: string, endpoint: Endpoint, options: RequestOpti
                     response.status,
                     'INVALID_RESPONSE',
                     'Сервер не вернул токен доступа.',
+                    response.headers.get('X-Correlation-Id') ?? '',
+                )
+            }
+
+            if (method === 'POST' && endpoint === '/orders' && !isOrder(data)) {
+                throw new ApiError(
+                    response.status,
+                    'INVALID_RESPONSE',
+                    'Сервер вернул некорректный ответ по заявке.',
                     response.headers.get('X-Correlation-Id') ?? '',
                 )
             }
@@ -227,6 +266,7 @@ export function createApiClient({ accessToken, onExpired, verifyProfile }: Clien
         const { signal } = options
         const original = accessToken
         const startedIn = generation
+        const replayable = !(method === 'POST' && endpoint === '/orders')
         let result: unknown
 
         try {
@@ -243,10 +283,22 @@ export function createApiClient({ accessToken, onExpired, verifyProfile }: Clien
 
             if (original === accessToken) {
                 const rotation = startedIn.rotation ?? refresh()
-                await waitForRefresh(rotation, signal)
+                try {
+                    await waitForRefresh(rotation, signal)
+                } catch (refreshError) {
+                    checkAbort(signal)
+                    // Явный 401 на POST /orders остаётся отказом авторизации, а не неизвестным исходом.
+                    if (!replayable) {
+                        throw error
+                    }
+                    throw refreshError
+                }
             }
 
-            if (closed || !accessToken) {
+            checkAbort(signal)
+
+            // Отказ авторизации подтверждён сервером: повторять запись нельзя, даже если refresh удался.
+            if (!replayable || closed || !accessToken) {
                 throw error
             }
 
