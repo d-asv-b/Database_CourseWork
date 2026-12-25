@@ -1,7 +1,7 @@
 name: Docker recovery
 on:
   push:
-    branches: [r04-deployment]
+    branches: [master, r04-deployment]
     paths: ['deploy/**', '.github/workflows/recovery.yml']
   workflow_dispatch:
 permissions:

@@ -29,13 +29,29 @@ dc up -d --wait api edge
 dc ps
 ```
 
-Для localhost скопируйте публичный корневой сертификат Caddy из доверенного
-контейнера. Для публичного домена используйте обычное доверие ОС и
-`curl -fsS "https://$SITE_HOST/ready"`. Не отключайте проверку сертификатов.
+Caddy создаёт локальный корневой сертификат не мгновенно, а при первом выпуске
+сертификата для сайта. У edge нет healthcheck, поэтому `dc up --wait` не ждёт
+готовности CA. Для localhost дождитесь появления корневого сертификата
+локального CA и скопируйте его из доверенного контейнера. Для публичного
+домена используйте обычное доверие ОС и `curl -fsS "https://$SITE_HOST/ready"`.
+Не отключайте проверку сертификатов.
 
 ```bash
-dc cp edge:/data/caddy/pki/authorities/local/root.crt deploy/secrets/local-ca.crt
-curl -fsS --cacert deploy/secrets/local-ca.crt https://localhost/ready
+rm -f deploy/secrets/local-ca.crt
+for attempt in $(seq 1 60); do
+    if dc cp edge:/data/caddy/pki/authorities/local/root.crt \
+        deploy/secrets/local-ca.crt 2>/dev/null &&
+        test -s deploy/secrets/local-ca.crt; then
+        break
+    fi
+    if [ "$attempt" -eq 60 ]; then
+        echo 'Caddy root CA не появился' >&2
+        exit 1
+    fi
+    sleep 1
+done
+curl -fsS --retry 10 --retry-all-errors --retry-delay 1 \
+    --cacert deploy/secrets/local-ca.crt https://localhost/ready
 ```
 
 Ожидается status=ready. Caddy раздаёт UI, обслуживает HTTPS и проксирует
@@ -43,6 +59,128 @@ curl -fsS --cacert deploy/secrets/local-ca.crt https://localhost/ready
 обмен с БД идёт внутри закрытой сети проекта. Допускайте к Docker, диску,
 сетям и резервным копиям только доверенных операторов. Включите шифрование
 диска и внешнего хранилища. Логику CORS и Secure cookie не отключайте.
+
+## Внешний Traefik
+
+Если на хосте уже работает внешний Traefik, добавьте к основному файлу
+необязательный `deploy/compose.traefik.yaml`. Без него основной режим не
+меняется. Для тегов `!reset` и `!override` нужен Docker Compose 2.24.4 или
+новее; проверьте `docker compose version`. Пример проверен на 5.8.1.
+
+Внешний Traefik должен быть подключён к пользовательской сети Docker. По
+умолчанию это сеть `traefik`, другое имя задаётся `TRAEFIK_NETWORK`; сеть
+должна существовать до запуска. В статической конфигурации Traefik задайте
+entrypoint для HTTPS (по умолчанию в метках `websecure`) и certificate
+resolver (по умолчанию `letsencrypt`). Имена переопределяются
+`TRAEFIK_ENTRYPOINT` и `TRAEFIK_CERT_RESOLVER`. TLS завершает Traefik, а
+правило `Host(...)` направляет запросы на `exchange-edge:80` по явно
+указанной сети и порту. DNS домена `SITE_HOST` должен указывать на Traefik,
+а не на edge.
+
+Override снимает публикацию портов edge через `ports: !reset []` и не
+публикует api и db. Edge подключается к закрытой сети проекта и внешней сети
+Traefik, получает `SITE_HOST=:80` и слушает HTTP только внутри сети. API
+сохраняет `SERVER_CORS_ORIGIN=https://${SITE_HOST}` и
+`AUTH_SECURE_COOKIE=true`: браузер работает с внешним HTTPS. `SITE_HOST`
+обязателен, чтобы не опубликовать случайный localhost.
+
+```bash
+export SITE_HOST=exchange.example.com RELEASE_TAG=$(git rev-parse --short HEAD)
+export TRAEFIK_NETWORK=traefik TRAEFIK_ENTRYPOINT=websecure
+export TRAEFIK_CERT_RESOLVER=letsencrypt
+dc() { docker compose -p exchange-release -f deploy/compose.yaml \
+    -f deploy/compose.traefik.yaml "$@"; }
+bash deploy/init.sh
+dc --profile ops config -q
+dc --profile ops build api ops edge
+dc up -d --wait db
+dc run --rm -T ops migrate
+dc up -d --wait api edge
+dc ps
+curl -fsS "https://$SITE_HOST/ready"
+```
+
+Ожидается status=ready. У db, api и edge не должно быть опубликованных
+портов на хосте. Traefik должен увидеть router `exchange`; если контейнер
+не обнаружен, проверьте, что Traefik и edge подключены к одной внешней сети
+и метка `traefik.docker.network` указывает её.
+
+### Сборка трёх образов
+
+`dc --profile ops build api ops edge` собирает три образа из
+`deploy/Dockerfile` с общим контекстом (корень репозитория) и разными target.
+Первый stage `build` компилирует backend с vcpkg и CMake, BuildKit
+переиспользует его для api и ops. Target `api` добавляет бинарник
+`exchange_backend` в Ubuntu 24.04 и запускает его от UID 10001. Сервис `ops`
+(профиль `ops`, образ `exchange-tools`) собирает target `tools` на
+`postgres:18-trixie`: миграции, резервные операции и `exchange_scenario`.
+Target `edge` собирает frontend на Node 24 (`npm ci` и `npm run build` по
+`docs/openapi.yaml`) и кладёт статику в Caddy 2; он же проксирует `/api/*`,
+`/health` и `/ready` на api. Тег `RELEASE_TAG` должен быть одинаковым при
+сборке и запуске, иначе Compose возьмёт другой образ или попытается его
+собрать. Образ db не собирается и берётся из `postgres:18-trixie`.
+
+## Первый администратор
+
+Миграции создают роли TRADER (0) и ADMIN (15), но не назначают ADMIN
+пользователям. Регистрация всегда выдаёт только TRADER, независимо от
+порядка и числа аккаунтов. Автоматического повышения первого
+зарегистрированного нет. Назначайте ADMIN только подтверждённому аккаунту.
+
+Зарегистрируйте нужный аккаунт через UI или `/api/v1/auth/register` и
+убедитесь, что его email подтверждён владельцем. Затем задайте этот email
+в `ADMIN_EMAIL` и выполните назначение от owner через одноразовый ops.
+Команда завершится ошибкой, если аккаунт не найден или заблокирован.
+Повторный запуск безопасен: существующая связь роли не дублируется.
+
+```bash
+export ADMIN_EMAIL=admin@example.com
+dc run --rm -T -e ADMIN_EMAIL="$ADMIN_EMAIL" --entrypoint bash ops -c '
+    set -euo pipefail
+    export PGPASSWORD="$(cat /run/secrets/owner_password)"
+    exec psql -X -v ON_ERROR_STOP=1 -v email="$ADMIN_EMAIL"
+' <<'SQL'
+BEGIN;
+SELECT set_config('bootstrap.email', :'email', true) AS bootstrap_email \gset
+DO $$
+DECLARE
+    target bigint;
+BEGIN
+    SELECT id INTO STRICT target
+    FROM users
+    WHERE email = current_setting('bootstrap.email') AND status = 'ACTIVE';
+    INSERT INTO user_roles (user_id, role_id)
+    SELECT target, id FROM roles WHERE name = 'ADMIN'
+    ON CONFLICT (user_id, role_id) DO NOTHING;
+END $$;
+COMMIT;
+SQL
+```
+
+Проверьте, что ADMIN назначен только подтверждённому аккаунту.
+
+```bash
+dc run --rm -T --entrypoint bash ops -c '
+    set -euo pipefail
+    export PGPASSWORD="$(cat /run/secrets/owner_password)"
+    exec psql -X -v ON_ERROR_STOP=1
+' <<'SQL'
+SELECT u.email, u.status, r.name, r.permission_code
+FROM users u
+JOIN user_roles ur ON ur.user_id = u.id
+JOIN roles r ON r.id = ur.role_id
+WHERE r.name = 'ADMIN'
+ORDER BY u.email;
+SQL
+```
+
+API читает роли и статус из БД при каждом запросе, поэтому новая роль
+действует и для уже выданного access-токена. Но интерфейс запрашивает
+профиль `/api/v1/auth/me` при входе и восстановлении сессии. После
+назначения обновите страницу или выйдите и войдите снова, чтобы получить
+обновлённый профиль с ADMIN. При восстановлении из копии роли уже входят
+в дамп; повторяйте назначение только для нового стенда или намеренной
+ротации администраторов.
 
 ## Полномочия и остановка
 
