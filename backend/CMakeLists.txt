@@ -122,6 +122,7 @@ add_executable(exchange_backend
     src/db/analytics.cpp
     src/api/accounts.cpp
     src/api/orders.cpp
+    src/api/notifications.cpp
     src/api/simulation.cpp
     src/main.cpp
 
