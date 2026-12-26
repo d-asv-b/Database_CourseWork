@@ -39,6 +39,9 @@ async function openProfile(page: Page, profile: Profile, path = '/admin') {
         if (pathname === '/api/v1/accounts') {
             return route.fulfill({ json: [] })
         }
+        if (pathname === '/api/v1/assets') {
+            return route.fulfill({ json: { items: [], next_after: null } })
+        }
         if (pathname === '/api/v1/simulation/state') {
             return route.fulfill({ json: { state: 'STOPPED' } })
         }

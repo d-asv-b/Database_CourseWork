@@ -8,6 +8,7 @@ import { AuthLayout } from '@/layouts/AuthLayout'
 import { MainLayout } from '@/layouts/MainLayout'
 import { ConnectionPage } from '@/pages/ConnectionPage'
 import { SettingsPage } from '@/pages/SettingsPage'
+import { AssetsPage } from '@/pages/admin/AssetsPage'
 import { SectionPage } from '@/pages/SectionPage'
 import { TradePage } from '@/pages/TradePage'
 import { RequireAuth, RequireGuest, RequirePermission } from './guards'
@@ -58,7 +59,13 @@ export function AppRoutes() {
                                     >
                                         <Route
                                             path={section.path}
-                                            element={<AdminSectionStub title={section.label} />}
+                                            element={
+                                                section.path === 'assets' ? (
+                                                    <AssetsPage />
+                                                ) : (
+                                                    <AdminSectionStub title={section.label} />
+                                                )
+                                            }
                                         />
                                     </Route>
                                 ))}

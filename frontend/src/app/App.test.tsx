@@ -426,23 +426,25 @@ it.each(['/', '/login', '/register'])(
 )
 
 it.each(adminUrls)('denies admin URL %s for a trader', async (path) => {
-    setup(path, 0)
+    const { fetch } = setup(path, 0)
 
     await screen.findByRole('heading', { name: /403/ })
     expect(location.pathname).toBe('/403')
     expect(within(primaryNav()).queryByRole('link', { name: 'Управление' })).toBeNull()
     expect(screen.queryByRole('navigation', { name: 'Разделы управления' })).toBeNull()
+    expect(fetch.mock.calls.some(([url]) => String(url).endsWith('/assets'))).toBe(false)
 })
 
 it('grants bit-based sections to a full mask without ADMIN but not analytics', async () => {
     const { fetch } = setup('/admin', 15)
+    fetch.mockImplementation(catalogResponse)
 
     await screen.findByRole('heading', { name: 'Управление' })
     await waitFor(() => expect(location.pathname).toBe('/admin/assets'))
     await screen.findByRole('heading', { name: 'Активы' })
     expect(navLabels(adminNav())).toEqual(['Активы', 'Рынки', 'Симуляция', 'Счета пользователей'])
     expect(within(primaryNav()).getByRole('link', { name: 'Управление' })).toBeDefined()
-    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(fetch).toHaveBeenCalledTimes(3)
 })
 
 it('denies /admin/analytics without the ADMIN role even with a full mask', async () => {
@@ -456,13 +458,14 @@ it('denies /admin/analytics without the ADMIN role even with a full mask', async
 
 it('redirects the admin index to the first available section', async () => {
     const { fetch } = setup('/admin', 15, denied(), freshUserId(), ['ADMIN'])
+    fetch.mockImplementation(catalogResponse)
 
     await screen.findByRole('heading', { name: 'Управление' })
     await waitFor(() => expect(location.pathname).toBe('/admin/assets'))
     await screen.findByRole('heading', { name: 'Активы' })
     expect(navLabels(adminNav())).toEqual(adminSections.map(({ label }) => label))
     expect(within(primaryNav()).getByRole('link', { name: 'Управление' })).toBeDefined()
-    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(fetch).toHaveBeenCalledTimes(3)
 })
 
 it('gives an ADMIN role without permission bits access to analytics only', async () => {
@@ -481,6 +484,7 @@ it('gives an ADMIN role without permission bits access to analytics only', async
 
 it('shows only sections available for partial admin rights', async () => {
     const { fetch } = setup('/admin', 2, denied(), freshUserId(), ['TRADER'])
+    fetch.mockImplementation(catalogResponse)
 
     await screen.findByRole('heading', { name: 'Управление' })
     await waitFor(() => expect(location.pathname).toBe('/admin/assets'))
@@ -490,13 +494,14 @@ it('shows only sections available for partial admin rights', async () => {
         within(adminNav()).getByRole('link', { name: 'Активы' }).getAttribute('aria-current'),
     ).toBe('page')
     expect(within(primaryNav()).getByRole('link', { name: 'Управление' })).toBeDefined()
-    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(fetch).toHaveBeenCalledTimes(3)
 })
 
 it.each(adminSections)(
     'opens $label directly for an administrator and marks its link active',
     async ({ path, label }) => {
         const { fetch } = setup(`/admin/${path}`, 15, denied(), freshUserId(), ['ADMIN'])
+        fetch.mockImplementation(catalogResponse)
 
         await screen.findByRole('heading', { name: 'Управление' })
         await screen.findByRole('heading', { name: label })
@@ -504,9 +509,29 @@ it.each(adminSections)(
         expect(
             within(adminNav()).getByRole('link', { name: label }).getAttribute('aria-current'),
         ).toBe('page')
-        expect(fetch).toHaveBeenCalledTimes(2)
+        expect(fetch).toHaveBeenCalledTimes(path === 'assets' ? 3 : 2)
     },
 )
+
+it('opens the asset registry with its create action for a permitted administrator', async () => {
+    const { fetch } = setup('/admin/assets', 2)
+    fetch.mockImplementation(catalogResponse)
+
+    await screen.findByRole('heading', { name: 'Управление' })
+    expect(await screen.findByRole('button', { name: 'Создать актив' })).toBeDefined()
+    expect(screen.getByRole('heading', { name: 'Активы', level: 2 })).toBeDefined()
+    expect(await screen.findByRole('table', { name: 'Справочник активов' })).toBeDefined()
+    expect(fetch.mock.calls.filter(([url]) => String(url).endsWith('/assets'))).toHaveLength(1)
+})
+
+it('does not request assets for an admin without the assets permission', async () => {
+    const { fetch } = setup('/admin/markets', 1)
+    fetch.mockImplementation(catalogResponse)
+
+    await screen.findByRole('heading', { name: 'Рынки' })
+    expect(screen.queryByRole('button', { name: 'Создать актив' })).toBeNull()
+    expect(fetch.mock.calls.some(([url]) => String(url).endsWith('/assets'))).toBe(false)
+})
 
 it.each(adminSections.filter(({ bit }) => bit > 0))(
     'blocks /admin/$path independently without mounting its content',
