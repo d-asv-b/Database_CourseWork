@@ -1,4 +1,4 @@
-## Покрытие строк backend — 82.6% (4737 из 5738)
+## Покрытие строк backend — 82.6% (4738 из 5738)
 
 | Файл в `backend/src` | Покрыто строк | Покрытие |
 |---|---:|---:|
@@ -32,7 +32,7 @@
 | `app/metrics.cpp` | 108/111 | 97.3% |
 | `catalog/catalog.hpp` | 2/4 | 50.0% |
 | `catalog/catalog_service.cpp` | 122/133 | 91.7% |
-| `conversion/domain_text.cpp` | 75/78 | 96.2% |
+| `conversion/domain_text.cpp` | 76/78 | 97.4% |
 | `conversion/domain_text.hpp` | 16/16 | 100.0% |
 | `conversion/utf8.hpp` | 28/36 | 77.8% |
 | `db/account_repository.cpp` | 38/43 | 88.4% |
