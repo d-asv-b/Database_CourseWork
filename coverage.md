@@ -1,8 +1,8 @@
-## Покрытие строк backend — 85.1% (4608 из 5412)
+## Покрытие строк backend — 85.2% (4738 из 5563)
 
 | Файл в `backend/src` | Покрыто строк | Покрытие |
 |---|---:|---:|
-| `api/accounts.cpp` | 44/44 | 100.0% |
+| `api/accounts.cpp` | 75/86 | 87.2% |
 | `api/analytics.cpp` | 69/69 | 100.0% |
 | `api/api.cpp` | 0/73 | 0.0% |
 | `api/api.hpp` | 0/1 | 0.0% |
@@ -19,11 +19,11 @@
 | `api/http.cpp` | 129/166 | 77.7% |
 | `api/http.hpp` | 22/24 | 91.7% |
 | `api/market_data.cpp` | 178/193 | 92.2% |
-| `api/orders.cpp` | 178/207 | 86.0% |
+| `api/orders.cpp` | 181/210 | 86.2% |
 | `api/registration.cpp` | 42/43 | 97.7% |
 | `api/registration_error.cpp` | 11/11 | 100.0% |
 | `api/simulation.cpp` | 32/36 | 88.9% |
-| `api/transfers.cpp` | 61/82 | 74.4% |
+| `api/transfers.cpp` | 64/85 | 75.3% |
 | `app/app.cpp` | 0/54 | 0.0% |
 | `app/config.cpp` | 16/135 | 11.9% |
 | `app/config.hpp` | 5/5 | 100.0% |
@@ -34,7 +34,7 @@
 | `conversion/domain_text.cpp` | 76/78 | 97.4% |
 | `conversion/domain_text.hpp` | 16/16 | 100.0% |
 | `conversion/utf8.hpp` | 28/36 | 77.8% |
-| `db/account_repository.cpp` | 31/35 | 88.6% |
+| `db/account_repository.cpp` | 38/43 | 88.4% |
 | `db/analytics.cpp` | 19/20 | 95.0% |
 | `db/catalog_repository.cpp` | 87/90 | 96.7% |
 | `db/connection.cpp` | 12/22 | 54.5% |
@@ -71,16 +71,17 @@
 | `main.cpp` | 0/13 | 0.0% |
 | `matching/order_book.cpp` | 90/100 | 90.0% |
 | `matching/order_book.hpp` | 6/6 | 100.0% |
-| `oms/admission.cpp` | 34/40 | 85.0% |
+| `oms/account_block.cpp` | 80/87 | 92.0% |
+| `oms/admission.cpp` | 36/42 | 85.7% |
 | `oms/cancellation.cpp` | 33/40 | 82.5% |
 | `oms/market_queue.cpp` | 190/202 | 94.1% |
 | `oms/market_queue.hpp` | 23/28 | 82.1% |
 | `oms/order.cpp` | 59/59 | 100.0% |
-| `oms/placement.cpp` | 203/268 | 75.7% |
+| `oms/placement.cpp` | 205/270 | 75.9% |
 | `oms/recovery.cpp` | 40/49 | 81.6% |
 | `oms/settlement.cpp` | 138/143 | 96.5% |
 | `simulation/controller.cpp` | 115/143 | 80.4% |
 | `simulation/generator.cpp` | 83/88 | 94.3% |
-| `simulation/scenario.cpp` | 142/168 | 84.5% |
+| `simulation/scenario.cpp` | 142/170 | 83.5% |
 | `simulation/simulator.cpp` | 97/111 | 87.4% |
-| `transfers/transfer_service.cpp` | 49/58 | 84.5% |
+| `transfers/transfer_service.cpp` | 51/60 | 85.0% |
