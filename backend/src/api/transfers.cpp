@@ -44,6 +44,13 @@ namespace exchange::server {
                             "ASSET_NOT_FOUND",
                             "Asset not found."
                         );
+                    case transfers::Error::AccountBlocked:
+                        return http::error(
+                            request,
+                            k409Conflict,
+                            "ACCOUNT_BLOCKED",
+                            "This account is blocked."
+                        );
                     case transfers::Error::KeyConflict:
                         return http::error(
                             request,

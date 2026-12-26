@@ -143,6 +143,13 @@ namespace exchange::server {
                         "INVALID_ORDER",
                         "Order cannot be accepted under the market rules."
                     );
+                case oms::PlacementError::AccountBlocked:
+                    return http::error(
+                        request,
+                        k409Conflict,
+                        "ACCOUNT_BLOCKED",
+                        "An account for this market is blocked."
+                    );
                 case oms::PlacementError::InsufficientFunds:
                     return http::error(
                         request,

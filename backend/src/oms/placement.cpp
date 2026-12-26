@@ -101,6 +101,8 @@ namespace exchange::oms {
                         return PlacementError::MarketNotFound;
                     case AdmissionError::InvalidOrder:
                         return PlacementError::InvalidOrder;
+                    case AdmissionError::AccountBlocked:
+                        return PlacementError::AccountBlocked;
                     case AdmissionError::InsufficientFunds:
                         return PlacementError::InsufficientFunds;
                     case AdmissionError::PendingOrder:

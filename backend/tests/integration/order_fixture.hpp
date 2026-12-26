@@ -105,7 +105,8 @@ namespace exchange::test::orders {
                       "0005_finance.sql",
                       "0006_orders_market_history.sql",
                       "0010_simulation.sql",
-                      "0011_order_requests.sql"}) {
+                      "0011_order_requests.sql",
+                      "0012_account_block.sql"}) {
                     std::ifstream stream(std::string(MIGRATIONS_DIR) + "/" + file);
                     REQUIRE(stream.is_open());
                     tx.exec(std::string(std::istreambuf_iterator<char>{stream}, {}));

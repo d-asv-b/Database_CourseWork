@@ -17,6 +17,7 @@ namespace exchange::database {
             types::Amount balance;
             types::Amount reserved;
             types::Amount available;
+            bool blocked{};
     };
 
     class AccountRepository {
@@ -25,6 +26,13 @@ namespace exchange::database {
             static types::AccountId
             getOrCreate(Transaction& tx, std::optional<types::UserId> owner, types::AssetId asset);
 
+            static bool blocked(Transaction& tx, types::AccountId account);
+            static bool tradingBlocked(
+                Transaction& tx,
+                types::UserId owner,
+                types::AssetId base,
+                types::AssetId quote
+            );
             static std::vector<AccountView> list(Transaction& tx, types::UserId owner);
     };
 }

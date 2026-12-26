@@ -33,11 +33,32 @@ namespace exchange::database {
             .as<AccountId>();
     }
 
+    bool AccountRepository::blocked(Transaction& tx, AccountId account) {
+        constexpr auto query = "SELECT blocked FROM accounts WHERE id = $1";
+        return tx.exec(query, pqxx::params{account}).one_row()[0].as<bool>();
+    }
+
+    bool AccountRepository::tradingBlocked(
+        Transaction& tx,
+        UserId owner,
+        AssetId base,
+        AssetId quote
+    ) {
+        // Изменение блокировки владельца несовместимо с приёмом новой заявки.
+        constexpr auto guard = "SELECT id FROM users WHERE id = $1 FOR SHARE";
+        tx.exec(guard, pqxx::params{owner});
+
+        constexpr auto query = R"sql(
+            SELECT 1 FROM accounts
+            WHERE user_id = $1 AND asset_id IN ($2, $3) AND blocked
+        )sql";
+        return !tx.exec(query, pqxx::params{owner, base, quote}).empty();
+    }
+
     std::vector<AccountView> AccountRepository::list(Transaction& tx, UserId owner) {
-        const auto rows = tx.exec(
-            R"sql(
+        constexpr auto query = R"sql(
                 SELECT a.id, a.asset_id, s.symbol, a.balance, r.reserved,
-                       a.balance - r.reserved AS available
+                       a.balance - r.reserved AS available, a.blocked
                 FROM accounts a
                 JOIN assets s ON s.id = a.asset_id
                 CROSS JOIN LATERAL (
@@ -47,9 +68,8 @@ namespace exchange::database {
                 ) r
                 WHERE a.user_id = $1 AND a.account_type = 'USER'
                 ORDER BY a.asset_id
-            )sql",
-            pqxx::params{owner}
-        );
+            )sql";
+        const auto rows = tx.exec(query, pqxx::params{owner});
 
         std::vector<AccountView> accounts;
         accounts.reserve(rows.size());
@@ -64,7 +84,8 @@ namespace exchange::database {
                  row[2].as<std::string>(),
                  row[3].as<Amount>(),
                  row[4].as<Amount>(),
-                 available}
+                 available,
+                 row[6].as<bool>()}
             );
         }
         return accounts;

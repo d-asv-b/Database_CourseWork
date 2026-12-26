@@ -20,6 +20,7 @@ namespace exchange::oms {
         MarketNotFound,
         InvalidOrder,
         PendingOrder,
+        AccountBlocked,
         InsufficientFunds
     };
 

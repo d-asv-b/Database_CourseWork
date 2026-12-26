@@ -36,6 +36,10 @@ function AccountActions({
     const depositKey = `row:DEPOSIT:${account.asset_id}`
     const withdrawKey = `row:WITHDRAW:${account.asset_id}`
 
+    if (account.blocked) {
+        return <span className="text-sm text-destructive">Заблокирован</span>
+    }
+
     return (
         <div className="flex flex-nowrap gap-1">
             <Button

@@ -68,7 +68,7 @@ namespace exchange::app {
         server::registerMarketDataRoutes(_db, _sessions);
         server::registerMetricsRoute(_sessions);
         server::registerIdentityRoute(_registration);
-        server::registerAccountRoute(_db, _sessions);
+        server::registerAccountRoute(_db, _sessions, _marketQueue);
         server::registerTransferRoutes(_db, _sessions);
         server::registerSimulationRoutes(_simulation, _sessions);
         server::registerOrderRoutes(_db, _marketQueue, _sessions);

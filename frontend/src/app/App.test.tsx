@@ -394,6 +394,7 @@ const adminSections = [
     { path: 'assets', label: 'Активы', bit: 2 },
     { path: 'markets', label: 'Рынки', bit: 1 },
     { path: 'simulation', label: 'Симуляция', bit: 8 },
+    { path: 'accounts', label: 'Счета пользователей', bit: 4 },
 ]
 
 const adminUrls = [
@@ -442,44 +443,17 @@ it.each(adminUrls)('denies admin URL %s for a trader', async (path) => {
     expect(fetch.mock.calls.some(([url]) => String(url).endsWith('/assets'))).toBe(false)
 })
 
-it('grants only the three bit-based sections to a full mask without ADMIN', async () => {
+it('grants only the four bit-based sections to a full mask without ADMIN', async () => {
     const { fetch } = setup('/admin', 15)
     fetch.mockImplementation(catalogResponse)
 
     await screen.findByRole('heading', { name: 'Управление' })
     await waitFor(() => expect(location.pathname).toBe('/admin/assets'))
     await screen.findByRole('heading', { name: 'Активы' })
-    expect(navLabels(adminNav())).toEqual(['Активы', 'Рынки', 'Симуляция'])
+    expect(navLabels(adminNav())).toEqual(['Активы', 'Рынки', 'Симуляция', 'Счета пользователей'])
     expect(within(primaryNav()).getByRole('link', { name: 'Управление' })).toBeDefined()
     expect(fetch).toHaveBeenCalledTimes(3)
 })
-
-it.each(['/admin/accounts'])(
-    'treats removed admin URL %s as not found without API requests',
-    async (path) => {
-        const { fetch } = setup(path, 15, denied(), freshUserId(), ['ADMIN'])
-
-        await screen.findByRole('heading', { name: /404/ })
-        expect(location.pathname).toBe(path)
-        expect(screen.queryByRole('heading', { name: 'Аналитика' })).toBeNull()
-        expect(screen.queryByRole('heading', { name: 'Счета пользователей' })).toBeNull()
-        expect(screen.queryByRole('navigation', { name: 'Разделы управления' })).toBeNull()
-        expect(fetch).toHaveBeenCalledTimes(2)
-    },
-)
-
-it.each(['/admin/accounts'])(
-    'treats removed admin URL %s as not found for a guest without API requests',
-    async (path) => {
-        const { fetch } = setup(path)
-
-        await screen.findByRole('heading', { name: /404/ })
-        expect(location.pathname).toBe(path)
-        expect(screen.queryByRole('heading', { name: 'Аналитика' })).toBeNull()
-        expect(screen.queryByRole('heading', { name: 'Счета пользователей' })).toBeNull()
-        expect(fetch).toHaveBeenCalledTimes(1)
-    },
-)
 
 it('redirects the admin index to the first available section', async () => {
     const { fetch } = setup('/admin', 15, denied(), freshUserId(), ['ADMIN'])
@@ -506,16 +480,6 @@ it('denies analytics even with all bits when the role is missing', async () => {
     const { fetch } = setup('/admin/analytics', 15)
 
     await screen.findByRole('heading', { name: /403/ })
-    expect(fetch).toHaveBeenCalledTimes(2)
-})
-
-it('denies ReadAnyAccount alone and hides the admin menu', async () => {
-    const { fetch } = setup('/admin', 4)
-
-    await screen.findByRole('heading', { name: /403/ })
-    expect(location.pathname).toBe('/403')
-    expect(screen.queryByRole('navigation', { name: 'Разделы управления' })).toBeNull()
-    expect(within(primaryNav()).queryByRole('link', { name: 'Управление' })).toBeNull()
     expect(fetch).toHaveBeenCalledTimes(2)
 })
 
