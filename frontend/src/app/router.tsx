@@ -1,15 +1,21 @@
 import { lazy, Suspense, type ComponentType } from 'react'
 import { Navigate, Route, Routes } from 'react-router'
-import { adminSections, availableAdminSections, canAccessAdmin } from '@/features/auth/permissions'
+import {
+    adminSections,
+    availableAdminSections,
+    canAccessAdmin,
+    type AdminSectionPath,
+} from '@/features/auth/permissions'
 import { SessionBoundary } from '@/features/auth/session/SessionBoundary'
 import { useAuth } from '@/features/auth/session/useAuth'
-import { AdminLayout, AdminSectionStub } from '@/layouts/AdminLayout'
+import { AdminLayout } from '@/layouts/AdminLayout'
 import { AuthLayout } from '@/layouts/AuthLayout'
 import { MainLayout } from '@/layouts/MainLayout'
 import { ConnectionPage } from '@/pages/ConnectionPage'
 import { SettingsPage } from '@/pages/SettingsPage'
 import { AssetsPage } from '@/pages/admin/AssetsPage'
 import { MarketsPage } from '@/pages/admin/MarketsPage'
+import { SimulationPage } from '@/pages/admin/SimulationPage'
 import { SectionPage } from '@/pages/SectionPage'
 import { TradePage } from '@/pages/TradePage'
 import { RequireAuth, RequireGuest, RequirePermission } from './guards'
@@ -20,10 +26,10 @@ const WalletPage = lazy(() =>
     import('@/pages/WalletPage').then((module) => ({ default: module.WalletPage })),
 )
 
-// Реальные страницы разделов; остальные разделы пока получают заглушку.
-const adminPages: Readonly<Partial<Record<string, ComponentType>>> = {
+const adminPages: Readonly<Record<AdminSectionPath, ComponentType>> = {
     assets: AssetsPage,
     markets: MarketsPage,
+    simulation: SimulationPage,
 }
 
 function AdminIndex() {
@@ -69,16 +75,7 @@ export function AppRoutes() {
                                                 <RequirePermission check={section.canAccess} />
                                             }
                                         >
-                                            <Route
-                                                path={section.path}
-                                                element={
-                                                    Page ? (
-                                                        <Page />
-                                                    ) : (
-                                                        <AdminSectionStub title={section.label} />
-                                                    )
-                                                }
-                                            />
+                                            <Route path={section.path} element={<Page />} />
                                         </Route>
                                     )
                                 })}

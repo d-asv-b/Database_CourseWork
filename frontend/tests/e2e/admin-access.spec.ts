@@ -9,13 +9,13 @@ const sections = [
     { href: '/admin/assets', label: 'Активы' },
     { href: '/admin/markets', label: 'Рынки' },
     { href: '/admin/simulation', label: 'Симуляция' },
-    { href: '/admin/analytics', label: 'Аналитика' },
-    { href: '/admin/accounts', label: 'Счета пользователей' },
 ] as const
 
 type Section = (typeof sections)[number]
 
-const [assets, markets, simulation, analytics, accounts] = sections
+const [assets, markets, simulation] = sections
+
+const removedSections = ['/admin/analytics', '/admin/accounts'] as const
 
 async function openProfile(page: Page, profile: Profile, path = '/admin') {
     const user = {
@@ -75,18 +75,22 @@ async function expectLinks(page: Page, expected: readonly Section[]) {
     }
 }
 
+async function expectForbidden(page: Page, path: string) {
+    await page.goto(path)
+    await expect(page).toHaveURL('/403')
+    await expect(page.getByRole('heading', { name: /403/ })).toBeVisible()
+}
+
 test('redirects /admin to the first available section and keeps partial rights', async ({
     page,
 }) => {
     await openProfile(page, { roles: ['TRADER'], permissions: 1 | 4 | 8 })
 
     await expectSection(page, markets)
-    await expectLinks(page, [markets, simulation, accounts])
+    await expectLinks(page, [markets, simulation])
     await expect(page.getByRole('link', { name: 'Управление', exact: true })).toBeVisible()
 
-    await page.goto('/admin/assets')
-    await expect(page).toHaveURL('/403')
-    await expect(page.getByRole('heading', { name: /403/ })).toBeVisible()
+    await expectForbidden(page, '/admin/assets')
 
     await page.goto('/admin')
     await expectSection(page, markets)
@@ -98,37 +102,21 @@ const accessCases: {
     name: string
     profile: Profile
     allowed: Section[]
-    denied: Section
 }[] = [
     {
         name: 'ManageAssets (2)',
         profile: { roles: ['TRADER'], permissions: 2 },
         allowed: [assets],
-        denied: analytics,
     },
     {
         name: 'ManageMarkets (1)',
         profile: { roles: ['TRADER'], permissions: 1 },
         allowed: [markets],
-        denied: assets,
     },
     {
         name: 'ManageSimulation (8)',
         profile: { roles: ['TRADER'], permissions: 8 },
         allowed: [simulation],
-        denied: accounts,
-    },
-    {
-        name: 'ReadAnyAccount (4)',
-        profile: { roles: ['TRADER'], permissions: 4 },
-        allowed: [accounts],
-        denied: simulation,
-    },
-    {
-        name: 'ADMIN role with zero permissions',
-        profile: { roles: ['ADMIN'], permissions: 0 },
-        allowed: [analytics],
-        denied: assets,
     },
 ]
 
@@ -140,11 +128,55 @@ for (const item of accessCases) {
         await expectLinks(page, item.allowed)
         await expect(page.getByRole('link', { name: 'Управление', exact: true })).toBeVisible()
 
-        await page.goto(item.denied.href)
-        await expect(page).toHaveURL('/403')
-        await expect(page.getByRole('heading', { name: /403/ })).toBeVisible()
+        for (const section of sections) {
+            if (!item.allowed.includes(section)) {
+                await expectForbidden(page, section.href)
+            }
+        }
     })
 }
+
+const noAccessCases: { name: string; profile: Profile }[] = [
+    {
+        name: 'ReadAnyAccount (4) only',
+        profile: { roles: ['TRADER'], permissions: 4 },
+    },
+    {
+        name: 'ADMIN role with zero permissions',
+        profile: { roles: ['ADMIN'], permissions: 0 },
+    },
+]
+
+for (const item of noAccessCases) {
+    test(`denies the admin panel for ${item.name}`, async ({ page }) => {
+        await openProfile(page, item.profile)
+
+        await expect(page).toHaveURL('/403')
+        await expect(page.getByRole('heading', { name: /403/ })).toBeVisible()
+
+        await expectForbidden(page, '/admin/assets')
+        await expectForbidden(page, '/admin/markets')
+        await expectForbidden(page, '/admin/simulation')
+    })
+}
+
+test('shows only the remaining admin sections and removed URLs no longer exist', async ({
+    page,
+}) => {
+    await openProfile(page, { roles: ['ADMIN'], permissions: 15 })
+    await expectSection(page, assets)
+    await expectLinks(page, sections)
+
+    const nav = adminNav(page)
+    await expect(nav.getByRole('link', { name: 'Аналитика', exact: true })).toHaveCount(0)
+    await expect(nav.getByRole('link', { name: 'Счета пользователей', exact: true })).toHaveCount(0)
+
+    for (const path of removedSections) {
+        await page.goto(path)
+        await expect(page).toHaveURL(path)
+        await expect(page.getByRole('heading', { name: /404/ })).toBeVisible()
+    }
+})
 
 test('navigates admin sections in order and restores the section on reload', async ({ page }) => {
     await openProfile(page, { roles: ['ADMIN'], permissions: 15 })
@@ -158,7 +190,7 @@ test('navigates admin sections in order and restores the section on reload', asy
     }
 
     await page.reload()
-    await expectSection(page, accounts)
+    await expectSection(page, simulation)
     await expectLinks(page, sections)
 })
 

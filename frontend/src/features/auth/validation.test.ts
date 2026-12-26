@@ -91,15 +91,15 @@ describe('permissions', () => {
         expect(hasPermission(3, mask)).toBe(true)
     })
 
-    it.each([1, 2, 4, 8, 15])('allows known administrative rights: %i', (mask) => {
+    it.each([1, 2, 8])('allows known administrative rights: %i', (mask) => {
         expect(canAccessAdmin(profile(mask))).toBe(true)
     })
 
-    it('allows ADMIN without permission bits', () => {
-        expect(canAccessAdmin(profile(0, ['ADMIN']))).toBe(true)
-    })
-
-    it('does not grant access to guests or unknown bits', () => {
+    it('does not grant access to ReadAnyAccount alone, ADMIN without bits, guests or unknown bits', () => {
+        expect(canAccessAdmin(profile(Permission.ReadAnyAccount))).toBe(false)
+        expect(paths(profile(Permission.ReadAnyAccount))).toEqual([])
+        expect(canAccessAdmin(profile(0, ['ADMIN']))).toBe(false)
+        expect(paths(profile(0, ['ADMIN']))).toEqual([])
         expect(canAccessAdmin(profile(0))).toBe(false)
         expect(canAccessAdmin(profile(16))).toBe(false)
         expect(canAccessAdmin(profile(0, []))).toBe(false)
@@ -110,8 +110,6 @@ describe('permissions', () => {
             ['assets', 'Активы'],
             ['markets', 'Рынки'],
             ['simulation', 'Симуляция'],
-            ['analytics', 'Аналитика'],
-            ['accounts', 'Счета пользователей'],
         ])
     })
 
@@ -119,28 +117,23 @@ describe('permissions', () => {
         ['assets', Permission.ManageAssets],
         ['markets', Permission.ManageMarkets],
         ['simulation', Permission.ManageSimulation],
-        ['accounts', Permission.ReadAnyAccount],
     ])('opens the %s section by its own bit', (path, bit) => {
         expect(paths(profile(bit))).toEqual([path])
     })
 
-    it('opens analytics only for ADMIN regardless of mask', () => {
-        expect(paths(profile(15))).toEqual(['assets', 'markets', 'simulation', 'accounts'])
-        expect(paths(profile(0, ['ADMIN']))).toEqual(['analytics'])
-        expect(paths(profile(0, ['admin']))).toEqual([])
-        expect(paths(profile(15, ['ADMIN', 'TRADER']))).toEqual([
-            'assets',
-            'markets',
-            'simulation',
-            'analytics',
-            'accounts',
-        ])
+    it('does not include removed analytics or accounts sections', () => {
+        expect(adminSections.map(({ path }) => path)).not.toContain('analytics')
+        expect(adminSections.map(({ path }) => path)).not.toContain('accounts')
     })
 
-    it('treats mask 15 without the ADMIN role as admin access without analytics', () => {
+    it('treats all admin bits without ADMIN as access to the three sections only', () => {
         const user = profile(15, ['TRADER'])
 
         expect(canAccessAdmin(user)).toBe(true)
-        expect(paths(user)).not.toContain('analytics')
+        expect(paths(user)).toEqual(['assets', 'markets', 'simulation'])
+    })
+
+    it('keeps ReadAnyAccount alone and ADMIN without bits out of the admin area', () => {
+        expect(paths(profile(15 & ~2 & ~1 & ~8, ['ADMIN']))).toEqual([])
     })
 })

@@ -40,12 +40,3 @@ export function AdminLayout() {
         </section>
     )
 }
-
-export function AdminSectionStub({ title }: { title: string }) {
-    return (
-        <section className="space-y-2">
-            <h2>{title}</h2>
-            <p className="text-muted-foreground">Раздел находится в разработке.</p>
-        </section>
-    )
-}

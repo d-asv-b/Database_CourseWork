@@ -2,7 +2,7 @@ import type { components } from '@/shared/api/generated'
 
 type Profile = components['schemas']['UserProfile']
 type AdminUser = Pick<Profile, 'permissions' | 'roles'>
-type AdminSectionPath = 'assets' | 'markets' | 'simulation' | 'analytics' | 'accounts'
+export type AdminSectionPath = 'assets' | 'markets' | 'simulation'
 
 type AdminSection = {
     readonly path: AdminSectionPath
@@ -36,16 +36,6 @@ export const adminSections: readonly AdminSection[] = [
         path: 'simulation',
         label: 'Симуляция',
         canAccess: (user) => hasPermission(user.permissions, Permission.ManageSimulation),
-    },
-    {
-        path: 'analytics',
-        label: 'Аналитика',
-        canAccess: (user) => user.roles.includes('ADMIN'),
-    },
-    {
-        path: 'accounts',
-        label: 'Счета пользователей',
-        canAccess: (user) => hasPermission(user.permissions, Permission.ReadAnyAccount),
     },
 ]
 
