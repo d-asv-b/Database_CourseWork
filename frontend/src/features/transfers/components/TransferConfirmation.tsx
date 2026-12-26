@@ -9,6 +9,7 @@ interface TransferConfirmationProps {
     status: TransferStatus
     message: string
     locked: boolean
+    retryDisabled: boolean
     onBack: () => void
     onConfirm: () => void
     onRetry: () => void
@@ -22,6 +23,7 @@ export function TransferConfirmation({
     status,
     message,
     locked,
+    retryDisabled,
     onBack,
     onConfirm,
     onRetry,
@@ -54,7 +56,7 @@ export function TransferConfirmation({
                     <p role="alert" className="text-sm wrap-anywhere text-warning">
                         {message}
                     </p>
-                    <Button type="button" size="sm" onClick={onRetry}>
+                    <Button type="button" size="sm" disabled={retryDisabled} onClick={onRetry}>
                         Повторить ту же операцию
                     </Button>
                 </div>

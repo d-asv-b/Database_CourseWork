@@ -20,7 +20,7 @@ import {
 const mocks = vi.hoisted(() => ({ request: vi.fn() }))
 
 vi.mock('@/features/auth/session/useAuth', () => ({
-    useAuth: () => ({ request: mocks.request }),
+    useAuth: () => ({ request: mocks.request, user: { id: '1' } }),
 }))
 
 interface PanelProps {
@@ -84,10 +84,12 @@ beforeEach(() => {
     mocks.request.mockReset()
     focusManager.setFocused(true)
     HTMLElement.prototype.scrollIntoView = vi.fn()
+    sessionStorage.clear()
 })
 
 afterEach(() => {
     cleanup()
+    sessionStorage.clear()
     vi.clearAllTimers()
     vi.useRealTimers()
     focusManager.setFocused(undefined)
@@ -650,10 +652,83 @@ describe('TransferPanel form', () => {
         expect(screen.getByText('Результат неизвестен. Повторите ту же операцию.')).toBeDefined()
         expect(screen.queryByRole('button', { name: 'Подтвердить вывод' })).toBeNull()
         expect(screen.getByRole('button', { name: 'Закрыть' }).hasAttribute('disabled')).toBe(true)
+        expect(screen.queryByRole('region', { name: 'Восстановление перевода' })).toBeNull()
 
         await user.click(screen.getByRole('button', { name: 'Повторить ту же операцию' }))
         expect(transfer.retry).toHaveBeenCalledTimes(1)
         expect(transfer.submit).toHaveBeenCalledTimes(1)
+    })
+
+    it('blocks the confirmation retry action on any storage error', async () => {
+        mocks.request.mockResolvedValueOnce(catalog())
+        const accounts = [
+            makeAccount({
+                id: '2',
+                asset_id: '2',
+                symbol: 'USDT',
+                balance: '20',
+                reserved: '5',
+                available: '15',
+            }),
+        ]
+        const transfer = makeTransfer()
+        const user = userEvent.setup()
+        const view = setupPanel({ mode: 'WITHDRAW', accounts, initialAssetId: '2', transfer })
+
+        await fillWithdraw(user, '5')
+        await user.click(screen.getByRole('button', { name: 'Подтвердить вывод' }))
+        view.rerender({
+            transfer: {
+                ...transfer,
+                status: 'unknown',
+                message: 'Результат неизвестен. Повторите ту же операцию.',
+                storageError: 'Обнаружена другая сохранённая попытка перевода.',
+            },
+        })
+
+        const retry = screen.getByRole('button', { name: 'Повторить ту же операцию' })
+        expect(retry.hasAttribute('disabled')).toBe(true)
+        await user.click(retry)
+        expect(transfer.retry).not.toHaveBeenCalled()
+        expect(screen.getByRole('button', { name: 'Закрыть' }).hasAttribute('disabled')).toBe(true)
+        expect(view.container.querySelector('form')?.getAttribute('aria-busy') ?? null).not.toBe(
+            'true',
+        )
+    })
+
+    it('marks the form aria-busy only while the operation is pending', async () => {
+        mocks.request.mockResolvedValueOnce(catalog())
+        const transfer = makeTransfer({ storageError: 'Хранилище недоступно' })
+        const view = setupPanel({ initialAssetId: '1', transfer })
+
+        const form = view.container.querySelector('form')
+        expect(form?.getAttribute('aria-busy')).toBe('false')
+
+        const restored = {
+            key: 'restored-key',
+            body: { asset_id: '1', direction: 'DEPOSIT', amount: '5' },
+        } as const
+        view.rerender({
+            transfer: {
+                ...makeTransfer(),
+                status: 'unknown',
+                message: 'Результат неизвестен.',
+                restored,
+                storageError: '',
+            },
+        })
+        expect(view.container.querySelector('form')?.getAttribute('aria-busy')).toBe('false')
+
+        view.rerender({
+            transfer: {
+                ...makeTransfer(),
+                status: 'pending',
+                message: '',
+                restored: null,
+                storageError: '',
+            },
+        })
+        expect(view.container.querySelector('form')?.getAttribute('aria-busy')).toBe('true')
     })
 
     it('re-checks account availability at confirmation after polling', async () => {
@@ -1008,5 +1083,50 @@ describe('TransferPanel precision', () => {
         await user.click(retry)
         expect(transfer.retry).toHaveBeenCalledTimes(1)
         expect(transfer.submit).not.toHaveBeenCalled()
+    })
+})
+
+describe('TransferPanel recovery blocking', () => {
+    it('blocks new transfer controls when storage is unavailable', async () => {
+        mocks.request.mockResolvedValueOnce(catalog())
+        const transfer = makeTransfer({ storageError: 'Хранилище недоступно' })
+        const user = userEvent.setup()
+        setupPanel({ initialAssetId: '1', transfer })
+
+        const select = (await screen.findByRole('combobox', {
+            name: 'Актив',
+        })) as HTMLSelectElement
+        const amount = screen.getByLabelText('Сумма') as HTMLInputElement
+        const next = screen.getByRole('button', { name: 'Продолжить' })
+        expect(select.closest('fieldset')?.disabled).toBe(true)
+        expect(amount.closest('fieldset')?.disabled).toBe(true)
+        expect(next.hasAttribute('disabled')).toBe(true)
+
+        await user.click(next)
+        expect(transfer.submit).not.toHaveBeenCalled()
+        expect(screen.queryByRole('group', { name: 'Подтверждение операции' })).toBeNull()
+    })
+
+    it('blocks a new transfer while a restored operation exists', async () => {
+        mocks.request.mockResolvedValueOnce(catalog())
+        const transfer = makeTransfer({
+            status: 'unknown',
+            message: 'Результат перевода неизвестен.',
+            restored: {
+                key: 'restored-key',
+                body: { asset_id: '1', direction: 'DEPOSIT', amount: '5' },
+            },
+        })
+        setupPanel({ initialAssetId: '1', transfer })
+
+        const select = (await screen.findByRole('combobox', {
+            name: 'Актив',
+        })) as HTMLSelectElement
+        expect(select.closest('fieldset')?.disabled).toBe(true)
+        expect(screen.getByLabelText('Сумма').closest('fieldset')?.disabled).toBe(true)
+        expect(screen.getByRole('button', { name: 'Продолжить' }).hasAttribute('disabled')).toBe(
+            true,
+        )
+        expect(screen.getByRole('button', { name: 'Закрыть' }).hasAttribute('disabled')).toBe(true)
     })
 })

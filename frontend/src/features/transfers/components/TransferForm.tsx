@@ -96,10 +96,11 @@ export function TransferForm({
         },
     )
     const locked = status === 'pending' || status === 'unknown'
+    const blocked = locked || transfer.restored !== null || transfer.storageError !== ''
     const catalogData = assets.data
     const catalogReady = Boolean(catalogData && catalogData.length > 0)
     const metadataReady = selectedAssetId === '' ? true : decimals !== undefined
-    const canContinue = !locked && metadataReady && (deposit ? catalogReady : Boolean(account))
+    const canContinue = !blocked && metadataReady && (deposit ? catalogReady : Boolean(account))
     const showConfirm = draft !== null && status !== 'success' && status !== 'error'
     const symbol = deposit ? selectedAsset?.symbol : account?.symbol
     const precisionMissing =
@@ -134,7 +135,7 @@ export function TransferForm({
 
     function continueToConfirm(formDraft: TransferDraft) {
         const ready = metadataReady && (deposit ? catalogReady : Boolean(account))
-        if (locked || !ready) {
+        if (blocked || !ready) {
             return
         }
 
@@ -216,7 +217,7 @@ export function TransferForm({
     }
 
     async function confirm() {
-        if (!draft || locked) {
+        if (!draft || blocked) {
             return
         }
 
@@ -304,7 +305,8 @@ export function TransferForm({
                         confirmLabel={confirmLabel}
                         status={status}
                         message={transfer.message}
-                        locked={locked}
+                        locked={blocked}
+                        retryDisabled={transfer.storageError !== ''}
                         onBack={() => setDraft(null)}
                         onConfirm={() => void confirm()}
                         onRetry={() => void transfer.retry()}
@@ -314,9 +316,9 @@ export function TransferForm({
                         noValidate
                         onSubmit={form.handleSubmit(continueToConfirm)}
                         onChange={clearFeedback}
-                        aria-busy={locked}
+                        aria-busy={status === 'pending'}
                     >
-                        <fieldset className="min-w-0 space-y-3" disabled={locked}>
+                        <fieldset className="min-w-0 space-y-3" disabled={blocked}>
                             {fields}
                             <div className="space-y-1">
                                 <div className="flex justify-between gap-1 text-xs text-muted-foreground">

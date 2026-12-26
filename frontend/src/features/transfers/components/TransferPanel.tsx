@@ -1,10 +1,14 @@
 import type { Account } from '@/features/accounts/types'
 import { useAssets } from '@/features/market/hooks/queries'
 import type { useTransfer } from '../hooks/useTransfer'
-import type { TransferMode } from '../types'
+import type { TransferBody, TransferMode } from '../types'
 import { TransferForm } from './TransferForm'
 
-export type TransferController = ReturnType<typeof useTransfer>
+export type TransferController = ReturnType<typeof useTransfer> & {
+    restored: Readonly<{ key: string; body: Readonly<TransferBody> }> | null
+    storageError: string
+    recheckStorage: () => void
+}
 
 interface TransferPanelProps {
     id: string

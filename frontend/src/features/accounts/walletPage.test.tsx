@@ -12,10 +12,11 @@ import { catalog, makeAccount, makeClient, requestByEndpoint, stubMedia } from '
 const mocks = vi.hoisted(() => ({ request: vi.fn() }))
 
 vi.mock('@/features/auth/session/useAuth', () => ({
-    useAuth: () => ({ request: mocks.request }),
+    useAuth: () => ({ request: mocks.request, user: { id: '1' } }),
 }))
 
 type TransferStatus = 'idle' | 'pending' | 'success' | 'error' | 'unknown'
+type RestoredTransfer = Readonly<{ key: string; body: Readonly<TransferBody> }>
 
 const transferMock = vi.hoisted(() => ({
     calls: 0,
@@ -23,8 +24,12 @@ const transferMock = vi.hoisted(() => ({
     submitCalls: 0,
     retryCalls: 0,
     clearCalls: 0,
+    recheckCalls: 0,
     state: { status: 'idle' as TransferStatus, message: '' },
+    restored: null as RestoredTransfer | null,
+    storageError: '',
     set: null as null | ((status: TransferStatus, message?: string) => void),
+    publish: null as null | (() => void),
     submitImpl: null as null | ((body: TransferBody) => Promise<void>),
     retryImpl: null as null | (() => Promise<void>),
 }))
@@ -38,10 +43,24 @@ vi.mock('@/features/transfers/hooks/useTransfer', async () => {
                 counted.current = true
                 transferMock.calls += 1
             }
-            const [state, setState] = useState(transferMock.state)
+            const [state, setState] = useState({
+                status: transferMock.state.status,
+                message: transferMock.state.message,
+                restored: transferMock.restored,
+                storageError: transferMock.storageError,
+            })
+            const sync = () => {
+                setState({
+                    status: transferMock.state.status,
+                    message: transferMock.state.message,
+                    restored: transferMock.restored,
+                    storageError: transferMock.storageError,
+                })
+            }
+            transferMock.publish = sync
             transferMock.set = (status, message = '') => {
                 transferMock.state = { status, message }
-                setState({ status, message })
+                sync()
             }
             const submit = useCallback(async (body: TransferBody) => {
                 transferMock.submitCalls += 1
@@ -58,7 +77,10 @@ vi.mock('@/features/transfers/hooks/useTransfer', async () => {
                 transferMock.clearCalls += 1
                 transferMock.set?.('idle', '')
             }, [])
-            return { ...state, submit, retry, clear }
+            const recheckStorage = useCallback(() => {
+                transferMock.recheckCalls += 1
+            }, [])
+            return { ...state, submit, retry, clear, recheckStorage }
         },
     }
 })
@@ -89,14 +111,20 @@ beforeEach(() => {
     transferMock.submitCalls = 0
     transferMock.retryCalls = 0
     transferMock.clearCalls = 0
+    transferMock.recheckCalls = 0
     transferMock.state = { status: 'idle', message: '' }
+    transferMock.restored = null
+    transferMock.storageError = ''
     transferMock.set = null
+    transferMock.publish = null
     transferMock.submitImpl = null
     transferMock.retryImpl = null
+    sessionStorage.clear()
 })
 
 afterEach(() => {
     cleanup()
+    sessionStorage.clear()
     vi.clearAllTimers()
     vi.useRealTimers()
     focusManager.setFocused(undefined)
@@ -505,6 +533,7 @@ describe('WalletPage', () => {
             fireEvent.click(screen.getByRole('button', { name: 'Закрыть' }))
             expect(screen.getByRole('region', { name: 'Пополнение' })).toBeDefined()
             expect(screen.queryByRole('region', { name: 'Вывод' })).toBeNull()
+            expect(screen.queryByRole('region', { name: 'Восстановление перевода' })).toBeNull()
         }
 
         act(() => {
@@ -516,5 +545,238 @@ describe('WalletPage', () => {
         )
         await user.click(screen.getByRole('button', { name: 'Закрыть' }))
         expect(screen.queryByRole('region', { name: 'Пополнение' })).toBeNull()
+    })
+
+    it('shows a restored transfer without an open panel and retries the same operation', async () => {
+        requestByEndpoint(mocks.request, {
+            '/accounts': () => [makeAccount()],
+            '/assets': () => catalog(),
+        })
+        transferMock.restored = {
+            key: 'restored-key',
+            body: { asset_id: '1', direction: 'DEPOSIT', amount: '10.5' },
+        }
+        transferMock.state = {
+            status: 'unknown',
+            message: 'Результат перевода неизвестен. Повторите операцию с тем же ключом.',
+        }
+        const user = userEvent.setup()
+        renderWallet()
+
+        await screen.findByRole('table', { name: 'Балансы активов' })
+        const recovery = screen.getByRole('region', { name: 'Восстановление перевода' })
+        expect(within(recovery).getByRole('alert').textContent).toContain('мог быть уже проведён')
+        expect(within(recovery).getByText('Пополнение')).toBeDefined()
+        expect(within(recovery).getByText('10.5 BTC')).toBeDefined()
+        expect(within(recovery).getByText('restored-key')).toBeDefined()
+        expect(within(recovery).queryByRole('textbox')).toBeNull()
+        expect(within(recovery).queryByRole('combobox')).toBeNull()
+        expect(within(recovery).queryByRole('button', { name: /Закрыть|Отмена/ })).toBeNull()
+        expect(screen.getByRole('button', { name: 'Пополнить' }).hasAttribute('disabled')).toBe(
+            true,
+        )
+        expect(screen.getByRole('button', { name: 'Вывести' }).hasAttribute('disabled')).toBe(true)
+        expect(screen.getByRole('button', { name: 'Пополнить BTC' }).hasAttribute('disabled')).toBe(
+            true,
+        )
+        expect(screen.getByRole('button', { name: 'Вывести BTC' }).hasAttribute('disabled')).toBe(
+            true,
+        )
+        expect(transferMock.retryCalls).toBe(0)
+
+        const retry = within(recovery).getByRole('button', {
+            name: 'Повторить ту же операцию',
+        })
+        await user.click(retry)
+
+        expect(transferMock.retryCalls).toBe(1)
+        expect(transferMock.submitCalls).toBe(0)
+        expect(retry.hasAttribute('disabled')).toBe(true)
+        expect(screen.getByRole('region', { name: 'Восстановление перевода' })).toBeDefined()
+        expect(transferMock.restored).not.toBeNull()
+
+        act(() => {
+            transferMock.restored = null
+            transferMock.set?.('success', 'Пополнение выполнено')
+        })
+
+        expect(await screen.findByText('Пополнение выполнено')).toBeDefined()
+        expect(screen.queryByRole('region', { name: 'Восстановление перевода' })).toBeNull()
+    })
+
+    it('shows a rejected restored transfer result without an open panel', async () => {
+        requestByEndpoint(mocks.request, {
+            '/accounts': () => [makeAccount()],
+            '/assets': () => catalog(),
+        })
+        transferMock.restored = {
+            key: 'rejected-key',
+            body: { asset_id: '1', direction: 'WITHDRAW', amount: '2' },
+        }
+        transferMock.state = { status: 'unknown', message: '' }
+        renderWallet()
+
+        await screen.findByRole('table', { name: 'Балансы активов' })
+        expect(screen.getByRole('region', { name: 'Восстановление перевода' })).toBeDefined()
+
+        act(() => {
+            transferMock.restored = null
+            transferMock.set?.('error', 'Сервер отклонил перевод')
+        })
+
+        expect(await screen.findByText('Сервер отклонил перевод')).toBeDefined()
+        expect(screen.queryByRole('region', { name: 'Восстановление перевода' })).toBeNull()
+    })
+
+    it('renders a restored transfer without accounts and falls back to the asset id', async () => {
+        mocks.request.mockRejectedValue(new ApiError(503, 'DB_UNAVAILABLE', 'unavailable'))
+        transferMock.restored = {
+            key: 'fallback-key',
+            body: { asset_id: '77', direction: 'WITHDRAW', amount: '2' },
+        }
+        transferMock.state = { status: 'unknown', message: '' }
+        renderWallet()
+
+        const recovery = await screen.findByRole('region', {
+            name: 'Восстановление перевода',
+        })
+        expect(within(recovery).getByText('Вывод')).toBeDefined()
+        expect(within(recovery).getByText('77')).toBeDefined()
+        expect(within(recovery).getByText('2 77')).toBeDefined()
+        expect(within(recovery).getByText('fallback-key')).toBeDefined()
+        expect(screen.getByRole('button', { name: 'Пополнить' }).hasAttribute('disabled')).toBe(
+            true,
+        )
+        expect(mocks.request.mock.calls.some(([method]) => method !== 'GET')).toBe(false)
+    })
+
+    it('shows a storage error and rechecks it while blocking new transfers', async () => {
+        requestByEndpoint(mocks.request, {
+            '/accounts': () => [makeAccount()],
+            '/assets': () => catalog(),
+        })
+        transferMock.storageError = 'Не удалось прочитать сохранённый перевод'
+        const user = userEvent.setup()
+        renderWallet()
+
+        await screen.findByText('BTC')
+        expect(screen.getByText('Не удалось прочитать сохранённый перевод')).toBeDefined()
+        await user.click(screen.getByRole('button', { name: 'Проверить снова' }))
+        expect(transferMock.recheckCalls).toBe(1)
+
+        const triggers = ['Пополнить', 'Вывести', 'Пополнить BTC', 'Вывести BTC'].map((name) =>
+            screen.getByRole('button', { name }),
+        )
+        for (const trigger of triggers) {
+            expect(trigger.hasAttribute('disabled')).toBe(true)
+            fireEvent.click(trigger)
+        }
+        expect(screen.queryByRole('region', { name: /Пополнение|Вывод/ })).toBeNull()
+        expect(transferMock.submitCalls).toBe(0)
+    })
+
+    it('blocks the empty wallet deposit action on a storage error', async () => {
+        requestByEndpoint(mocks.request, {
+            '/accounts': () => [],
+            '/assets': () => catalog(),
+        })
+        transferMock.storageError = 'Хранилище недоступно'
+        renderWallet()
+
+        await screen.findByText('В кошельке пока нет активов')
+        expect(screen.getByText('Хранилище недоступно')).toBeDefined()
+        expect(
+            screen.getByRole('button', { name: 'Пополнить кошелёк' }).hasAttribute('disabled'),
+        ).toBe(true)
+    })
+
+    it('removes an open panel and shows only the restored attempt with no draft after finish', async () => {
+        requestByEndpoint(mocks.request, {
+            '/accounts': () => [
+                makeAccount(),
+                makeAccount({
+                    id: '2',
+                    asset_id: '2',
+                    symbol: 'USDT',
+                    balance: '20',
+                    reserved: '0',
+                    available: '20',
+                }),
+            ],
+            '/assets': () => catalog(),
+        })
+        const user = userEvent.setup()
+        renderWallet()
+
+        await screen.findByText('USDT')
+        await user.click(screen.getByRole('button', { name: 'Пополнить BTC' }))
+        const panel = await screen.findByRole('region', { name: 'Пополнение' })
+        await within(panel).findByRole('combobox', { name: 'Актив' })
+        await user.type(within(panel).getByLabelText('Сумма'), '3')
+
+        act(() => {
+            transferMock.restored = {
+                key: 'restored-b',
+                body: { asset_id: '2', direction: 'WITHDRAW', amount: '7.5' },
+            }
+            transferMock.state = { status: 'unknown', message: 'Результат неизвестен.' }
+            transferMock.publish?.()
+        })
+
+        expect(screen.queryByRole('region', { name: 'Пополнение' })).toBeNull()
+        expect(screen.queryByLabelText('Сумма')).toBeNull()
+        const recovery = screen.getByRole('region', { name: 'Восстановление перевода' })
+        expect(within(recovery).getByText('Вывод')).toBeDefined()
+        expect(within(recovery).getByText('USDT')).toBeDefined()
+        expect(within(recovery).getByText('7.5 USDT')).toBeDefined()
+        expect(within(recovery).getByText('restored-b')).toBeDefined()
+
+        act(() => {
+            transferMock.restored = null
+            transferMock.state = { status: 'success', message: 'Вывод выполнен' }
+            transferMock.publish?.()
+        })
+
+        expect(await screen.findByText('Вывод выполнен')).toBeDefined()
+        expect(screen.queryByRole('region', { name: 'Восстановление перевода' })).toBeNull()
+        expect(screen.queryByRole('region', { name: 'Пополнение' })).toBeNull()
+        expect(screen.queryByLabelText('Сумма')).toBeNull()
+        expect(screen.queryByRole('group', { name: 'Подтверждение операции' })).toBeNull()
+    })
+
+    it('blocks operation retry on any storage error while recheck stays available', async () => {
+        requestByEndpoint(mocks.request, {
+            '/accounts': () => [makeAccount()],
+            '/assets': () => catalog(),
+        })
+        transferMock.restored = {
+            key: 'restored-b',
+            body: { asset_id: '1', direction: 'DEPOSIT', amount: '10.5' },
+        }
+        transferMock.storageError = 'Обнаружена другая сохранённая попытка перевода.'
+        transferMock.state = { status: 'unknown', message: 'Результат перевода неизвестен.' }
+        const user = userEvent.setup()
+        renderWallet()
+
+        await screen.findByRole('table', { name: 'Балансы активов' })
+        const recovery = screen.getByRole('region', { name: 'Восстановление перевода' })
+        expect(within(recovery).getByText('restored-b')).toBeDefined()
+        const retry = within(recovery).getByRole('button', {
+            name: 'Повторить ту же операцию',
+        })
+        expect(retry.hasAttribute('disabled')).toBe(true)
+        await user.click(retry)
+        expect(transferMock.retryCalls).toBe(0)
+
+        const recheck = screen.getByRole('button', { name: 'Проверить снова' })
+        expect(recheck.hasAttribute('disabled')).toBe(false)
+        await user.click(recheck)
+        expect(transferMock.recheckCalls).toBe(1)
+
+        for (const trigger of ['Пополнить', 'Вывести', 'Пополнить BTC', 'Вывести BTC']) {
+            expect(screen.getByRole('button', { name: trigger }).hasAttribute('disabled')).toBe(
+                true,
+            )
+        }
     })
 })

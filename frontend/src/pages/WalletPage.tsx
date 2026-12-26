@@ -2,7 +2,14 @@ import { useEffect, useRef, useState } from 'react'
 import { WalletBalances } from '@/features/accounts/components/WalletBalances'
 import { useRetry } from '@/shared/hooks/useRetry'
 import { useAccounts } from '@/features/accounts/hooks/queries'
-import { TransferPanel } from '@/features/transfers/components/TransferPanel'
+import {
+    TransferPanel,
+    type TransferController,
+} from '@/features/transfers/components/TransferPanel'
+import {
+    TransferRecovery,
+    TransferStorageError,
+} from '@/features/transfers/components/TransferRecovery'
 import { useTransfer } from '@/features/transfers/hooks/useTransfer'
 import type { TransferMode } from '@/features/transfers/types'
 import { Button } from '@/shared/ui/button'
@@ -18,7 +25,7 @@ const TRANSFER_PANEL_ID = 'wallet-transfer-panel'
 
 export function WalletPage() {
     const accounts = useAccounts()
-    const transfer = useTransfer()
+    const transfer: TransferController = useTransfer()
     const [panel, setPanel] = useState<TransferPanelState | null>(null)
     const accountsRetry = useRetry(accounts.refetch)
     const nonce = useRef(0)
@@ -30,10 +37,23 @@ export function WalletPage() {
     const busyAccounts = accounts.isFetching || retryingAccounts
     const missingData = (accounts.isError && !data) || retryingAccounts
     const stale = accounts.isError && Boolean(data)
-    const locked = transfer.status === 'pending' || transfer.status === 'unknown'
+    const operationLocked = transfer.status === 'pending' || transfer.status === 'unknown'
+    const restored = transfer.restored
+    const storageError = transfer.storageError
+    const newTransferBlocked = operationLocked || restored !== null || storageError !== ''
+    const restoredSymbol =
+        restored === null
+            ? null
+            : (data?.find((account) => account.asset_id === restored.body.asset_id)?.symbol ?? null)
+    const visiblePanel = restored === null ? panel : null
+    const showRecoveredResult = visiblePanel === null && restored === null
+
+    if (restored !== null && panel !== null) {
+        setPanel(null)
+    }
 
     useEffect(() => {
-        if (panel !== null || !returnFocus.current) {
+        if (visiblePanel !== null || !returnFocus.current) {
             return
         }
 
@@ -42,7 +62,7 @@ export function WalletPage() {
         if (trigger.isConnected) {
             trigger.focus()
         }
-    }, [panel])
+    }, [visiblePanel])
 
     function openPanel(
         mode: TransferMode,
@@ -50,7 +70,7 @@ export function WalletPage() {
         triggerKey: string,
         trigger: HTMLElement,
     ) {
-        if (locked) {
+        if (newTransferBlocked) {
             return
         }
 
@@ -61,7 +81,7 @@ export function WalletPage() {
     }
 
     function closePanel() {
-        if (locked) {
+        if (operationLocked) {
             return
         }
 
@@ -76,10 +96,12 @@ export function WalletPage() {
                 <h1>Кошелёк</h1>
                 <div className="flex flex-wrap gap-2">
                     <Button
-                        disabled={locked}
-                        aria-expanded={panel?.triggerKey === 'header:DEPOSIT'}
+                        disabled={newTransferBlocked}
+                        aria-expanded={visiblePanel?.triggerKey === 'header:DEPOSIT'}
                         aria-controls={
-                            panel?.triggerKey === 'header:DEPOSIT' ? TRANSFER_PANEL_ID : undefined
+                            visiblePanel?.triggerKey === 'header:DEPOSIT'
+                                ? TRANSFER_PANEL_ID
+                                : undefined
                         }
                         onClick={(event) =>
                             openPanel('DEPOSIT', '', 'header:DEPOSIT', event.currentTarget)
@@ -89,11 +111,13 @@ export function WalletPage() {
                     </Button>
                     <Button
                         variant="outline"
-                        disabled={!hasAccounts || locked}
+                        disabled={!hasAccounts || newTransferBlocked}
                         title={noAccountsLoaded ? 'Нет счетов для вывода' : undefined}
-                        aria-expanded={panel?.triggerKey === 'header:WITHDRAW'}
+                        aria-expanded={visiblePanel?.triggerKey === 'header:WITHDRAW'}
                         aria-controls={
-                            panel?.triggerKey === 'header:WITHDRAW' ? TRANSFER_PANEL_ID : undefined
+                            visiblePanel?.triggerKey === 'header:WITHDRAW'
+                                ? TRANSFER_PANEL_ID
+                                : undefined
                         }
                         onClick={(event) =>
                             openPanel('WITHDRAW', '', 'header:WITHDRAW', event.currentTarget)
@@ -103,13 +127,39 @@ export function WalletPage() {
                     </Button>
                 </div>
             </div>
-            {panel && (
+            {storageError !== '' && (
+                <TransferStorageError
+                    message={storageError}
+                    onRecheck={() => transfer.recheckStorage()}
+                />
+            )}
+            {visiblePanel === null && restored !== null && (
+                <TransferRecovery
+                    restored={restored}
+                    status={transfer.status}
+                    message={transfer.message}
+                    symbol={restoredSymbol}
+                    storageError={storageError}
+                    onRetry={() => void transfer.retry()}
+                />
+            )}
+            {showRecoveredResult && transfer.status === 'success' && (
+                <p role="status" className="text-sm wrap-anywhere">
+                    {transfer.message}
+                </p>
+            )}
+            {showRecoveredResult && transfer.status === 'error' && (
+                <p role="alert" className="text-sm wrap-anywhere text-destructive">
+                    {transfer.message}
+                </p>
+            )}
+            {visiblePanel && (
                 <TransferPanel
-                    key={`${panel.mode}:${panel.assetId}:${panel.nonce}`}
+                    key={`${visiblePanel.mode}:${visiblePanel.assetId}:${visiblePanel.nonce}`}
                     id={TRANSFER_PANEL_ID}
-                    mode={panel.mode}
+                    mode={visiblePanel.mode}
                     accounts={data ?? []}
-                    initialAssetId={panel.assetId}
+                    initialAssetId={visiblePanel.assetId}
                     transfer={transfer}
                     onClose={closePanel}
                 />
@@ -148,10 +198,12 @@ export function WalletPage() {
                     </p>
                     <Button
                         variant="outline"
-                        disabled={locked}
-                        aria-expanded={panel?.triggerKey === 'empty:DEPOSIT'}
+                        disabled={newTransferBlocked}
+                        aria-expanded={visiblePanel?.triggerKey === 'empty:DEPOSIT'}
                         aria-controls={
-                            panel?.triggerKey === 'empty:DEPOSIT' ? TRANSFER_PANEL_ID : undefined
+                            visiblePanel?.triggerKey === 'empty:DEPOSIT'
+                                ? TRANSFER_PANEL_ID
+                                : undefined
                         }
                         onClick={(event) =>
                             openPanel('DEPOSIT', '', 'empty:DEPOSIT', event.currentTarget)
@@ -164,9 +216,9 @@ export function WalletPage() {
             {data && data.length > 0 && (
                 <WalletBalances
                     accounts={data}
-                    expandedTrigger={panel?.triggerKey ?? null}
+                    expandedTrigger={visiblePanel?.triggerKey ?? null}
                     panelId={TRANSFER_PANEL_ID}
-                    disabled={locked}
+                    disabled={newTransferBlocked}
                     onTransfer={openPanel}
                 />
             )}

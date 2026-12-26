@@ -1,6 +1,7 @@
 import { QueryClient } from '@tanstack/react-query'
 import { vi } from 'vitest'
 import type { useTransfer } from '@/features/transfers/hooks/useTransfer'
+import type { TransferBody } from '@/features/transfers/types'
 import type { Account } from './types'
 
 export interface TestAsset {
@@ -60,7 +61,11 @@ export function requestByEndpoint(
     })
 }
 
-export type TransferController = ReturnType<typeof useTransfer>
+export type TransferController = ReturnType<typeof useTransfer> & {
+    restored: Readonly<{ key: string; body: Readonly<TransferBody> }> | null
+    storageError: string
+    recheckStorage: () => void
+}
 
 export function makeTransfer(overrides: Partial<TransferController> = {}): TransferController {
     return {
@@ -69,6 +74,9 @@ export function makeTransfer(overrides: Partial<TransferController> = {}): Trans
         submit: vi.fn(async () => {}),
         retry: vi.fn(async () => {}),
         clear: vi.fn(),
+        restored: null,
+        storageError: '',
+        recheckStorage: vi.fn(),
         ...overrides,
     }
 }

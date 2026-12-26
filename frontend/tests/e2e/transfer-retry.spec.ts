@@ -26,6 +26,10 @@ interface AccountRow {
     available: string
 }
 
+interface UserProfile {
+    id: string
+}
+
 const authHeaders = (token: string) => ({ Authorization: `Bearer ${token}` })
 
 function endpoint(api: URL, path: string) {
@@ -61,6 +65,46 @@ async function login(page: Page, password: string) {
     return response
 }
 
+async function walletToken(page: Page, load: () => Promise<unknown>) {
+    const pending = page.waitForResponse(
+        (response) =>
+            response.request().method() === 'POST' && response.url().endsWith('/auth/refresh'),
+    )
+    await load()
+    const response = await pending
+    expect(response.status()).toBe(200)
+    const { access_token: token } = (await response.json()) as { access_token: string }
+    return token
+}
+
+async function openWallet(page: Page) {
+    const token = await walletToken(page, () => page.goto('/wallet'))
+    await expect(page.getByRole('heading', { name: 'Кошелёк', exact: true })).toBeVisible()
+    return token
+}
+
+async function reloadWallet(page: Page) {
+    const token = await walletToken(page, () => page.reload())
+    await expect(page.getByRole('heading', { name: 'Кошелёк', exact: true })).toBeVisible()
+    return token
+}
+
+async function startUsdtDeposit(page: Page, amount: string) {
+    await expect(page.getByRole('button', { name: 'Пополнить', exact: true })).toBeEnabled()
+    await page.getByRole('button', { name: 'Пополнить', exact: true }).click()
+    const panel = page.getByRole('region', { name: 'Пополнение' })
+    await expect(panel).toBeVisible()
+    const select = panel.getByRole('combobox', { name: 'Актив' })
+    await expect(select.locator('option:not([value=""])').first()).toBeAttached()
+    const assetId = await selectAsset(select, 'USDT')
+    await expect(select).toHaveValue(assetId)
+    await panel.getByRole('textbox', { name: 'Сумма' }).fill(amount)
+    await panel.getByRole('button', { name: 'Продолжить', exact: true }).click()
+    const confirm = panel.getByRole('button', { name: 'Подтвердить пополнение', exact: true })
+    await expect(confirm).toBeVisible()
+    return { panel, assetId, confirm }
+}
+
 async function selectAsset(select: Locator, symbol: string) {
     const options = await select.locator('option').evaluateAll((nodes) =>
         nodes.map((node) => ({
@@ -93,10 +137,36 @@ async function expectUsdtBalances(page: Page, values: [string, string, string]) 
     }
 }
 
+function isTransferPostUrl(method: string, url: string) {
+    return method === 'POST' && new URL(url).pathname === '/api/v1/transfers'
+}
+
+function isTransferPostRequest(request: { method(): string; url(): string }) {
+    return isTransferPostUrl(request.method(), request.url())
+}
+
 function isTransferPost(response: { request(): { method(): string }; url(): string }) {
-    return (
-        response.request().method() === 'POST' &&
-        new URL(response.url()).pathname === '/api/v1/transfers'
+    return isTransferPostUrl(response.request().method(), response.url())
+}
+
+async function expectNewTransferBlocked(page: Page) {
+    await expect(page.getByRole('button', { name: 'Пополнить', exact: true })).toBeDisabled()
+    await expect(page.getByRole('button', { name: 'Вывести', exact: true })).toBeDisabled()
+    await expect(page.getByRole('button', { name: 'Пополнить USDT', exact: true })).toBeDisabled()
+    await expect(page.getByRole('button', { name: 'Вывести USDT', exact: true })).toBeDisabled()
+}
+
+function transferAttemptKey(userId: string) {
+    return `wallet.transfer.attempt.${userId}`
+}
+
+async function readTransferAttempt(page: Page, key: string) {
+    return page.evaluate(
+        (storageKey) => ({
+            session: sessionStorage.getItem(storageKey),
+            local: localStorage.getItem(storageKey),
+        }),
+        key,
     )
 }
 
@@ -129,6 +199,14 @@ async function getTransfers(request: APIRequestContext, api: URL, token: string)
     return (await response.json()) as { items: TransferResult[] }
 }
 
+async function getUserId(request: APIRequestContext, api: URL, token: string) {
+    const response = await request.get(endpoint(api, 'auth/me'), {
+        headers: authHeaders(token),
+    })
+    expect(response.status()).toBe(200)
+    return ((await response.json()) as UserProfile).id
+}
+
 test('keeps the same deposit attempt after COMMIT_UNKNOWN and 429, then replays it once', async ({
     page,
     request,
@@ -142,29 +220,8 @@ test('keeps the same deposit attempt after COMMIT_UNKNOWN and 429, then replays 
     await expectTerminal(page)
 
     // Полная загрузка страницы восстанавливает сессию через refresh и ротирует токены.
-    const refreshPending = page.waitForResponse(
-        (response) =>
-            response.request().method() === 'POST' && response.url().endsWith('/auth/refresh'),
-    )
-    await page.goto('/wallet')
-    const refreshResponse = await refreshPending
-    expect(refreshResponse.status()).toBe(200)
-    const { access_token: token } = (await refreshResponse.json()) as { access_token: string }
-
-    await expect(page.getByRole('heading', { name: 'Кошелёк', exact: true })).toBeVisible()
-    await expect(page.getByRole('button', { name: 'Пополнить', exact: true })).toBeEnabled()
-    await page.getByRole('button', { name: 'Пополнить', exact: true }).click()
-
-    const panel = page.getByRole('region', { name: 'Пополнение' })
-    await expect(panel).toBeVisible()
-    const select = panel.getByRole('combobox', { name: 'Актив' })
-    await expect(select.locator('option:not([value=""])').first()).toBeAttached()
-    const assetId = await selectAsset(select, 'USDT')
-    await expect(select).toHaveValue(assetId)
-    await panel.getByRole('textbox', { name: 'Сумма' }).fill('100')
-    await panel.getByRole('button', { name: 'Продолжить', exact: true }).click()
-    const confirm = panel.getByRole('button', { name: 'Подтвердить пополнение', exact: true })
-    await expect(confirm).toBeVisible()
+    const token = await openWallet(page)
+    const { panel, assetId, confirm } = await startUsdtDeposit(page, '100')
 
     const attempts: CapturedAttempt[] = []
     const replays: { status: number; result: TransferResult }[] = []
@@ -311,4 +368,148 @@ test('keeps the same deposit attempt after COMMIT_UNKNOWN and 429, then replays 
         request_key: first.key,
         status: 'COMPLETED',
     })
+})
+
+test('restores an unknown deposit after reload and replays the stored attempt once', async ({
+    page,
+    request,
+}) => {
+    test.setTimeout(120_000)
+    await page.setViewportSize({ width: 1280, height: 900 })
+
+    const { password } = await register(page)
+    const loginResponse = await login(page, password)
+    const api = new URL('../', loginResponse.url())
+    await expectTerminal(page)
+
+    const token = await openWallet(page)
+    const userId = await getUserId(request, api, token)
+    const storageKey = transferAttemptKey(userId)
+    const { assetId, confirm } = await startUsdtDeposit(page, '100')
+
+    const attempts: CapturedAttempt[] = []
+    const replays: { status: number; result: TransferResult }[] = []
+    let committed: TransferResult | null = null
+
+    await page.route('**/api/v1/transfers*', async (route) => {
+        const req = route.request()
+        if (!isTransferPostRequest(req)) {
+            await route.continue()
+            return
+        }
+
+        const body: unknown = req.postDataJSON()
+        if (typeof body !== 'object' || body === null) {
+            throw new Error('Тело перевода должно быть JSON-объектом')
+        }
+        attempts.push({
+            key: req.headers()['idempotency-key'],
+            body: body as Record<string, unknown>,
+        })
+
+        // Первый запрос реально проводится backend, но ответ теряется по сети.
+        if (attempts.length === 1) {
+            const response = await route.fetch()
+            expect(response.status()).toBe(201)
+            committed = (await response.json()) as TransferResult
+            expect(committed.status).toBe('COMPLETED')
+            await route.abort('failed')
+            return
+        }
+
+        // Повтор с тем же ключом возвращает сохранённый результат без нового проведения.
+        if (attempts.length === 2) {
+            const response = await route.fetch()
+            const result = (await response.json()) as TransferResult
+            replays.push({ status: response.status(), result })
+            await route.fulfill({ response, json: result })
+            return
+        }
+
+        await route.abort('failed')
+    })
+
+    const retry = page.getByRole('button', { name: 'Повторить ту же операцию', exact: true })
+    const requestFailed = page.waitForEvent('requestfailed', isTransferPostRequest)
+    await confirm.click()
+    await requestFailed
+
+    await expect(retry).toBeVisible({ timeout: 15_000 })
+    expect(attempts).toHaveLength(1)
+    const first = attempts[0]!
+    const firstBody = first.body
+    expect(first.key).toMatch(/^[A-Za-z0-9._:-]{1,64}$/)
+    expect(firstBody).toEqual({ asset_id: assetId, direction: 'DEPOSIT', amount: '100' })
+    expect(committed).not.toBeNull()
+    await expect
+        .poll(async () => {
+            const stored = await readTransferAttempt(page, storageKey)
+            return stored.session ?? stored.local
+        })
+        .not.toBeNull()
+
+    const reloadToken = await reloadWallet(page)
+    await expect(retry).toHaveCount(1, { timeout: 15_000 })
+    await expect(retry).toBeVisible()
+    await expect(retry).toBeEnabled()
+    await expect(
+        page
+            .getByRole('region', { name: /^(Пополнение|Вывод)$/ })
+            .getByRole('button', { name: 'Повторить ту же операцию', exact: true }),
+    ).toHaveCount(0)
+    await expectUsdtBalances(page, ['100', '0', '100'])
+    await expectNewTransferBlocked(page)
+    expect(attempts).toHaveLength(1)
+
+    const replayResponsePending = page.waitForResponse(isTransferPost)
+    await retry.click()
+    const replayResponse = await replayResponsePending
+    expect(replayResponse.status()).toBe(201)
+    await expect(retry).toHaveCount(0, { timeout: 15_000 })
+
+    expect(attempts).toHaveLength(2)
+    expect(attempts[1]?.key).toBe(first.key)
+    expect(attempts[1]?.body).toEqual(firstBody)
+    expect(replays).toHaveLength(1)
+    expect(replays[0]?.status).toBe(201)
+    expect(replays[0]?.result.id).toBe(committed!.id)
+    expect(replays[0]?.result.request_key).toBe(first.key)
+    expect(replays[0]?.result).toEqual(committed)
+    await expect
+        .poll(async () => {
+            const stored = await readTransferAttempt(page, storageKey)
+            return stored.session === null && stored.local === null
+        })
+        .toBe(true)
+
+    await expectUsdtBalances(page, ['100', '0', '100'])
+
+    const accounts = await getAccounts(request, api, reloadToken)
+    const usdt = accounts.find((account) => account.symbol === 'USDT')
+    expect(usdt).toBeDefined()
+    expect(Number(usdt?.balance)).toBe(100)
+    expect(Number(usdt?.reserved)).toBe(0)
+    expect(Number(usdt?.available)).toBe(100)
+
+    const history = await getTransfers(request, api, reloadToken)
+    expect(history.items).toHaveLength(1)
+    expect(history.items[0]).toMatchObject({
+        id: committed!.id,
+        account_id: committed!.account_id,
+        asset_id: assetId,
+        direction: 'DEPOSIT',
+        amount: committed!.amount,
+        request_key: first.key,
+        status: 'COMPLETED',
+    })
+
+    await reloadWallet(page)
+    await expectUsdtBalances(page, ['100', '0', '100'])
+    await expect(
+        page.getByRole('button', { name: 'Повторить ту же операцию', exact: true }),
+    ).toHaveCount(0)
+    expect(attempts).toHaveLength(2)
+    const finalStorage = await readTransferAttempt(page, storageKey)
+    expect(finalStorage.session).toBeNull()
+    expect(finalStorage.local).toBeNull()
 })
