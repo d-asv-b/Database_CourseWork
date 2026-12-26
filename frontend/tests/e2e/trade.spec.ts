@@ -196,10 +196,10 @@ test('keeps the spread and best levels in view in a compact workspace', async ({
         }
         const items = Array.from({ length: 30 }, (_, i) => ({
             start: new Date(end - (30 - i) * step).toISOString(),
-            open: '100',
-            high: '104',
-            low: '98',
-            close: i % 2 ? '103' : '99',
+            open: '49999.88',
+            high: '50000.15',
+            low: '49999.85',
+            close: i % 2 ? '50000.15' : '49999.86',
             volume: minute && i === 29 ? String(updates + 10) : '5',
         }))
         return route.fulfill({ json: { items } })
@@ -228,9 +228,15 @@ test('keeps the spread and best levels in view in a compact workspace', async ({
     await page.getByRole('button', { name: /Включить .* тему/ }).click()
     await expect(plot.locator('canvas').first()).toBeVisible()
     await expect(plot.getByText('V 12 BTC')).toBeVisible({ timeout: 15000 })
-    await page.setViewportSize({ width: 320, height: 740 })
-    await expect(plot.locator('canvas').first()).toBeVisible()
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320)
+    for (const width of [390, 320]) {
+        await page.setViewportSize({ width, height: 740 })
+        await expect(page.getByRole('tab', { name: 'Стакан' })).toBeVisible()
+        await expect(plot.locator('canvas').first()).toBeVisible()
+        await expect(plot.getByText('H 50000.15')).toBeVisible()
+        await expect
+            .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+            .toBeLessThanOrEqual(width)
+    }
 })
 
 function makeOrderBook(asks: number, bids: number) {

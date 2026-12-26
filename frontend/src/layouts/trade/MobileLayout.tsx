@@ -7,10 +7,10 @@ export function MobileLayout({ chart, book, trades, form, orders }: TradeLayoutP
     const tablet = useMediaQuery('(min-width: 48rem)')
 
     return (
-        <div className="grid min-w-0 gap-2 md:grid-cols-2">
+        <div className="grid min-w-0 grid-cols-1 gap-2 md:grid-cols-2">
             <div className="col-span-full h-[40dvh] min-h-60">{chart}</div>
             {tablet ? (
-                <div className="grid min-w-0 gap-2">
+                <div className="grid min-w-0 grid-cols-1 gap-2">
                     {book}
                     {trades}
                 </div>

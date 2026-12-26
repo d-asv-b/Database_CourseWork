@@ -2,7 +2,7 @@
 import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, expect, it, vi } from 'vitest'
 import { AuthProvider } from '@/features/auth/session/AuthProvider'
 import { readEntry } from '@/features/orders/recovery'
 import type { Order } from '@/features/orders/types'
@@ -87,6 +87,10 @@ function setup(
 
     return { fetch, user: userEvent.setup(), userId }
 }
+
+beforeAll(async () => {
+    await import('@/pages/Terminal')
+})
 
 afterEach(() => {
     cleanup()
