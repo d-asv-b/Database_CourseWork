@@ -396,6 +396,8 @@ const adminSections = [
 ]
 
 const adminUrls = ['/admin', ...adminSections.map(({ path }) => `/admin/${path}`)]
+// Счёт включает вход, профиль и запросы каталогов, которые открывает страница раздела.
+const sectionCalls: Record<string, number> = { assets: 3, markets: 4 }
 
 const primaryNav = () => screen.getByRole('navigation', { name: 'Основная навигация' })
 const adminNav = () => screen.getByRole('navigation', { name: 'Разделы управления' })
@@ -509,7 +511,7 @@ it.each(adminSections)(
         expect(
             within(adminNav()).getByRole('link', { name: label }).getAttribute('aria-current'),
         ).toBe('page')
-        expect(fetch).toHaveBeenCalledTimes(path === 'assets' ? 3 : 2)
+        expect(fetch).toHaveBeenCalledTimes(sectionCalls[path] ?? 2)
     },
 )
 
@@ -524,12 +526,45 @@ it('opens the asset registry with its create action for a permitted administrato
     expect(fetch.mock.calls.filter(([url]) => String(url).endsWith('/assets'))).toHaveLength(1)
 })
 
-it('does not request assets for an admin without the assets permission', async () => {
+it('opens the market registry with both catalogs for a market manager', async () => {
     const { fetch } = setup('/admin/markets', 1)
+    const assetsResponse = deferredResponse()
+    const marketsResponse = deferredResponse()
+    fetch.mockImplementation(async (url) => {
+        const path = String(url)
+        if (path.endsWith('/assets')) {
+            return assetsResponse.pending
+        }
+        if (path.endsWith('/markets')) {
+            return marketsResponse.pending
+        }
+
+        return catalogResponse(url)
+    })
+
+    await waitFor(() => {
+        const urls = fetch.mock.calls.map(([url]) => String(url))
+        expect(urls.some((url) => url.endsWith('/assets'))).toBe(true)
+        expect(urls.some((url) => url.endsWith('/markets'))).toBe(true)
+    })
+    expect(await screen.findByRole('heading', { name: 'Рынки', level: 2 })).toBeDefined()
+    expect(screen.getByRole('button', { name: 'Создать рынок' })).toBeDefined()
+
+    assetsResponse.finish(Response.json({ items: assets, next_after: null }))
+    marketsResponse.finish(Response.json({ items: markets, next_after: null }))
+    const table = await screen.findByRole('table', { name: 'Справочник рынков' })
+    expect(within(table).getByText('BTC/USD')).toBeDefined()
+    expect(within(table).getByText('ETH/USD')).toBeDefined()
+    expect(screen.queryByRole('button', { name: 'Создать актив' })).toBeNull()
+    expect(screen.queryByRole('heading', { name: 'Активы' })).toBeNull()
+})
+
+it('denies the assets page to a market manager and does not request assets for it', async () => {
+    const { fetch } = setup('/admin/assets', 1)
     fetch.mockImplementation(catalogResponse)
 
-    await screen.findByRole('heading', { name: 'Рынки' })
-    expect(screen.queryByRole('button', { name: 'Создать актив' })).toBeNull()
+    await screen.findByRole('heading', { name: /403/ })
+    expect(location.pathname).toBe('/403')
     expect(fetch.mock.calls.some(([url]) => String(url).endsWith('/assets'))).toBe(false)
 })
 

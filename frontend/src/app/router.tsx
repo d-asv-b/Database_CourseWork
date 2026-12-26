@@ -1,4 +1,4 @@
-import { lazy, Suspense } from 'react'
+import { lazy, Suspense, type ComponentType } from 'react'
 import { Navigate, Route, Routes } from 'react-router'
 import { adminSections, availableAdminSections, canAccessAdmin } from '@/features/auth/permissions'
 import { SessionBoundary } from '@/features/auth/session/SessionBoundary'
@@ -9,6 +9,7 @@ import { MainLayout } from '@/layouts/MainLayout'
 import { ConnectionPage } from '@/pages/ConnectionPage'
 import { SettingsPage } from '@/pages/SettingsPage'
 import { AssetsPage } from '@/pages/admin/AssetsPage'
+import { MarketsPage } from '@/pages/admin/MarketsPage'
 import { SectionPage } from '@/pages/SectionPage'
 import { TradePage } from '@/pages/TradePage'
 import { RequireAuth, RequireGuest, RequirePermission } from './guards'
@@ -18,6 +19,12 @@ const RegisterPage = lazy(() => import('@/pages/RegisterPage'))
 const WalletPage = lazy(() =>
     import('@/pages/WalletPage').then((module) => ({ default: module.WalletPage })),
 )
+
+// Реальные страницы разделов; остальные разделы пока получают заглушку.
+const adminPages: Readonly<Partial<Record<string, ComponentType>>> = {
+    assets: AssetsPage,
+    markets: MarketsPage,
+}
 
 function AdminIndex() {
     const { user } = useAuth()
@@ -52,23 +59,29 @@ export function AppRoutes() {
                         <Route element={<RequirePermission check={canAccessAdmin} />}>
                             <Route path="admin" element={<AdminLayout />}>
                                 <Route index element={<AdminIndex />} />
-                                {adminSections.map((section) => (
-                                    <Route
-                                        key={section.path}
-                                        element={<RequirePermission check={section.canAccess} />}
-                                    >
+                                {adminSections.map((section) => {
+                                    const Page = adminPages[section.path]
+
+                                    return (
                                         <Route
-                                            path={section.path}
+                                            key={section.path}
                                             element={
-                                                section.path === 'assets' ? (
-                                                    <AssetsPage />
-                                                ) : (
-                                                    <AdminSectionStub title={section.label} />
-                                                )
+                                                <RequirePermission check={section.canAccess} />
                                             }
-                                        />
-                                    </Route>
-                                ))}
+                                        >
+                                            <Route
+                                                path={section.path}
+                                                element={
+                                                    Page ? (
+                                                        <Page />
+                                                    ) : (
+                                                        <AdminSectionStub title={section.label} />
+                                                    )
+                                                }
+                                            />
+                                        </Route>
+                                    )
+                                })}
                             </Route>
                         </Route>
                         <Route
