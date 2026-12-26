@@ -6,6 +6,7 @@
 #include "api/authorization.hpp"
 #include "api/catalog.hpp"
 #include "api/market_data.hpp"
+#include "api/notifications.hpp"
 #include "api/orders.hpp"
 #include "api/registration.hpp"
 #include "api/simulation.hpp"
@@ -45,6 +46,10 @@ namespace exchange::app {
     App::~App() {
         // Колбэк БД может запустить проверку пароля. После disconnect новые запросы
         // к БД получат отказ, пока сервисы ещё живы.
+        if (_notificationListener.joinable()) {
+            _notificationListener.request_stop();
+            _notificationListener.join();
+        }
         _simulation.shutdown();
         _marketQueue.stop();
         _marketQueue.waitIdle();
@@ -63,6 +68,7 @@ namespace exchange::app {
 
         spdlog::info("Initializing API...");
         _api.initialize();
+        _notificationListener = server::registerNotifications(_config, _sessions);
         server::registerCatalogRoutes(_catalog, _sessions);
         server::registerAnalyticsRoutes(_db, _sessions);
         server::registerMarketDataRoutes(_db, _sessions);

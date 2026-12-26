@@ -5,6 +5,7 @@ import { MarketHeader } from '@/features/market/components/MarketHeader'
 import { OrderBook } from '@/features/market/components/OrderBook'
 import { RecentTrades } from '@/features/market/components/RecentTrades'
 import { useOrderBook } from '@/features/market/hooks/queries'
+import { useMarketEvents } from '@/features/market/hooks/useMarketEvents'
 import { useMarketSelection } from '@/features/market/hooks/useMarketSelection'
 import { OrderForm, type OrderFormHandle } from '@/features/orders/components/OrderForm'
 import { OrdersBoard } from '@/features/orders/components/OrdersBoard'
@@ -59,6 +60,7 @@ type ReadySelection = Extract<ReturnType<typeof useMarketSelection>, { status: '
 function MarketView({ selection }: { selection: ReadySelection }) {
     const pair = selection.selected
     const book = useOrderBook(pair.market.id)
+    useMarketEvents(pair.market.id)
     const orderForm = useRef<OrderFormHandle>(null)
 
     return (

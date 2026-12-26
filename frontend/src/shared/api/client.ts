@@ -320,5 +320,5 @@ export function createApiClient({ accessToken, onExpired, verifyProfile }: Clien
         return result
     }
 
-    return { request, refresh, close }
+    return { request, refresh, close, getAccessToken: () => accessToken }
 }
