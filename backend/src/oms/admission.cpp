@@ -1,5 +1,6 @@
 #include "admission.hpp"
 
+#include "db/account_repository.hpp"
 #include "db/order_repository.hpp"
 #include "domain/arithmetic.hpp"
 
@@ -71,6 +72,15 @@ namespace exchange::oms {
     ) {
         using database::ReservationRepository;
         const database::OrderRepository orders;
+
+        if (database::AccountRepository::tradingBlocked(
+                tx,
+                command.userId,
+                market.baseAssetId,
+                market.quoteAssetId
+            )) {
+            return std::unexpected(AdmissionError::AccountBlocked);
+        }
 
         const bool sell = command.side == types::OrderSide::Sell;
         const auto asset = sell ? market.baseAssetId : market.quoteAssetId;

@@ -15,6 +15,8 @@ export function isDefiniteRejection(error: unknown) {
 export function orderError(error: unknown) {
     if (error instanceof ApiError) {
         switch (error.code) {
+            case 'ACCOUNT_BLOCKED':
+                return 'Счёт заблокирован администратором'
             case 'INSUFFICIENT_FUNDS':
                 return 'Недостаточно доступных средств'
             case 'INVALID_ORDER':

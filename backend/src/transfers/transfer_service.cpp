@@ -95,6 +95,10 @@ namespace exchange::transfers {
             return replay(std::move(*previous), command);
         }
 
+        if (AccountRepository::blocked(tx, user)) {
+            return std::unexpected(Error::AccountBlocked);
+        }
+
         const auto id = TransferRepository::create(tx, user, command);
         const bool isDeposit = command.direction == TransferDirection::Deposit;
         const auto userDelta = isDeposit ? amount : -amount;

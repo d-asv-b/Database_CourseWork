@@ -13,7 +13,7 @@ const admin = { to: '/admin', label: 'Управление', icon: Shield }
 
 export function MainLayout({ terminal = false }: { terminal?: boolean } = {}) {
     const { user, status } = useAuth()
-    const showAdmin = user && canAccessAdmin(user.permissions)
+    const showAdmin = user !== null && canAccessAdmin(user)
     const links = showAdmin ? [...navigation, admin] : navigation
 
     return (

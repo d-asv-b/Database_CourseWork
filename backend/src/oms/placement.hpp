@@ -17,6 +17,7 @@ namespace exchange::oms {
         MarketNotFound,
         RequestConflict,
         InvalidOrder,
+        AccountBlocked,
         InsufficientFunds
     };
     using Placement = std::expected<Order, PlacementError>;
