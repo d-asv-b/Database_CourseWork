@@ -6,7 +6,7 @@ services:
       POSTGRES_PASSWORD_FILE: /run/secrets/owner_password
       POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
     secrets: [owner_password]
-    volumes: [data:/var/lib/postgresql]
+    volumes: ["data:/var/lib/postgresql"]
     networks: [private]
     restart: unless-stopped
     healthcheck:
@@ -17,7 +17,7 @@ services:
 
   ops:
     profiles: [ops]
-    image: exchange-tools:${RELEASE_TAG:-local}
+    image: "${IMAGE_REGISTRY:-}exchange-tools:${RELEASE_TAG:-local}"
     build: {context: .., dockerfile: deploy/Dockerfile, target: tools}
     environment:
       PGHOST: db
@@ -31,7 +31,7 @@ services:
       db: {condition: service_healthy}
 
   api:
-    image: exchange-api:${RELEASE_TAG:-local}
+    image: "${IMAGE_REGISTRY:-}exchange-api:${RELEASE_TAG:-local}"
     build: {context: .., dockerfile: deploy/Dockerfile, target: api}
     environment:
       POSTGRES_HOST: db
@@ -58,13 +58,13 @@ services:
       retries: 20
 
   edge:
-    image: exchange-edge:${RELEASE_TAG:-local}
+    image: "${IMAGE_REGISTRY:-}exchange-edge:${RELEASE_TAG:-local}"
     build: {context: .., dockerfile: deploy/Dockerfile, target: edge}
     environment:
       SITE_HOST: ${SITE_HOST:-localhost}
     ports: ["80:80", "443:443"]
     networks: [private, public]
-    volumes: [certs:/data]
+    volumes: ["certs:/data"]
     depends_on:
       api: {condition: service_healthy}
     restart: unless-stopped
