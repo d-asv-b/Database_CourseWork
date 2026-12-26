@@ -17,6 +17,7 @@
 #include "simulation/controller.hpp"
 
 #include <memory>
+#include <thread>
 
 namespace exchange::app {
     class App {
@@ -36,6 +37,7 @@ namespace exchange::app {
             identity::SessionService _sessions;
             identity::AuthenticationService _authentication;
             server::API _api;
+            std::jthread _notificationListener;
 
         public:
             App(const Config& config);

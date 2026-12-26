@@ -9,13 +9,13 @@ const sections = [
     { href: '/admin/assets', label: 'Активы' },
     { href: '/admin/markets', label: 'Рынки' },
     { href: '/admin/simulation', label: 'Симуляция' },
+    { href: '/admin/accounts', label: 'Счета пользователей' },
+    { href: '/admin/analytics', label: 'Аналитика' },
 ] as const
 
 type Section = (typeof sections)[number]
 
-const [assets, markets, simulation] = sections
-
-const removedSections = ['/admin/analytics', '/admin/accounts'] as const
+const [assets, markets, simulation, accounts, analytics] = sections
 
 async function openProfile(page: Page, profile: Profile, path = '/admin') {
     const user = {
@@ -87,7 +87,7 @@ test('redirects /admin to the first available section and keeps partial rights',
     await openProfile(page, { roles: ['TRADER'], permissions: 1 | 4 | 8 })
 
     await expectSection(page, markets)
-    await expectLinks(page, [markets, simulation])
+    await expectLinks(page, [markets, simulation, accounts])
     await expect(page.getByRole('link', { name: 'Управление', exact: true })).toBeVisible()
 
     await expectForbidden(page, '/admin/assets')
@@ -104,10 +104,16 @@ const accessCases: {
     allowed: Section[]
 }[] = [
     {
-        name: 'ManageAssets (2)',
-        profile: { roles: ['TRADER'], permissions: 2 },
-        allowed: [assets],
+        name: 'ReadAnyAccount',
+        profile: { roles: ['TRADER'], permissions: 4 },
+        allowed: [accounts],
     },
+    {
+        name: 'ADMIN without bits',
+        profile: { roles: ['ADMIN'], permissions: 0 },
+        allowed: [analytics],
+    },
+    { name: 'ManageAssets (2)', profile: { roles: ['TRADER'], permissions: 2 }, allowed: [assets] },
     {
         name: 'ManageMarkets (1)',
         profile: { roles: ['TRADER'], permissions: 1 },
@@ -138,12 +144,8 @@ for (const item of accessCases) {
 
 const noAccessCases: { name: string; profile: Profile }[] = [
     {
-        name: 'ReadAnyAccount (4) only',
-        profile: { roles: ['TRADER'], permissions: 4 },
-    },
-    {
-        name: 'ADMIN role with zero permissions',
-        profile: { roles: ['ADMIN'], permissions: 0 },
+        name: 'trader',
+        profile: { roles: ['TRADER'], permissions: 0 },
     },
 ]
 
@@ -160,24 +162,6 @@ for (const item of noAccessCases) {
     })
 }
 
-test('shows only the remaining admin sections and removed URLs no longer exist', async ({
-    page,
-}) => {
-    await openProfile(page, { roles: ['ADMIN'], permissions: 15 })
-    await expectSection(page, assets)
-    await expectLinks(page, sections)
-
-    const nav = adminNav(page)
-    await expect(nav.getByRole('link', { name: 'Аналитика', exact: true })).toHaveCount(0)
-    await expect(nav.getByRole('link', { name: 'Счета пользователей', exact: true })).toHaveCount(0)
-
-    for (const path of removedSections) {
-        await page.goto(path)
-        await expect(page).toHaveURL(path)
-        await expect(page.getByRole('heading', { name: /404/ })).toBeVisible()
-    }
-})
-
 test('navigates admin sections in order and restores the section on reload', async ({ page }) => {
     await openProfile(page, { roles: ['ADMIN'], permissions: 15 })
     await expectSection(page, assets)
@@ -190,7 +174,7 @@ test('navigates admin sections in order and restores the section on reload', asy
     }
 
     await page.reload()
-    await expectSection(page, simulation)
+    await expectSection(page, analytics)
     await expectLinks(page, sections)
 })
 
@@ -205,4 +189,88 @@ test('keeps admin sections within a 320px viewport', async ({ page }) => {
             320,
         )
     }
+})
+
+test('confirms each account change and reloads balances for the selected owner', async ({
+    page,
+}) => {
+    await openProfile(page, { roles: ['ADMIN'], permissions: 15 }, '/admin/accounts')
+    const owner = '9007199254740993'
+    const id = '9007199254740997'
+    const calls: boolean[] = []
+    let blocked = false
+
+    await page.route('**/api/v1/accounts?*', (route) => {
+        expect(new URL(route.request().url()).searchParams.get('user_id')).toBe(owner)
+
+        return route.fulfill({
+            json: [
+                {
+                    id,
+                    asset_id: '1',
+                    symbol: 'BTC',
+                    balance: '4.2',
+                    reserved: blocked ? '0' : '1',
+                    available: blocked ? '4.2' : '3.2',
+                    blocked,
+                },
+            ],
+        })
+    })
+    await page.route('**/api/v1/admin/accounts/block', (route) => {
+        const body = route.request().postDataJSON()
+        expect(body).toEqual({ account_id: id, user_id: owner, blocked: !blocked })
+        blocked = body.blocked
+        calls.push(blocked)
+
+        return route.fulfill({ json: { blocked } })
+    })
+    const input = page.getByLabel('ID пользователя')
+    await input.fill('9223372036854775808')
+    await page.getByRole('button', { name: 'Показать счета' }).click()
+    await expect(page.getByRole('alert')).toContainText('положительный')
+
+    await input.fill(owner)
+    await page.getByRole('button', { name: 'Показать счета' }).click()
+    await expect(page.getByText('3.2', { exact: true })).toBeVisible()
+    const block = page.getByRole('button', { name: 'Заблокировать', exact: true })
+    await block.click()
+    await page.getByRole('button', { name: 'Отмена', exact: true }).click()
+    expect(calls).toEqual([])
+
+    await block.click()
+    await page.getByRole('button', { name: 'Подтвердить блокировку' }).click()
+    await expect(page.getByText('Заблокирован', { exact: true })).toBeVisible()
+    await expect(page.getByText('3.2', { exact: true })).toHaveCount(0)
+    await page.getByRole('button', { name: 'Разблокировать', exact: true }).click()
+    await page.getByRole('button', { name: 'Подтвердить разблокировку' }).click()
+    await expect(block).toBeVisible()
+    expect(calls).toEqual([true, false])
+
+    await input.fill('2')
+    await expect(page.getByText('3.2', { exact: true })).toHaveCount(0)
+})
+
+test('ReadAnyAccount alone cannot change a user account', async ({ page }) => {
+    await openProfile(page, { roles: ['TRADER'], permissions: 4 }, '/admin/accounts')
+    await page.route('**/api/v1/accounts?*', (route) =>
+        route.fulfill({
+            json: [
+                {
+                    id: '2',
+                    asset_id: '3',
+                    symbol: 'ETH',
+                    balance: '6',
+                    reserved: '0',
+                    available: '6',
+                    blocked: false,
+                },
+            ],
+        }),
+    )
+
+    await page.getByLabel('ID пользователя').fill('4')
+    await page.getByRole('button', { name: 'Показать счета' }).click()
+    await expect(page.getByText('Активен', { exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Заблокировать' })).toHaveCount(0)
 })

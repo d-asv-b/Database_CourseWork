@@ -120,6 +120,57 @@ Target `edge` собирает frontend на Node 24 (`npm ci` и `npm run build
 сборке и запуске, иначе Compose возьмёт другой образ или попытается его
 собрать. Образ db не собирается и берётся из `postgres:18-trixie`.
 
+### Публикация в GHCR
+
+Workflow `release.yml` запускается только по тегу вида `v*`. Задача `gate`
+проверяет, что имя тега допустимо для Docker, а коммит тега входит в `master`,
+и требует успешного завершения самых новых запусков `Backend` и `Frontend` на
+событии `push` в `master` для точного `GITHUB_SHA`. Запуски `pull_request`,
+`workflow_dispatch`, пропущенные, упавшие, отменённые, а также более старые
+запуски не засчитываются; отсутствие запуска или превышение лимита ожидания
+завершает проверку ошибкой. Только после успеха `gate` задача `publish` собирает
+`api`, `ops` и `edge` и после успешной сборки всех трёх образов публикует их в
+GitHub Container Registry с встроенным `GITHUB_TOKEN`. Права workflow ограничены
+`contents: read`, `actions: read` и `packages: write`; отдельный PAT не нужен.
+Первая публикация создаёт пакеты в пространстве имён репозитория.
+
+Образы называются `exchange-api`, `exchange-tools` и `exchange-edge` и
+размещаются по пути `ghcr.io/<owner>/<repository>/`. Каждый релиз получает
+два тега: сам `v*`-тег и полный 40-символьный SHA коммита. Тег `latest` не
+публикуется. В workflow префикс реестра вычисляется из `GITHUB_REPOSITORY` в
+нижнем регистре, поэтому имя совпадает с `IMAGE_REGISTRY` из примера ниже.
+
+Чтобы использовать опубликованные образы, не собирайте их на релизном хосте:
+задайте `IMAGE_REGISTRY` с завершающей косой чертой и скачайте нужный тег.
+Для публичных пакетов вход в GHCR не требуется; если пакеты закрыты,
+выполните `docker login ghcr.io -u <github-user>` с токеном, у которого есть
+право `read:packages`.
+
+```bash
+export SITE_HOST=exchange.example.com RELEASE_TAG=v1.0.0
+export IMAGE_REGISTRY=ghcr.io/d-asv-b/database_coursework/
+dc() { docker compose -p exchange-release -f deploy/compose.yaml "$@"; }
+bash deploy/init.sh
+dc --profile ops config -q
+dc --profile ops pull api ops edge
+dc up -d --wait db
+dc run --rm -T ops migrate
+dc up -d --wait api edge
+dc ps
+```
+
+Для Traefik добавьте к `dc` файл `-f deploy/compose.traefik.yaml` и
+экспортируйте переменные Traefik из раздела выше. Вместо `v*`-тега можно
+указать полный SHA коммита из того же релиза. Без `IMAGE_REGISTRY` Compose
+локальные имена `exchange-*` и собирает образы из checkout, как описано выше.
+
+Для ручного выпуска в Dockhand и через внешний Traefik есть автономный
+`deploy/compose.registry.yaml`: он не содержит `build:`, скачивает только
+опубликованные образы GHCR и требует явный `RELEASE_TAG` без `latest`. Первый
+запуск, обновление `backup → stop → migrate → start → HTTPS ready`, откат и
+работа с секретами описаны в [runbook.md](runbook.md). Файл не заменяет
+`deploy/compose.yaml` и процедуры R04 ниже.
+
 ## Первый администратор
 
 Миграции создают роли TRADER (0) и ADMIN (15), но не назначают ADMIN

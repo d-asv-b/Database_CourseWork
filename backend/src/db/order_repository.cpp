@@ -149,6 +149,49 @@ namespace exchange::database {
         return readOrder(result.one_row_ref());
     }
 
+    std::array<oms::Order, 2> OrderRepository::saveFillProgress(
+        Transaction& tx,
+        types::OrderId buy,
+        const oms::OrderProgress& buyProgress,
+        types::OrderId sell,
+        const oms::OrderProgress& sellProgress
+    ) {
+        constexpr auto query = R"sql(
+            UPDATE orders AS o
+            SET status = progress.status,
+                filled_quantity = progress.filled,
+                matching_pending = progress.pending,
+                updated_at = GREATEST(clock_timestamp(), o.created_at, o.updated_at)
+            FROM (VALUES ($1::bigint, $2::text, $3::numeric, $4::boolean),
+                         ($5::bigint, $6::text, $7::numeric, $8::boolean))
+                AS progress(id, status, filled, pending)
+            WHERE o.id = progress.id AND o.status IN ('OPEN', 'PARTIALLY_FILLED')
+            RETURNING o.*
+        )sql";
+        const auto rows = tx.exec(
+            query,
+            pqxx::params{
+                buy,
+                buyProgress.status,
+                buyProgress.filledQuantity,
+                buyProgress.matchingPending,
+                sell,
+                sellProgress.status,
+                sellProgress.filledQuantity,
+                sellProgress.matchingPending
+            }
+        );
+        if (rows.size() != 2) {
+            throw std::logic_error("Failed to update both locked orders");
+        }
+        auto first = readOrder(rows[0]);
+        auto second = readOrder(rows[1]);
+        if (first.id == buy) {
+            return {std::move(first), std::move(second)};
+        }
+        return {std::move(second), std::move(first)};
+    }
+
     std::array<oms::Order, 2> OrderRepository::lockActiveOrders(
         Transaction& tx,
         types::MarketId marketId,

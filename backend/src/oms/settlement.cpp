@@ -84,16 +84,34 @@ namespace exchange::oms {
             const database::OrderMarket& market
         ) {
             using database::AccountRepository;
-            // Открываем счета в порядке владельцев, как требует общий порядок блокировок.
-            if (buyer < seller) {
-                const auto base = AccountRepository::getOrCreate(tx, buyer, market.baseAssetId);
-                const auto quote = AccountRepository::getOrCreate(tx, seller, market.quoteAssetId);
-                return {base, quote};
-            }
+            auto [base, quote] = AccountRepository::findReceivingPair(
+                tx,
+                buyer,
+                market.baseAssetId,
+                seller,
+                market.quoteAssetId
+            );
+            const auto openBase = [&] {
+                if (!base) {
+                    base = AccountRepository::getOrCreate(tx, buyer, market.baseAssetId);
+                }
+            };
+            const auto openQuote = [&] {
+                if (!quote) {
+                    quote = AccountRepository::getOrCreate(tx, seller, market.quoteAssetId);
+                }
+            };
 
-            const auto quote = AccountRepository::getOrCreate(tx, seller, market.quoteAssetId);
-            const auto base = AccountRepository::getOrCreate(tx, buyer, market.baseAssetId);
-            return {base, quote};
+            // Открываем отсутствующие счета в порядке владельцев.
+            if (buyer < seller) {
+                openBase();
+                openQuote();
+            }
+            else {
+                openQuote();
+                openBase();
+            }
+            return {*base, *quote};
         }
     }
 
@@ -124,8 +142,7 @@ namespace exchange::oms {
         const auto sellProgress = sell.afterFill(fill.quantity, market.rules);
 
         using database::ReservationRepository;
-        const auto buyReserve = ReservationRepository::readForOrder(tx, buy.id);
-        const auto sellReserve = ReservationRepository::readForOrder(tx, sell.id);
+        const auto [buyReserve, sellReserve] = ReservationRepository::readPair(tx, buy.id, sell.id);
 
         auto expectedQuantity = std::min(buy.remaining(), sell.remaining());
         if (buy.type == OrderType::Market) {
@@ -173,8 +190,8 @@ namespace exchange::oms {
         }
 
         // Обе строки уже заблокированы; возвращаем версии для обновления стакана после COMMIT.
-        auto settledBuy = orders.saveProgress(tx, buy.id, buyProgress);
-        auto settledSell = orders.saveProgress(tx, sell.id, sellProgress);
+        auto [settledBuy, settledSell] =
+            orders.saveFillProgress(tx, buy.id, buyProgress, sell.id, sellProgress);
 
         if (maker.side == OrderSide::Buy) {
             return {tradeId, std::move(settledBuy), std::move(settledSell)};

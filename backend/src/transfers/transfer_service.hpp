@@ -14,6 +14,7 @@ namespace exchange::transfers {
         InvalidCommand,
         UnknownAsset,
         KeyConflict,
+        AccountBlocked,
     };
 
     bool validRequestKey(std::string_view key);

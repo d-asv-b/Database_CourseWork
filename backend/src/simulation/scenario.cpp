@@ -85,6 +85,8 @@ namespace {
                 return "MARKET_NOT_FOUND";
             case oms::PlacementError::InvalidOrder:
                 return "INVALID_ORDER";
+            case oms::PlacementError::AccountBlocked:
+                return "ACCOUNT_BLOCKED";
             case oms::PlacementError::InsufficientFunds:
                 return "INSUFFICIENT_FUNDS";
         }

@@ -13,6 +13,8 @@ import { AuthLayout } from '@/layouts/AuthLayout'
 import { MainLayout } from '@/layouts/MainLayout'
 import { ConnectionPage } from '@/pages/ConnectionPage'
 import { SettingsPage } from '@/pages/SettingsPage'
+import { AccountsPage } from '@/pages/admin/AccountsPage'
+import { AnalyticsPage } from '@/pages/admin/AnalyticsPage'
 import { AssetsPage } from '@/pages/admin/AssetsPage'
 import { MarketsPage } from '@/pages/admin/MarketsPage'
 import { SimulationPage } from '@/pages/admin/SimulationPage'
@@ -30,6 +32,8 @@ const adminPages: Readonly<Record<AdminSectionPath, ComponentType>> = {
     assets: AssetsPage,
     markets: MarketsPage,
     simulation: SimulationPage,
+    accounts: AccountsPage,
+    analytics: AnalyticsPage,
 }
 
 function AdminIndex() {

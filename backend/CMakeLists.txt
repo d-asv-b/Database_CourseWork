@@ -57,6 +57,7 @@ target_link_libraries(exchange_ledger PUBLIC exchange_conversions PRIVATE spdlog
 
 add_library(exchange_orders
     src/db/reservation_repository.cpp
+    src/oms/account_block.cpp
     src/oms/admission.cpp
     src/oms/cancellation.cpp
     src/db/order_repository.cpp
@@ -121,6 +122,7 @@ add_executable(exchange_backend
     src/db/analytics.cpp
     src/api/accounts.cpp
     src/api/orders.cpp
+    src/api/notifications.cpp
     src/api/simulation.cpp
     src/main.cpp
 

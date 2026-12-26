@@ -23,6 +23,8 @@ export function isConfirmedRetryRejection(error: unknown) {
 export function transferError(error: unknown) {
     if (error instanceof ApiError) {
         switch (error.code) {
+            case 'ACCOUNT_BLOCKED':
+                return 'Счёт заблокирован администратором'
             case 'INVALID_TRANSFER':
                 return 'Сумма должна быть положительной и соответствовать точности актива'
             case 'ASSET_NOT_FOUND':

@@ -108,7 +108,7 @@ namespace exchange::server {
                 req,
                 std::move(callback),
                 [&db, filter](auto done) {
-                    db.query(
+                    db.queryReadOnly(
                         [filter](database::Transaction& tx) {
                             return database::readReport(tx, filter);
                         },

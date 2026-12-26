@@ -8,6 +8,14 @@ namespace exchange::identity {
     class SessionService;
 }
 
+namespace exchange::oms {
+    class MarketQueue;
+}
+
 namespace exchange::server {
-    void registerAccountRoute(database::Database& db, identity::SessionService& sessions);
+    void registerAccountRoute(
+        database::Database& db,
+        identity::SessionService& sessions,
+        oms::MarketQueue& queue
+    );
 }

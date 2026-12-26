@@ -7,11 +7,16 @@ type Client = ReturnType<typeof createApiClient>
 type Credentials = operations['login']['requestBody']['content']['application/json']
 type Profile = components['schemas']['UserProfile']
 
-type Guest = { user: null; request: null }
+type Guest = { user: null; request: null; getAccessToken?: undefined }
 type State =
     | (Guest & { status: 'initializing' | 'anonymous' })
     | (Guest & { status: 'error'; operation: 'restore' | 'logout'; correlationId: string })
-    | { status: 'authenticated'; user: Profile; request: Client['request'] }
+    | {
+          status: 'authenticated'
+          user: Profile
+          request: Client['request']
+          getAccessToken: Client['getAccessToken']
+      }
 
 const initializing: State = { status: 'initializing', user: null, request: null }
 const anonymous: State = { status: 'anonymous', user: null, request: null }
@@ -118,7 +123,12 @@ export function createSession(cache: QueryClient) {
                     throw new ApiError(401, 'SESSION_CHANGED', 'Пользователь изменился.')
                 }
 
-                publish({ status: 'authenticated', user: profile, request: client.request })
+                publish({
+                    status: 'authenticated',
+                    user: profile,
+                    request: client.request,
+                    getAccessToken: client.getAccessToken,
+                })
             },
             onExpired() {
                 if (active === client) {
@@ -149,7 +159,12 @@ export function createSession(cache: QueryClient) {
             }
 
             requireProfile(user)
-            publish({ status: 'authenticated', user, request: client.request })
+            publish({
+                status: 'authenticated',
+                user,
+                request: client.request,
+                getAccessToken: client.getAccessToken,
+            })
         } catch (error) {
             if (active !== client) {
                 return

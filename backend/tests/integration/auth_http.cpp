@@ -445,6 +445,119 @@ namespace {
         );
     }
 
+    void verifyAccountBlock(
+        const drogon::HttpClientPtr& client,
+        test::IdentitySchema& schema,
+        const IssuedTokens& trader,
+        const IssuedTokens& admin,
+        const std::string& owner,
+        const std::string& other
+    ) {
+        using namespace drogon;
+        constexpr auto setup = R"sql(
+            INSERT INTO assets VALUES (58101,'BLK','Blocked',8),(58102,'QBL','Quote',6),(58103,'BBL','Base',6);
+            INSERT INTO markets VALUES
+                (58101,58101,58102,1,1,1,'ACTIVE'),
+                (58102,58103,58101,1,1,1,'ACTIVE');
+        )sql";
+        constexpr auto fund = R"sql(
+            WITH funded AS (
+                INSERT INTO accounts (user_id, asset_id, account_type, balance)
+                VALUES ($1, 58101, 'USER', 50), ($1, 58102, 'USER', 50),
+                       ($1, 58103, 'USER', 50), ($2, 58101, 'USER', 50),
+                       (NULL, 58101, 'SYSTEM', 100)
+                RETURNING id, user_id, asset_id
+            )
+            SELECT id FROM funded WHERE user_id = $1 AND asset_id = 58101
+        )sql";
+        pqxx::work tx(schema.admin);
+        tx.exec(setup);
+        const auto accounts = tx.exec(fund, pqxx::params{owner, other});
+        const auto id = accounts.one_row_ref()[0].as<std::string>();
+        tx.commit();
+
+        auto change = [&](const IssuedTokens& actor, const std::string& user, bool blocked) {
+            Json::Value body;
+            body["user_id"] = user;
+            body["account_id"] = id;
+            body["blocked"] = blocked;
+            const auto text = body.toStyledString();
+            return send(
+                       client,
+                       Post,
+                       "/api/v1/admin/accounts/block",
+                       {.body = text, .access = actor.access}
+            )
+                ->statusCode();
+        };
+        constexpr auto bid =
+            R"({"market_id":"58101","side":"BUY","order_type":"LIMIT","quantity":"2","price":"2"})";
+        constexpr auto ask =
+            R"({"market_id":"58102","side":"SELL","order_type":"LIMIT","quantity":"2","price":"3"})";
+        auto order = [&](const IssuedTokens& actor, std::string_view body) {
+            return send(client, Post, "/api/v1/orders", {.body = body, .access = actor.access});
+        };
+
+        auto checkState = [&](bool blocked) {
+            const auto result = send(client, Get, "/api/v1/accounts", {.access = trader.access});
+            REQUIRE(result->statusCode() == k200OK);
+            const auto rows = jsonBody(result);
+            for (const auto& row : rows) {
+                if (row["id"].asString() == id) {
+                    REQUIRE(row["blocked"].isBool());
+                    CHECK(row["blocked"].asBool() == blocked);
+                    CHECK(row["balance"].asString() == "50");
+                    return;
+                }
+            }
+            FAIL("Missing account");
+        };
+
+        REQUIRE(order(trader, bid)->statusCode() == k201Created);
+        REQUIRE(order(trader, ask)->statusCode() == k201Created);
+        CHECK(change(trader, owner, true) == k403Forbidden);
+        CHECK(change(admin, other, true) == k404NotFound);
+        checkState(false);
+        REQUIRE(change(admin, owner, true) == k200OK);
+        CHECK(change(admin, owner, true) == k200OK);
+        checkState(true);
+        constexpr auto verify = R"sql(
+            SELECT count(*) FROM orders o JOIN reservations r ON r.order_id=o.id
+            WHERE o.market_id IN (58101,58102) AND o.status='CANCELED'
+              AND r.remaining_amount=0 AND r.status='RELEASED'
+        )sql";
+        {
+            pqxx::read_transaction check(schema.admin);
+            CHECK(check.exec(verify).one_row_ref()[0].as<int>() == 2);
+        }
+        for (const auto body : {bid, ask}) {
+            const auto rejected = order(trader, body);
+            REQUIRE(rejected->statusCode() == k409Conflict);
+            CHECK(jsonBody(rejected)["code"].asString() == "ACCOUNT_BLOCKED");
+        }
+        for (const auto direction : {"DEPOSIT", "WITHDRAW"}) {
+            const auto body = std::string{R"({"asset_id":"58101","amount":"1","direction":")"} +
+                              direction + R"("})";
+            const auto response = send(
+                client,
+                Post,
+                "/api/v1/transfers",
+                {.body = body, .access = trader.access, .key = direction}
+            );
+            CHECK(response->statusCode() == k409Conflict);
+        }
+        constexpr auto cross =
+            R"({"market_id":"58101","side":"SELL","order_type":"LIMIT","quantity":"1","price":"2"})";
+        const auto resting = order(admin, cross);
+        REQUIRE(resting->statusCode() == k201Created);
+        CHECK(jsonBody(resting)["status"].asString() == "OPEN");
+        REQUIRE(change(admin, owner, false) == k200OK);
+        checkState(false);
+        const auto resumed = order(trader, bid);
+        REQUIRE(resumed->statusCode() == k201Created);
+        CHECK(jsonBody(resumed)["status"].asString() == "PARTIALLY_FILLED");
+    }
+
     void verifyAccounts(
         const drogon::HttpClientPtr& client,
         test::IdentitySchema& schema,
@@ -1765,6 +1878,7 @@ namespace {
         CHECK(report->body().find(admin.access) == std::string_view::npos);
         CHECK(report->body().find(report->getHeader("x-correlation-id")) == std::string_view::npos);
         verifySimulation(client, schema, trader, admin);
+        verifyAccountBlock(client, schema, trader, admin, traderId, adminId);
         CHECK(
             send(client, drogon::Get, "/api/v1/test/role", {.access = trader.access})
                 ->statusCode() == drogon::k403Forbidden
@@ -1940,7 +2054,7 @@ TEST_CASE(
         serverConfig,
         authConfig.secure_cookie
     );
-    server::registerAccountRoute(db, sessions);
+    server::registerAccountRoute(db, sessions, marketQueue);
     server::registerTransferRoutes(db, sessions);
     server::registerOrderRoutes(db, marketQueue, sessions);
     server::registerSimulationRoutes(controller, sessions);

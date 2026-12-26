@@ -95,11 +95,11 @@ describe('permissions', () => {
         expect(canAccessAdmin(profile(mask))).toBe(true)
     })
 
-    it('does not grant access to ReadAnyAccount alone, ADMIN without bits, guests or unknown bits', () => {
-        expect(canAccessAdmin(profile(Permission.ReadAnyAccount))).toBe(false)
-        expect(paths(profile(Permission.ReadAnyAccount))).toEqual([])
-        expect(canAccessAdmin(profile(0, ['ADMIN']))).toBe(false)
-        expect(paths(profile(0, ['ADMIN']))).toEqual([])
+    it('checks account access separately from ADMIN', () => {
+        expect(canAccessAdmin(profile(Permission.ReadAnyAccount))).toBe(true)
+        expect(paths(profile(Permission.ReadAnyAccount))).toEqual(['accounts'])
+        expect(canAccessAdmin(profile(0, ['ADMIN']))).toBe(true)
+        expect(paths(profile(0, ['ADMIN']))).toEqual(['analytics'])
         expect(canAccessAdmin(profile(0))).toBe(false)
         expect(canAccessAdmin(profile(16))).toBe(false)
         expect(canAccessAdmin(profile(0, []))).toBe(false)
@@ -110,6 +110,8 @@ describe('permissions', () => {
             ['assets', 'Активы'],
             ['markets', 'Рынки'],
             ['simulation', 'Симуляция'],
+            ['accounts', 'Счета пользователей'],
+            ['analytics', 'Аналитика'],
         ])
     })
 
@@ -121,19 +123,14 @@ describe('permissions', () => {
         expect(paths(profile(bit))).toEqual([path])
     })
 
-    it('does not include removed analytics or accounts sections', () => {
-        expect(adminSections.map(({ path }) => path)).not.toContain('analytics')
-        expect(adminSections.map(({ path }) => path)).not.toContain('accounts')
-    })
-
-    it('treats all admin bits without ADMIN as access to the three sections only', () => {
+    it('treats all admin bits without ADMIN as access to the four sections only', () => {
         const user = profile(15, ['TRADER'])
 
         expect(canAccessAdmin(user)).toBe(true)
-        expect(paths(user)).toEqual(['assets', 'markets', 'simulation'])
+        expect(paths(user)).toEqual(['assets', 'markets', 'simulation', 'accounts'])
     })
 
-    it('keeps ReadAnyAccount alone and ADMIN without bits out of the admin area', () => {
-        expect(paths(profile(15 & ~2 & ~1 & ~8, ['ADMIN']))).toEqual([])
+    it('combines account access with analytics', () => {
+        expect(paths(profile(15 & ~2 & ~1 & ~8, ['ADMIN']))).toEqual(['accounts', 'analytics'])
     })
 })

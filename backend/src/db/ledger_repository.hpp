@@ -3,7 +3,10 @@
 #include "domain/enums.hpp"
 #include "ledger/posting.hpp"
 
+#include <map>
 #include <optional>
+#include <span>
+#include <utility>
 
 namespace exchange::database {
     class Transaction;
@@ -40,15 +43,27 @@ namespace exchange::database {
             types::TransferStatus status;
     };
 
+    struct LedgerReservationUpdate {
+            types::ReservationId id;
+            types::Amount remaining;
+            types::ReservationStatus status;
+    };
+
     class LedgerRepository {
         public:
             static std::optional<LedgerAccount> lockAccount(Transaction& tx, types::AccountId id);
-            static std::optional<LedgerReservation> lockReservation(
+            static std::map<types::AccountId, LedgerAccount> lockAccounts(
                 Transaction& tx,
-                types::ReservationId id,
-                types::AccountId account
+                std::span<const types::AccountId> ids
             );
-            static types::Amount reserved(Transaction& tx, types::AccountId id);
+            static std::map<types::ReservationId, LedgerReservation> lockReservations(
+                Transaction& tx,
+                std::span<const types::ReservationId> ids
+            );
+            static std::map<types::AccountId, types::Amount> reserved(
+                Transaction& tx,
+                std::span<const types::AccountId> ids
+            );
             static std::optional<LedgerTrade> trade(Transaction& tx, types::TradeId id);
             static std::optional<LedgerTransfer> lockTransfer(
                 Transaction& tx,
@@ -60,20 +75,18 @@ namespace exchange::database {
                 types::LedgerTransactionType type,
                 const ledger::Source& source
             );
-            static void insertEntry(
+            static void insertEntries(
                 Transaction& tx,
                 types::LedgerTransactionId id,
-                const ledger::Entry& entry
+                std::span<const ledger::Entry> entries
             );
-            static void saveBalance(
+            static void saveBalances(
                 Transaction& tx,
-                types::AccountId id,
-                const types::Amount& balance
+                std::span<const std::pair<types::AccountId, types::Amount>> balances
             );
-            static void saveReservation(
+            static void saveReservations(
                 Transaction& tx,
-                const ledger::ReservationUse& use,
-                types::ReservationStatus status
+                std::span<const LedgerReservationUpdate> updates
             );
     };
 }

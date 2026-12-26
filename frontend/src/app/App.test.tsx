@@ -2,7 +2,7 @@
 import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, expect, it, vi } from 'vitest'
 import { AuthProvider } from '@/features/auth/session/AuthProvider'
 import { readEntry } from '@/features/orders/recovery'
 import type { Order } from '@/features/orders/types'
@@ -87,6 +87,10 @@ function setup(
 
     return { fetch, user: userEvent.setup(), userId }
 }
+
+beforeAll(async () => {
+    await import('@/pages/Terminal')
+})
 
 afterEach(() => {
     cleanup()
@@ -394,9 +398,14 @@ const adminSections = [
     { path: 'assets', label: 'Активы', bit: 2 },
     { path: 'markets', label: 'Рынки', bit: 1 },
     { path: 'simulation', label: 'Симуляция', bit: 8 },
+    { path: 'accounts', label: 'Счета пользователей', bit: 4 },
 ]
 
-const adminUrls = ['/admin', ...adminSections.map(({ path }) => `/admin/${path}`)]
+const adminUrls = [
+    '/admin',
+    '/admin/analytics',
+    ...adminSections.map(({ path }) => `/admin/${path}`),
+]
 // Счёт включает вход, профиль и запросы каталогов, которые открывает страница раздела.
 const sectionCalls: Record<string, number> = { assets: 3, markets: 4, simulation: 3 }
 
@@ -438,44 +447,17 @@ it.each(adminUrls)('denies admin URL %s for a trader', async (path) => {
     expect(fetch.mock.calls.some(([url]) => String(url).endsWith('/assets'))).toBe(false)
 })
 
-it('grants only the three bit-based sections to a full mask without ADMIN', async () => {
+it('grants only the four bit-based sections to a full mask without ADMIN', async () => {
     const { fetch } = setup('/admin', 15)
     fetch.mockImplementation(catalogResponse)
 
     await screen.findByRole('heading', { name: 'Управление' })
     await waitFor(() => expect(location.pathname).toBe('/admin/assets'))
     await screen.findByRole('heading', { name: 'Активы' })
-    expect(navLabels(adminNav())).toEqual(['Активы', 'Рынки', 'Симуляция'])
+    expect(navLabels(adminNav())).toEqual(['Активы', 'Рынки', 'Симуляция', 'Счета пользователей'])
     expect(within(primaryNav()).getByRole('link', { name: 'Управление' })).toBeDefined()
     expect(fetch).toHaveBeenCalledTimes(3)
 })
-
-it.each(['/admin/analytics', '/admin/accounts'])(
-    'treats removed admin URL %s as not found without API requests',
-    async (path) => {
-        const { fetch } = setup(path, 15, denied(), freshUserId(), ['ADMIN'])
-
-        await screen.findByRole('heading', { name: /404/ })
-        expect(location.pathname).toBe(path)
-        expect(screen.queryByRole('heading', { name: 'Аналитика' })).toBeNull()
-        expect(screen.queryByRole('heading', { name: 'Счета пользователей' })).toBeNull()
-        expect(screen.queryByRole('navigation', { name: 'Разделы управления' })).toBeNull()
-        expect(fetch).toHaveBeenCalledTimes(2)
-    },
-)
-
-it.each(['/admin/analytics', '/admin/accounts'])(
-    'treats removed admin URL %s as not found for a guest without API requests',
-    async (path) => {
-        const { fetch } = setup(path)
-
-        await screen.findByRole('heading', { name: /404/ })
-        expect(location.pathname).toBe(path)
-        expect(screen.queryByRole('heading', { name: 'Аналитика' })).toBeNull()
-        expect(screen.queryByRole('heading', { name: 'Счета пользователей' })).toBeNull()
-        expect(fetch).toHaveBeenCalledTimes(1)
-    },
-)
 
 it('redirects the admin index to the first available section', async () => {
     const { fetch } = setup('/admin', 15, denied(), freshUserId(), ['ADMIN'])
@@ -484,28 +466,24 @@ it('redirects the admin index to the first available section', async () => {
     await screen.findByRole('heading', { name: 'Управление' })
     await waitFor(() => expect(location.pathname).toBe('/admin/assets'))
     await screen.findByRole('heading', { name: 'Активы' })
-    expect(navLabels(adminNav())).toEqual(adminSections.map(({ label }) => label))
+    expect(navLabels(adminNav())).toEqual([...adminSections.map(({ label }) => label), 'Аналитика'])
     expect(within(primaryNav()).getByRole('link', { name: 'Управление' })).toBeDefined()
     expect(fetch).toHaveBeenCalledTimes(3)
 })
 
-it('denies the admin area to an ADMIN role without permission bits', async () => {
+it('opens analytics alone for ADMIN without permission bits', async () => {
     const { fetch } = setup('/admin', 0, denied(), freshUserId(), ['ADMIN'])
+    fetch.mockResolvedValueOnce(Response.json({ items: [] }))
 
-    await screen.findByRole('heading', { name: /403/ })
-    expect(location.pathname).toBe('/403')
-    expect(screen.queryByRole('navigation', { name: 'Разделы управления' })).toBeNull()
-    expect(within(primaryNav()).queryByRole('link', { name: 'Управление' })).toBeNull()
-    expect(fetch).toHaveBeenCalledTimes(2)
+    await screen.findByText('Нет данных по выбранным условиям.')
+    expect(location.pathname).toBe('/admin/analytics')
+    expect(navLabels(adminNav())).toEqual(['Аналитика'])
 })
 
-it('denies ReadAnyAccount alone and hides the admin menu', async () => {
-    const { fetch } = setup('/admin', 4)
+it('denies analytics even with all bits when the role is missing', async () => {
+    const { fetch } = setup('/admin/analytics', 15)
 
     await screen.findByRole('heading', { name: /403/ })
-    expect(location.pathname).toBe('/403')
-    expect(screen.queryByRole('navigation', { name: 'Разделы управления' })).toBeNull()
-    expect(within(primaryNav()).queryByRole('link', { name: 'Управление' })).toBeNull()
     expect(fetch).toHaveBeenCalledTimes(2)
 })
 
@@ -532,7 +510,10 @@ it.each(adminSections)(
 
         await screen.findByRole('heading', { name: 'Управление' })
         await screen.findByRole('heading', { name: label })
-        expect(navLabels(adminNav())).toEqual(adminSections.map((section) => section.label))
+        expect(navLabels(adminNav())).toEqual([
+            ...adminSections.map((section) => section.label),
+            'Аналитика',
+        ])
         expect(
             within(adminNav()).getByRole('link', { name: label }).getAttribute('aria-current'),
         ).toBe('page')
@@ -1133,4 +1114,92 @@ it('does not transfer an unresolved order to another user', async () => {
     )
     expect(sessionStorage.getItem('trade.attempt.2')).toBeNull()
     expect(sessionStorage.getItem('trade.attempt.1')).not.toBeNull()
+})
+
+it('loads the four ADMIN reports without rounding or leaking incompatible filters', async () => {
+    const { fetch, user } = setup('/admin/analytics', 0, denied(), freshUserId(), ['ADMIN'])
+    const start = '2026-12-25T10:00:00Z'
+    const market_id = '9007199254740993'
+    const amount = '10000000000000000000.00000000000000000001'
+    const lastUrl = () => new URL(String(fetch.mock.calls.at(-1)?.[0]), 'http://localhost')
+    const items = (row: object) => Response.json({ items: [row] })
+    fetch.mockResolvedValueOnce(
+        items({
+            start,
+            market_id,
+            trade_count: '2',
+            volume: '1',
+            turnover: amount,
+            low: '9',
+            high: '15',
+            vwap: '12',
+        }),
+    )
+
+    await screen.findByText(amount)
+    expect(lastUrl().pathname).toMatch(/analytics\/trades$/)
+    expect(lastUrl().searchParams.get('from')).toMatch(/:00Z$/)
+
+    fetch.mockResolvedValueOnce(
+        items({
+            start,
+            market_id,
+            status: 'FILLED',
+            order_count: '2',
+            avg_lifetime_seconds: '0.125',
+        }),
+    )
+    await user.click(screen.getByRole('button', { name: 'Заявки' }))
+    await screen.findByText('0.125')
+    expect(lastUrl().pathname).toMatch(/analytics\/orders$/)
+
+    fetch.mockResolvedValueOnce(
+        items({ start, asset_id: '5', direction: 'WITHDRAW', transfer_count: '3', amount }),
+    )
+    await user.click(screen.getByRole('button', { name: 'Переводы' }))
+    await screen.findByText('Вывод')
+    expect(lastUrl().pathname).toMatch(/analytics\/transfers$/)
+    expect(lastUrl().searchParams.has('market_id')).toBe(false)
+
+    fetch.mockResolvedValueOnce(
+        items({
+            market_id,
+            best_bid: '12',
+            best_ask: null,
+            spread: null,
+            bid_depth: '1',
+            ask_depth: '0',
+        }),
+    )
+    await user.click(screen.getByRole('button', { name: 'Стакан' }))
+    await screen.findByText(market_id)
+    expect(screen.getAllByText('—')).toHaveLength(2)
+    expect(lastUrl().pathname).toMatch(/analytics\/book$/)
+    expect(lastUrl().searchParams.toString()).toBe('limit=26&offset=0')
+})
+
+it('requests the next analytics page and hides old data after a denial', async () => {
+    const { fetch, user } = setup('/admin/analytics', 0, denied(), freshUserId(), ['ADMIN'])
+    const rows = Array.from({ length: 26 }, (_, i) => ({
+        market_id: String(i + 1),
+        start: '2026-01-01T00:00:00Z',
+        trade_count: '1',
+        volume: '1',
+        turnover: '1',
+        low: '1',
+        high: '1',
+        vwap: '1',
+    }))
+    fetch.mockResolvedValueOnce(Response.json({ items: rows }))
+
+    await screen.findByText('25')
+    expect(screen.queryByText('26')).toBeNull()
+    fetch.mockResolvedValueOnce(
+        Response.json({ code: 'FORBIDDEN', message: 'Forbidden' }, { status: 403 }),
+    )
+    await user.click(screen.getByRole('button', { name: 'Далее' }))
+
+    await screen.findByText('Нет доступа к аналитике.')
+    expect(screen.queryByRole('table')).toBeNull()
+    expect(String(fetch.mock.calls.at(-1)?.[0])).toContain('offset=25')
 })

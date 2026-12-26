@@ -16,17 +16,22 @@ import uuid
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 OUT = Path(sys.argv[1])
+PROFILE = "--r03" in sys.argv
 BASE = "http://127.0.0.1:18902"
 ENV = dict(os.environ, PGHOST="127.0.0.1", PGPORT="5432", PGUSER="exchange",
            PGPASSWORD="r02-test", SERVER_HOST="127.0.0.1", SERVER_PORT="18902",
            SERVER_CORS_ORIGIN=BASE, LOG_LEVEL="warn", AUTH_LOGIN_IP_LIMIT="30")
+if PROFILE:
+    ENV["PGPORT"] = os.environ.get("R03_PGPORT", "5432")
+    ENV["PGCLIENTENCODING"] = "UTF8"
+    ENV["AUTH_LOGIN_IP_LIMIT"] = "100"
 for key in ("PGSERVICE", "PGHOSTADDR", "PGOPTIONS", "PGDATABASE"):
     ENV.pop(key, None)
 
 
 def sql(env, query, *args):
     return subprocess.check_output(["psql", "-XqAt", "-v", "ON_ERROR_STOP=1", *args],
-                                   input=query, text=True, env=env).strip()
+                                   input=query, encoding="utf-8", env=env).strip()
 
 
 def api(path, body=None, token=None):
@@ -45,15 +50,21 @@ def server():
     env = dict(ENV, PGDATABASE=name, POSTGRES_DB=name, POSTGRES_HOST=ENV["PGHOST"],
                POSTGRES_PORT=ENV["PGPORT"], POSTGRES_USER=ENV["PGUSER"],
                POSTGRES_PASSWORD=ENV["PGPASSWORD"])
-    subprocess.run(["createdb", "--template=template0", name], env=ENV, check=True)
+    create = ["createdb", "--template=template0"]
+    if PROFILE:
+        create.extend(["--encoding=UTF8", "--locale=C"])
+    subprocess.run([*create, name], env=ENV, check=True)
     try:
         subprocess.run(["bash", ROOT / "database/migrate.sh"], env=env, check=True,
                        stdout=subprocess.DEVNULL)
-        process = subprocess.Popen(["/tmp/release/exchange_backend"], env=env)
+        backend = env.get("R03_BACKEND", "/tmp/release/exchange_backend") if PROFILE else "/tmp/release/exchange_backend"
+        runtime = os.environ.get("R03_BACKEND_PATH") if PROFILE else None
+        backend_env = dict(env, PATH=runtime + os.pathsep + env["PATH"]) if runtime else env
+        process = subprocess.Popen([backend], env=backend_env)
         try:
             for _ in range(100):
                 if process.poll() is not None:
-                    raise RuntimeError("Backend exited during startup")
+                    raise RuntimeError(f"Backend exited during startup ({process.returncode})")
                 try:
                     with urlopen(BASE + "/ready", timeout=1) as response:
                         if response.status == 200:
@@ -75,6 +86,9 @@ def setup(env, markets):
     users = []
     for index in range(4 * markets + 1):
         credentials = {"email": f"bot{index}@example.test", "password": "Load scenario 2026!"}
+        if PROFILE and index:
+            users.append(credentials)
+            continue
         registration = dict(credentials, name=f"Bot {index}")
         try:
             api("auth/register", registration)
@@ -86,6 +100,15 @@ def setup(env, markets):
             time.sleep(delay)
             api("auth/register", registration)
         users.append(credentials)
+    if PROFILE:
+        # Подготовка пользователей не входит в нагрузку. Хеш создаёт штатная регистрация.
+        clone = """
+            INSERT INTO users (email, name, pwd_hash)
+            SELECT 'bot' || n || '@example.test', 'Load user ' || n, pwd_hash
+            FROM users CROSS JOIN generate_series(1, :last_user) AS n
+            WHERE email = 'bot0@example.test';
+        """
+        sql(env, clone, "-v", f"last_user={4 * markets}")
     grant = """
         INSERT INTO user_roles (user_id, role_id)
         SELECT u.id, r.id FROM users AS u CROSS JOIN roles AS r
@@ -95,8 +118,8 @@ def setup(env, markets):
     tokens = [api("auth/login", user)["access_token"] for user in users]
     admin = tokens.pop()
     auth_seconds = time.monotonic() - start
-    sql(env, (HERE / "venue.sql").read_text(), "-v", f"markets={markets}")
-    sql(env, (HERE.parent / "reconcile.sql").read_text())
+    sql(env, (HERE / "venue.sql").read_text(encoding="utf-8"), "-v", f"markets={markets}")
+    sql(env, (HERE.parent / "reconcile.sql").read_text(encoding="utf-8"))
     return tokens, admin, auth_seconds
 
 
@@ -106,7 +129,7 @@ def operator():
         api("auth/register", dict(credentials, name="Operator"))
         sql(env, "INSERT INTO user_roles SELECT u.id, r.id FROM users u CROSS JOIN roles r WHERE r.name='ADMIN';")
         token = api("auth/login", credentials)["access_token"]
-        venue = (HERE / "venue.sql").read_text()
+        venue = (HERE / "venue.sql").read_text(encoding="utf-8")
         start = time.monotonic()
         sql(env, venue, "-v", "markets=1")
         configured = time.monotonic()
@@ -140,6 +163,7 @@ def phase(env, tokens, markets, rate, seconds, label):
                         MARKETS=str(markets), K6_NO_USAGE_REPORT="true")
         args = ["k6", "run", "--quiet", "--no-summary", "--out", f"json={raw}", HERE / "trade.js"]
         pending = []
+        waits = []
         start = time.monotonic()
         with subprocess.Popen(args, env=settings) as process:
             while process.poll() is None:
@@ -148,6 +172,18 @@ def phase(env, tokens, markets, rate, seconds, label):
                 except subprocess.TimeoutExpired:
                     count = sql(env, "SELECT COUNT(*) FROM orders WHERE matching_pending;")
                     pending.append([time.monotonic() - start, int(count)])
+                    if PROFILE:
+                        wait_query = """
+                            SELECT COALESCE(json_object_agg(event, count), '{}')
+                            FROM (
+                                SELECT wait_event_type || ':' || wait_event AS event, count(*)
+                                FROM pg_stat_activity
+                                WHERE datname = current_database() AND state = 'active'
+                                  AND wait_event IS NOT NULL AND pid <> pg_backend_pid()
+                                GROUP BY wait_event_type, wait_event
+                            ) AS waiting;
+                        """
+                        waits.append(json.loads(sql(env, wait_query)))
             if process.returncode:
                 raise RuntimeError("k6 failed")
 
@@ -159,29 +195,104 @@ def phase(env, tokens, markets, rate, seconds, label):
                     "http_req_duration", "dropped_iterations", "iterations", "scenario_start_ms"
                 ):
                     saved.write(line)
-        return pending
+        return (pending, waits) if PROFILE else pending
 
 
-def measure(markets, rate, seconds):
-    label = f"m{markets}-r{rate}"
+def measure(markets, rate, seconds, repeat=0):
+    label = f"m{markets}-r{rate}" + (f"-n{repeat}" if repeat else "")
+    if PROFILE and "--resume" in sys.argv:
+        complete = all((OUT / (label + suffix)).is_file() for suffix in (".json", ".jsonl.gz"))
+        if complete:
+            return
     print(label, flush=True)
     with server() as env:
+        if PROFILE:
+            require_durable(env)
+            sql(env, "CREATE EXTENSION pg_stat_statements;")
         tokens, admin, auth = setup(env, markets)
         phase(env, tokens, markets, 50, 5, label + "-warm")
         before = snapshot(env, admin)
+        if PROFILE:
+            sql(env, "SELECT pg_stat_statements_reset();")
         pending = phase(env, tokens, markets, rate, seconds, label)
+        profiling = {}
+        if PROFILE:
+            pending, waits = pending
+            profiling = {"sql_stats": statement_stats(env), "wait_samples": waits}
+            explain = """
+                EXPLAIN (ANALYZE, BUFFERS)
+                SELECT account_id, sum(remaining_amount)
+                FROM reservations
+                WHERE status = 'ACTIVE' AND account_id IN (
+                    SELECT account_id FROM reservations ORDER BY id DESC LIMIT 4
+                )
+                GROUP BY account_id;
+            """
+            profiling["reservation_plan"] = sql(env, explain)
         after = snapshot(env, admin)
         errors = sql(env, "SELECT violation, COUNT(*) FROM reconciliation_errors GROUP BY violation;")
         result = dict(markets=markets, rate=rate, seconds=seconds, auth_seconds=auth, pending=pending,
-                      before=before, after=after, reconciliation_errors=errors)
+                      before=before, after=after, reconciliation_errors=errors, **profiling)
         (OUT / (label + ".json")).write_text(json.dumps(result, indent=2))
         print(before["sql"], after["sql"], errors, flush=True)
-        if errors or after["sql"]["pending"]:
+        if PROFILE and after["sql"]["pending"]:
+            print("Run failed: pending orders remain after load", flush=True)
+        if errors or (not PROFILE and after["sql"]["pending"]):
             raise RuntimeError("SQL reconciliation failed")
 
 
+def require_durable(env):
+    checks = "SELECT current_setting('fsync'), current_setting('synchronous_commit'), current_setting('full_page_writes');"
+    if sql(env, checks) != "on|on|on":
+        raise RuntimeError("R03 requires fsync, synchronous_commit and full_page_writes on")
+
+
+def statement_stats(env):
+    query = """
+        SELECT COALESCE(json_agg(row_to_json(s) ORDER BY s.total_exec_time DESC), '[]')
+        FROM (
+            SELECT query, calls, total_exec_time, rows, shared_blks_hit, shared_blks_read,
+                   wal_bytes
+            FROM pg_stat_statements
+            WHERE dbid = (SELECT oid FROM pg_database WHERE datname = current_database())
+              AND query NOT LIKE '%json_object_agg(event, count)%'
+              AND query NOT LIKE 'SELECT COUNT(*) FROM orders WHERE matching_pending%'
+              AND query NOT LIKE '%pg_stat_statements_reset(%'
+        ) AS s;
+    """
+    return json.loads(sql(env, query))
+
+
+def profiles():
+    points = [arg.removeprefix("--point=") for arg in sys.argv if arg.startswith("--point=")]
+    if points:
+        for point in points:
+            markets, rate = map(int, point.split("x"))
+            if not 1 <= markets <= 16 or not 1 <= rate <= 2000:
+                raise ValueError("Expected --point=MARKETSxRATE with 1..16 markets and 1..2000 orders/s")
+            measure(markets, rate, 10)
+        return
+
+    matrix = [(1, (100, 125, 150, 200)), (4, (400, 500, 750, 1000)),
+              (8, (500, 750, 1000, 1500)), (16, (1000, 1500, 2000))]
+    control = [(1, 100), (1, 300), (1, 500), (4, 300), (4, 500), (8, 1000)]
+    if "--matrix" in sys.argv:
+        for markets, rates in matrix:
+            for rate in rates:
+                measure(markets, rate, 10)
+    for markets, rate in control:
+        for repeat in range(1, 4):
+            measure(markets, rate, 10, repeat)
+
+
 if __name__ == "__main__":
-    OUT.mkdir()
+    OUT.mkdir(exist_ok=PROFILE and "--resume" in sys.argv)
+    if PROFILE:
+        if "--smoke" in sys.argv:
+            measure(1, 10, 3)
+        else:
+            profiles()
+        sys.exit(0)
     with (OUT / "matching.csv").open("w") as stream:
         subprocess.run(["/tmp/matching"], stdout=stream, check=True)
     (OUT / "operator.json").write_text(json.dumps(operator(), indent=2))
