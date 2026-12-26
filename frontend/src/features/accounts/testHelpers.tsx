@@ -16,6 +16,7 @@ export function makeAccount(overrides: Partial<Account> = {}): Account {
         id: '1',
         asset_id: '1',
         symbol: 'BTC',
+        blocked: false,
         balance: '1',
         reserved: '0',
         available: '0.5',

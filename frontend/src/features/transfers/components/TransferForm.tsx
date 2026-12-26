@@ -100,7 +100,11 @@ export function TransferForm({
     const catalogData = assets.data
     const catalogReady = Boolean(catalogData && catalogData.length > 0)
     const metadataReady = selectedAssetId === '' ? true : decimals !== undefined
-    const canContinue = !blocked && metadataReady && (deposit ? catalogReady : Boolean(account))
+    const canContinue =
+        !account?.blocked &&
+        !blocked &&
+        metadataReady &&
+        (deposit ? catalogReady : Boolean(account))
     const showConfirm = draft !== null && status !== 'success' && status !== 'error'
     const symbol = deposit ? selectedAsset?.symbol : account?.symbol
     const precisionMissing =
@@ -170,6 +174,10 @@ export function TransferForm({
                 field: 'asset_id',
                 message: 'Актив больше недоступен. Выберите другой актив.',
             }
+        }
+
+        if (accountFor(body.asset_id)?.blocked) {
+            return { ok: false, field: 'asset_id', message: 'Счёт заблокирован администратором' }
         }
 
         const current = deposit ? undefined : accountFor(body.asset_id)
@@ -340,6 +348,9 @@ export function TransferForm({
                                     <FieldError id={`${amountId}-error`} message={amountError} />
                                 )}
                             </div>
+                            {account?.blocked && (
+                                <p role="alert">Счёт заблокирован администратором</p>
+                            )}
                             <Button type="submit" className="w-full" disabled={!canContinue}>
                                 Продолжить
                             </Button>

@@ -509,6 +509,48 @@ paths:
                       code:
                         type: string
                         enum: [CSRF_VALIDATION_FAILED]
+  /admin/accounts/block:
+    post:
+      operationId: setAccountBlock
+      summary: Изменить блокировку пользовательского счёта
+      description: >-
+        Требуются роль ADMIN и ReadAnyAccount. Блокировка отменяет открытые
+        заявки владельца на всех рынках актива и освобождает резервы.
+        До снятия блокировки запрещены новые заявки по этому активу и оба
+        направления перевода. Снятие блокировки не восстанавливает заявки.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [user_id, account_id, blocked]
+              properties:
+                user_id: {type: string, pattern: '^[1-9][0-9]*$'}
+                account_id: {type: string, pattern: '^[1-9][0-9]*$'}
+                blocked: {type: boolean}
+      responses:
+        '200':
+          description: Состояние счёта после фиксации
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [blocked]
+                properties:
+                  blocked: {type: boolean}
+        '400': {description: Неверные идентификаторы или состояние}
+        '401': {description: Нужна авторизация}
+        '403': {description: Недостаточно прав}
+        '404': {description: Счёт владельца не найден}
+        '409': {description: Изменились заявки или не завершена обработка рынка}
+        '415': {description: Требуется JSON}
+        '500':
+          $ref: '#/components/responses/DatabaseError'
+        '503': {description: Очередь или база недоступна}
   /accounts:
     get:
       operationId: listAccounts
@@ -535,7 +577,7 @@ paths:
                 type: array
                 items:
                   type: object
-                  required: [id, asset_id, symbol, balance, reserved, available]
+                  required: [id, asset_id, symbol, balance, reserved, available, blocked]
                   properties:
                     id: {type: string}
                     asset_id: {type: string}
@@ -543,6 +585,7 @@ paths:
                     balance: {type: string}
                     reserved: {type: string}
                     available: {type: string}
+                    blocked: {type: boolean}
         '400':
           description: Некорректный user_id
         '401':
@@ -962,7 +1005,7 @@ paths:
       security:
         - bearerAuth: []
       description: >-
-        Ключ действует в пределах пользовательского счёта актива. После тайм-аута,
+        При блокировке счёта новый перевод отклоняется с 409 ACCOUNT_BLOCKED. Ключ действует в пределах пользовательского счёта актива. После тайм-аута,
         потери ответа или COMMIT_UNKNOWN повторите исходное тело с тем же ключом.
         Ранее отклонённый перевод возвращает тот же отказ даже после изменения баланса.
       parameters:
@@ -1097,7 +1140,7 @@ paths:
         '401': {description: Требуется действующий access-токен}
         '404': {description: Рынок не найден}
         '409':
-          description: ORDER_REQUEST_CONFLICT — ключ уже связан с другой командой
+          description: ORDER_REQUEST_CONFLICT или ACCOUNT_BLOCKED
           content:
             application/json:
               schema:
