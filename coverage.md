@@ -1,4 +1,4 @@
-## Покрытие строк backend — 85.2% (4738 из 5563)
+## Покрытие строк backend — 82.6% (4737 из 5738)
 
 | Файл в `backend/src` | Покрыто строк | Покрытие |
 |---|---:|---:|
@@ -19,19 +19,20 @@
 | `api/http.cpp` | 129/166 | 77.7% |
 | `api/http.hpp` | 22/24 | 91.7% |
 | `api/market_data.cpp` | 178/193 | 92.2% |
+| `api/notifications.cpp` | 0/171 | 0.0% |
 | `api/orders.cpp` | 181/210 | 86.2% |
 | `api/registration.cpp` | 42/43 | 97.7% |
 | `api/registration_error.cpp` | 11/11 | 100.0% |
 | `api/simulation.cpp` | 32/36 | 88.9% |
 | `api/transfers.cpp` | 64/85 | 75.3% |
-| `app/app.cpp` | 0/54 | 0.0% |
+| `app/app.cpp` | 0/58 | 0.0% |
 | `app/config.cpp` | 16/135 | 11.9% |
 | `app/config.hpp` | 5/5 | 100.0% |
 | `app/logging.cpp` | 0/12 | 0.0% |
 | `app/metrics.cpp` | 108/111 | 97.3% |
 | `catalog/catalog.hpp` | 2/4 | 50.0% |
 | `catalog/catalog_service.cpp` | 122/133 | 91.7% |
-| `conversion/domain_text.cpp` | 76/78 | 97.4% |
+| `conversion/domain_text.cpp` | 75/78 | 96.2% |
 | `conversion/domain_text.hpp` | 16/16 | 100.0% |
 | `conversion/utf8.hpp` | 28/36 | 77.8% |
 | `db/account_repository.cpp` | 38/43 | 88.4% |
