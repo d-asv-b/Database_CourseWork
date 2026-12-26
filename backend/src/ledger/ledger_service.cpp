@@ -8,6 +8,7 @@
 #include <optional>
 #include <stdexcept>
 #include <utility>
+#include <vector>
 
 namespace exchange::ledger {
     namespace {
@@ -107,11 +108,22 @@ namespace exchange::ledger {
                 return std::unexpected(PostingError::InvalidReservation);
             }
 
+            std::vector<ReservationId> reservationIds;
+            for (const auto& [id, update] : updates) {
+                reservationIds.push_back(id);
+            }
+            const auto locked = LedgerRepository::lockReservations(tx, reservationIds);
             for (auto& [id, update] : updates) {
                 const auto& use = update.use;
                 auto& account = accounts.at(use.accountId);
-                const auto reservation = LedgerRepository::lockReservation(tx, id, use.accountId);
-                if (!reservation || reservation->status != ReservationStatus::Active) {
+                const auto found = locked.find(id);
+                if (found == locked.end()) {
+                    return std::unexpected(PostingError::InvalidReservation);
+                }
+                const auto* reservation = &found->second;
+                const bool activeForAccount = reservation->accountId == use.accountId &&
+                                              reservation->status == ReservationStatus::Active;
+                if (!activeForAccount) {
                     return std::unexpected(PostingError::InvalidReservation);
                 }
 
@@ -170,9 +182,14 @@ namespace exchange::ledger {
             return std::ranges::all_of(totals, [](const auto& total) { return total.second == 0; });
         }
 
-        std::expected<void, PostingError> planBalances(Transaction& tx, Changes& accounts) {
+        std::expected<void, PostingError> planBalances(
+            Transaction& tx,
+            Changes& accounts,
+            std::span<const AccountId> accountIds
+        ) {
+            const auto totals = LedgerRepository::reserved(tx, accountIds);
             for (auto& [id, account] : accounts) {
-                const auto reserved = LedgerRepository::reserved(tx, id);
+                const auto& reserved = totals.at(id);
                 const Integer nextReserved = reserved.value().raw() - account.released;
                 const Integer nextBalance = account.account->balance.value().raw() + account.delta;
                 if (nextReserved < 0) {
@@ -218,11 +235,16 @@ namespace exchange::ledger {
             }
         }
 
+        std::vector<AccountId> accountIds;
+        for (const auto& [id, account] : accounts) {
+            accountIds.push_back(id);
+        }
+        const auto locked = LedgerRepository::lockAccounts(tx, accountIds);
+        if (locked.size() != accounts.size()) {
+            return std::unexpected(PostingError::UnknownAccount);
+        }
         for (auto& [id, account] : accounts) {
-            account.account = LedgerRepository::lockAccount(tx, id);
-            if (!account.account) {
-                return std::unexpected(PostingError::UnknownAccount);
-            }
+            account.account = locked.at(id);
         }
 
         if (LedgerRepository::posted(tx, source)) {
@@ -281,7 +303,7 @@ namespace exchange::ledger {
             type = *transfer;
         }
 
-        if (const auto valid = planBalances(tx, accounts); !valid) {
+        if (const auto valid = planBalances(tx, accounts, accountIds); !valid) {
             return std::unexpected(valid.error());
         }
 
@@ -290,17 +312,18 @@ namespace exchange::ledger {
             return std::unexpected(PostingError::AlreadyPosted);
         }
 
+        std::vector<database::LedgerReservationUpdate> reserves;
         for (const auto& [id, update] : updates) {
-            LedgerRepository::saveReservation(tx, update.use, update.status);
+            reserves.push_back({id, update.use.remaining, update.status});
         }
+        LedgerRepository::saveReservations(tx, reserves);
+        LedgerRepository::insertEntries(tx, *transaction, entries);
 
-        for (const auto& entry : entries) {
-            LedgerRepository::insertEntry(tx, *transaction, entry);
-        }
-
+        std::vector<std::pair<AccountId, Amount>> balances;
         for (const auto& [id, change] : accounts) {
-            LedgerRepository::saveBalance(tx, id, change.finalBalance);
+            balances.emplace_back(id, change.finalBalance);
         }
+        LedgerRepository::saveBalances(tx, balances);
 
         return *transaction;
     }

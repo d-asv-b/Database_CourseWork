@@ -47,6 +47,13 @@ namespace exchange::database {
                 types::OrderId id,
                 const oms::OrderProgress& progress
             );
+            static std::array<oms::Order, 2> saveFillProgress(
+                Transaction& tx,
+                types::OrderId buy,
+                const oms::OrderProgress& buyProgress,
+                types::OrderId sell,
+                const oms::OrderProgress& sellProgress
+            );
             static types::TradeId insertTrade(
                 Transaction& tx,
                 types::MarketId marketId,

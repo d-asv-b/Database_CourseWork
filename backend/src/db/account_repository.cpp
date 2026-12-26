@@ -55,6 +55,21 @@ namespace exchange::database {
         return !tx.exec(query, pqxx::params{owner, base, quote}).empty();
     }
 
+    std::array<std::optional<AccountId>, 2> AccountRepository::findReceivingPair(
+        Transaction& tx,
+        UserId buyer,
+        AssetId base,
+        UserId seller,
+        AssetId quote
+    ) {
+        constexpr auto query = R"sql(
+            SELECT (SELECT id FROM accounts WHERE user_id = $1 AND asset_id = $2),
+                   (SELECT id FROM accounts WHERE user_id = $3 AND asset_id = $4)
+        )sql";
+        const auto row = tx.exec(query, pqxx::params{buyer, base, seller, quote}).one_row();
+        return {row[0].as<std::optional<AccountId>>(), row[1].as<std::optional<AccountId>>()};
+    }
+
     std::vector<AccountView> AccountRepository::list(Transaction& tx, UserId owner) {
         constexpr auto query = R"sql(
                 SELECT a.id, a.asset_id, s.symbol, a.balance, r.reserved,

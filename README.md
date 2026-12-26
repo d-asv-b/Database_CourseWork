@@ -2,6 +2,7 @@
 [![Покрытие строк backend](https://raw.githubusercontent.com/d-asv-b/Database_CourseWork/coverage/coverage.svg)](https://github.com/d-asv-b/Database_CourseWork/blob/coverage/coverage.md)
 
 [Развёртывание, резервное копирование и восстановление в Docker](docs/deployment.md)
+[Ручной выпуск через Dockhand и Traefik](docs/runbook.md)
 
 # Локальный запуск
 

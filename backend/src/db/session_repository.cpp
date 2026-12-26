@@ -116,7 +116,7 @@ namespace exchange::database {
         std::string accessHash,
         Completion<std::optional<identity::AuthContext>> done
     ) {
-        _db.query(
+        _db.queryReadOnly(
             [accessHash =
                  std::move(accessHash)](Transaction& tx) -> std::optional<identity::AuthContext> {
                 const auto found = tx.exec(

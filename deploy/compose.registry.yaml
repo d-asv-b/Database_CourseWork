@@ -1,0 +1,94 @@
+# Автономный compose-файл для ручного выпуска опубликованных образов GHCR
+# через Dockhand и внешний Traefik. Не заменяет deploy/compose.yaml из R04.
+# В файле нет build: образы только скачиваются. Тег latest не используется:
+# задайте RELEASE_TAG как v*-тег релиза или полный SHA его коммита.
+# Секреты deploy/secrets/{owner,app} создаются deploy/init.sh до запуска.
+services:
+  db:
+    image: postgres:18-trixie
+    environment:
+      POSTGRES_DB: exchange
+      POSTGRES_PASSWORD_FILE: /run/secrets/owner_password
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+    secrets: [owner_password]
+    volumes: ["data:/var/lib/postgresql"]
+    networks: [private]
+    restart: unless-stopped
+    healthcheck:
+      test: [CMD, pg_isready, -h, "127.0.0.1", -U, postgres, -d, exchange]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  ops:
+    profiles: [ops]
+    image: "${IMAGE_REGISTRY:-ghcr.io/d-asv-b/database_coursework/}exchange-tools:${RELEASE_TAG:?Укажите RELEASE_TAG: v*-тег или SHA релиза}"
+    environment:
+      PGHOST: db
+      PGPORT: "5432"
+      PGDATABASE: exchange
+      PGUSER: postgres
+    secrets: [owner_password, app_password]
+    volumes: ["./backups:/backups"]
+    networks: [private]
+    depends_on:
+      db: {condition: service_healthy}
+
+  api:
+    image: "${IMAGE_REGISTRY:-ghcr.io/d-asv-b/database_coursework/}exchange-api:${RELEASE_TAG:?Укажите RELEASE_TAG: v*-тег или SHA релиза}"
+    environment:
+      POSTGRES_HOST: db
+      POSTGRES_DB: exchange
+      POSTGRES_USER: exchange_app
+      SERVER_HOST: 0.0.0.0
+      SERVER_PORT: "8080"
+      SERVER_CORS_ORIGIN: https://${SITE_HOST:?Укажите SITE_HOST без схемы и порта}
+      AUTH_SECURE_COOKIE: "true"
+      LOG_ENV: prod
+    secrets: [app_password]
+    networks: [private]
+    depends_on:
+      db: {condition: service_healthy}
+    read_only: true
+    tmpfs: ["/tmp:mode=1777"]
+    stop_signal: SIGTERM
+    stop_grace_period: 90s
+    restart: unless-stopped
+    healthcheck:
+      test: [CMD, curl, -fsS, "http://127.0.0.1:8080/ready"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+
+  edge:
+    image: "${IMAGE_REGISTRY:-ghcr.io/d-asv-b/database_coursework/}exchange-edge:${RELEASE_TAG:?Укажите RELEASE_TAG: v*-тег или SHA релиза}"
+    environment:
+      # TLS завершает внешний Traefik; Caddy слушает HTTP только внутри сети.
+      SITE_HOST: ":80"
+    networks: [private, traefik]
+    depends_on:
+      api: {condition: service_healthy}
+    labels:
+      traefik.enable: "true"
+      # Явно выбираем сеть и порт контейнера для Traefik Docker provider.
+      traefik.docker.network: "${TRAEFIK_NETWORK:-traefik}"
+      traefik.http.routers.exchange.rule: "Host(`${SITE_HOST:?Укажите SITE_HOST без схемы и порта}`)"
+      traefik.http.routers.exchange.entrypoints: "${TRAEFIK_ENTRYPOINT:-websecure}"
+      traefik.http.routers.exchange.tls: "true"
+      traefik.http.routers.exchange.tls.certresolver: "${TRAEFIK_CERT_RESOLVER:-letsencrypt}"
+      traefik.http.routers.exchange.service: exchange-edge
+      traefik.http.services.exchange-edge.loadbalancer.server.port: "80"
+    restart: unless-stopped
+
+networks:
+  private: {internal: true}
+  traefik:
+    external: true
+    name: ${TRAEFIK_NETWORK:-traefik}
+
+volumes:
+  data: {}
+
+secrets:
+  owner_password: {file: ./secrets/owner}
+  app_password: {file: ./secrets/app}

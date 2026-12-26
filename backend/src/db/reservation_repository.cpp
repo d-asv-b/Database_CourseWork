@@ -9,8 +9,7 @@ namespace exchange::database {
     using namespace types;
 
     namespace {
-        Reservation read(const pqxx::result& result) {
-            const auto row = result.one_row();
+        Reservation read(const pqxx::row_ref& row) {
             return {
                 row["id"].as<ReservationId>(),
                 row["account_id"].as<AccountId>(),
@@ -19,6 +18,10 @@ namespace exchange::database {
                 row["remaining_amount"].as<Amount>(),
                 row["status"].as<ReservationStatus>()
             };
+        }
+
+        Reservation read(const pqxx::result& result) {
+            return read(result.one_row_ref());
         }
 
         Reservation update(
@@ -119,6 +122,24 @@ namespace exchange::database {
 
     Reservation ReservationRepository::readForOrder(Transaction& tx, OrderId order) {
         return read(tx.exec("SELECT * FROM reservations WHERE order_id = $1", pqxx::params{order}));
+    }
+
+    std::array<Reservation, 2> ReservationRepository::readPair(
+        Transaction& tx,
+        OrderId buy,
+        OrderId sell
+    ) {
+        constexpr auto query = "SELECT * FROM reservations WHERE order_id IN ($1, $2)";
+        const auto rows = tx.exec(query, pqxx::params{buy, sell});
+        if (rows.size() != 2) {
+            throw std::logic_error("Expected reservations for both locked orders");
+        }
+        auto first = read(rows[0]);
+        auto second = read(rows[1]);
+        if (first.order == buy) {
+            return {first, second};
+        }
+        return {second, first};
     }
 
     Reservation ReservationRepository::lock(Transaction& tx, OrderId order) {

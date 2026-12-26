@@ -238,10 +238,19 @@ namespace exchange::oms {
                     const auto finish = [state,
                                          market,
                                          completed,
+                                         started,
+                                         expired,
                                          id = std::move(job.correlation),
                                          done = std::move(job.done)](Status status) {
                         if (!completed->test_and_set()) {
                             metrics::Trace completionTrace(id);
+                            if (!expired) {
+                                metrics::observe(
+                                    metrics::Stage::MarketExecution,
+                                    Clock::now() - started,
+                                    metrics::outcome(status)
+                                );
+                            }
                             notify(done, status);
                             state->finish(market, status);
                         }
