@@ -6,7 +6,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { WalletPage } from '@/pages/WalletPage'
 import type { TransferBody } from './types'
 import { attemptStorageKey } from './recovery'
-import { catalog, makeAccount, makeClient, stubMedia } from '@/features/accounts/testHelpers'
+import {
+    catalog,
+    emptyTransferHistory,
+    makeAccount,
+    makeClient,
+    stubMedia,
+} from '@/features/accounts/testHelpers'
 
 const mocks = vi.hoisted(() => ({ request: vi.fn() }))
 
@@ -56,6 +62,9 @@ function installApi(postCalls: { idempotencyKey: string; body: TransferBody }[])
         }
         if (endpoint === '/assets') {
             return catalog()
+        }
+        if (endpoint === '/transfers' && method === 'GET') {
+            return emptyTransferHistory()
         }
         if (endpoint === '/transfers' && method === 'POST') {
             const { idempotencyKey, body } = options as {

@@ -33,6 +33,10 @@ export function catalog(items: TestAsset[] = assets) {
     return { items, next_after: null }
 }
 
+export function emptyTransferHistory() {
+    return { items: [], next_before: null }
+}
+
 export function stubMedia(desktop = true) {
     vi.stubGlobal('matchMedia', (query: string) => ({
         matches: desktop && query === '(min-width: 48rem)',

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { WalletBalances } from '@/features/accounts/components/WalletBalances'
+import { TransferHistory } from '@/features/transfers/components/TransferHistory'
 import { useRetry } from '@/shared/hooks/useRetry'
 import { useAccounts } from '@/features/accounts/hooks/queries'
 import {
@@ -222,6 +223,7 @@ export function WalletPage() {
                     onTransfer={openPanel}
                 />
             )}
+            <TransferHistory accounts={data ?? []} />
         </section>
     )
 }

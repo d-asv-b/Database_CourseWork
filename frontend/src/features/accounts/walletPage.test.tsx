@@ -7,7 +7,14 @@ import { WalletPage } from '@/pages/WalletPage'
 import { ApiError } from '@/shared/api/error'
 import type { TransferBody } from '@/features/transfers/types'
 import type { Account } from './types'
-import { catalog, makeAccount, makeClient, requestByEndpoint, stubMedia } from './testHelpers'
+import {
+    catalog,
+    emptyTransferHistory,
+    makeAccount,
+    makeClient,
+    requestByEndpoint,
+    stubMedia,
+} from './testHelpers'
 
 const mocks = vi.hoisted(() => ({ request: vi.fn() }))
 
@@ -85,6 +92,13 @@ vi.mock('@/features/transfers/hooks/useTransfer', async () => {
     }
 })
 
+function stubRequest(handlers: Parameters<typeof requestByEndpoint>[1]) {
+    requestByEndpoint(mocks.request, {
+        '/transfers': () => emptyTransferHistory(),
+        ...handlers,
+    })
+}
+
 function renderWallet(client = makeClient()) {
     return {
         client,
@@ -142,10 +156,18 @@ describe('WalletPage', () => {
         const pending = new Promise<Account[]>((resolve) => {
             finish = resolve
         })
-        mocks.request.mockReturnValueOnce(pending)
+        mocks.request.mockImplementation(async (method, endpoint) => {
+            if (endpoint === '/transfers') {
+                return emptyTransferHistory()
+            }
+            if (endpoint === '/accounts') {
+                return pending
+            }
+            throw new Error(`unexpected ${method} ${endpoint}`)
+        })
         renderWallet()
 
-        expect(screen.getByRole('status').textContent).toContain('Загрузка балансов')
+        expect(screen.getByText('Загрузка балансов…')).toBeDefined()
         const withdraw = screen.getByRole('button', { name: 'Вывести' })
         expect(withdraw.hasAttribute('disabled')).toBe(true)
         expect(withdraw.getAttribute('title')).toBeNull()
@@ -166,7 +188,15 @@ describe('WalletPage', () => {
         const pending = new Promise<Account[]>((_, reject) => {
             fail = reject
         })
-        mocks.request.mockReturnValueOnce(pending)
+        mocks.request.mockImplementation(async (method, endpoint) => {
+            if (endpoint === '/transfers') {
+                return emptyTransferHistory()
+            }
+            if (endpoint === '/accounts') {
+                return pending
+            }
+            throw new Error(`unexpected ${method} ${endpoint}`)
+        })
         renderWallet()
 
         const withdraw = screen.getByRole('button', { name: 'Вывести' })
@@ -187,9 +217,20 @@ describe('WalletPage', () => {
         const retry = new Promise<Account[]>((resolve) => {
             finish = resolve
         })
-        mocks.request
-            .mockRejectedValueOnce(new ApiError(503, 'DB_UNAVAILABLE', 'unavailable'))
-            .mockReturnValueOnce(retry)
+        let accountsCalls = 0
+        mocks.request.mockImplementation(async (method, endpoint) => {
+            if (endpoint === '/transfers') {
+                return emptyTransferHistory()
+            }
+            if (endpoint === '/accounts') {
+                accountsCalls += 1
+                if (accountsCalls === 1) {
+                    throw new ApiError(503, 'DB_UNAVAILABLE', 'unavailable')
+                }
+                return retry
+            }
+            throw new Error(`unexpected ${method} ${endpoint}`)
+        })
         const user = userEvent.setup()
         renderWallet()
 
@@ -215,9 +256,20 @@ describe('WalletPage', () => {
         const second = new Promise<Account[]>((resolve) => {
             finish = resolve
         })
-        mocks.request
-            .mockResolvedValueOnce([makeAccount({ balance: '1', reserved: '0', available: '0.5' })])
-            .mockReturnValueOnce(second)
+        let accountsCalls = 0
+        mocks.request.mockImplementation(async (method, endpoint) => {
+            if (endpoint === '/transfers') {
+                return emptyTransferHistory()
+            }
+            if (endpoint === '/accounts') {
+                accountsCalls += 1
+                if (accountsCalls === 1) {
+                    return [makeAccount({ balance: '1', reserved: '0', available: '0.5' })]
+                }
+                return second
+            }
+            throw new Error(`unexpected ${method} ${endpoint}`)
+        })
 
         renderWallet()
         await act(async () => {
@@ -241,14 +293,30 @@ describe('WalletPage', () => {
         expect(screen.getByText('2.25')).toBeDefined()
         expect(screen.queryByText('0.5')).toBeNull()
         expect(screen.queryByText('Обновление…')).toBeNull()
-        expect(mocks.request).toHaveBeenCalledTimes(2)
+        expect(
+            mocks.request.mock.calls.filter(([, endpoint]) => endpoint === '/accounts'),
+        ).toHaveLength(2)
+        expect(
+            mocks.request.mock.calls.filter(([, endpoint]) => endpoint === '/transfers'),
+        ).toHaveLength(1)
     })
 
     it('keeps the last balances and warns when a background refresh fails', async () => {
         vi.useFakeTimers()
-        mocks.request
-            .mockResolvedValueOnce([makeAccount({ balance: '10', reserved: '0', available: '9' })])
-            .mockRejectedValueOnce(new ApiError(503, 'DB_UNAVAILABLE', 'unavailable'))
+        let accountsCalls = 0
+        mocks.request.mockImplementation(async (method, endpoint) => {
+            if (endpoint === '/transfers') {
+                return emptyTransferHistory()
+            }
+            if (endpoint === '/accounts') {
+                accountsCalls += 1
+                if (accountsCalls === 1) {
+                    return [makeAccount({ balance: '10', reserved: '0', available: '9' })]
+                }
+                throw new ApiError(503, 'DB_UNAVAILABLE', 'unavailable')
+            }
+            throw new Error(`unexpected ${method} ${endpoint}`)
+        })
 
         renderWallet()
         await act(async () => {
@@ -266,7 +334,7 @@ describe('WalletPage', () => {
     })
 
     it('opens the deposit panel from an empty wallet and lets a new user select an asset', async () => {
-        requestByEndpoint(mocks.request, {
+        stubRequest({
             '/accounts': () => [],
             '/assets': () => catalog(),
         })
@@ -291,7 +359,7 @@ describe('WalletPage', () => {
     })
 
     it('moves focus to the panel on open and returns it to the trigger on close', async () => {
-        requestByEndpoint(mocks.request, {
+        stubRequest({
             '/accounts': () => [makeAccount()],
             '/assets': () => catalog(),
         })
@@ -312,7 +380,7 @@ describe('WalletPage', () => {
     })
 
     it('marks only the matching trigger as expanded and links it to the panel', async () => {
-        requestByEndpoint(mocks.request, {
+        stubRequest({
             '/accounts': () => [makeAccount()],
             '/assets': () => catalog(),
         })
@@ -344,7 +412,7 @@ describe('WalletPage', () => {
     })
 
     it('re-selects the row asset when the same row action is clicked again', async () => {
-        requestByEndpoint(mocks.request, {
+        stubRequest({
             '/accounts': () => [
                 makeAccount(),
                 makeAccount({ id: '2', asset_id: '2', symbol: 'USDT' }),
@@ -376,7 +444,7 @@ describe('WalletPage', () => {
     })
 
     it('limits withdrawal to own accounts and preselects the asset from a row', async () => {
-        requestByEndpoint(mocks.request, {
+        stubRequest({
             '/accounts': () => [
                 makeAccount(),
                 makeAccount({
@@ -435,6 +503,9 @@ describe('WalletPage', () => {
             if (endpoint === '/assets') {
                 return catalog()
             }
+            if (endpoint === '/transfers') {
+                return emptyTransferHistory()
+            }
             throw new Error(`unexpected ${method} ${endpoint}`)
         })
 
@@ -462,7 +533,7 @@ describe('WalletPage', () => {
     })
 
     it('creates the transfer controller once and clears feedback on close and on a new operation', async () => {
-        requestByEndpoint(mocks.request, {
+        stubRequest({
             '/accounts': () => [
                 makeAccount(),
                 makeAccount({
@@ -495,7 +566,7 @@ describe('WalletPage', () => {
     })
 
     it('blocks closing and switching the operation while pending or unknown', async () => {
-        requestByEndpoint(mocks.request, {
+        stubRequest({
             '/accounts': () => [
                 makeAccount(),
                 makeAccount({
@@ -548,7 +619,7 @@ describe('WalletPage', () => {
     })
 
     it('shows a restored transfer without an open panel and retries the same operation', async () => {
-        requestByEndpoint(mocks.request, {
+        stubRequest({
             '/accounts': () => [makeAccount()],
             '/assets': () => catalog(),
         })
@@ -605,7 +676,7 @@ describe('WalletPage', () => {
     })
 
     it('shows a rejected restored transfer result without an open panel', async () => {
-        requestByEndpoint(mocks.request, {
+        stubRequest({
             '/accounts': () => [makeAccount()],
             '/assets': () => catalog(),
         })
@@ -629,7 +700,12 @@ describe('WalletPage', () => {
     })
 
     it('renders a restored transfer without accounts and falls back to the asset id', async () => {
-        mocks.request.mockRejectedValue(new ApiError(503, 'DB_UNAVAILABLE', 'unavailable'))
+        mocks.request.mockImplementation(async (_method, endpoint) => {
+            if (endpoint === '/transfers') {
+                return emptyTransferHistory()
+            }
+            throw new ApiError(503, 'DB_UNAVAILABLE', 'unavailable')
+        })
         transferMock.restored = {
             key: 'fallback-key',
             body: { asset_id: '77', direction: 'WITHDRAW', amount: '2' },
@@ -651,7 +727,7 @@ describe('WalletPage', () => {
     })
 
     it('shows a storage error and rechecks it while blocking new transfers', async () => {
-        requestByEndpoint(mocks.request, {
+        stubRequest({
             '/accounts': () => [makeAccount()],
             '/assets': () => catalog(),
         })
@@ -676,7 +752,7 @@ describe('WalletPage', () => {
     })
 
     it('blocks the empty wallet deposit action on a storage error', async () => {
-        requestByEndpoint(mocks.request, {
+        stubRequest({
             '/accounts': () => [],
             '/assets': () => catalog(),
         })
@@ -691,7 +767,7 @@ describe('WalletPage', () => {
     })
 
     it('removes an open panel and shows only the restored attempt with no draft after finish', async () => {
-        requestByEndpoint(mocks.request, {
+        stubRequest({
             '/accounts': () => [
                 makeAccount(),
                 makeAccount({
@@ -745,7 +821,7 @@ describe('WalletPage', () => {
     })
 
     it('blocks operation retry on any storage error while recheck stays available', async () => {
-        requestByEndpoint(mocks.request, {
+        stubRequest({
             '/accounts': () => [makeAccount()],
             '/assets': () => catalog(),
         })

@@ -26,6 +26,7 @@ import {
     type TransferAttempt,
 } from '../recovery'
 import type { TransferBody } from '../types'
+import { transferKeys } from './queries'
 
 export type TransferStatus = 'idle' | 'pending' | 'success' | 'error' | 'unknown'
 
@@ -48,7 +49,6 @@ interface TransferSnapshot extends AttemptSnapshot {
     readonly request: Request | null
 }
 
-const transferHistoryKey = ['transfers'] as const
 const transferTimeoutMs = 15_000
 
 const successMessages: Record<TransferBody['direction'], string> = {
@@ -208,8 +208,11 @@ export function useTransfer() {
     }
 
     function invalidate(unknownAsset: boolean) {
+        // Первый GET истории мог ещё не получить данные: invalidateQueries его не отменит,
+        // поэтому отменяем запрос явно до инвалидации и запускаем свежую загрузку.
+        void cache.cancelQueries({ queryKey: transferKeys.all })
         void cache.invalidateQueries({ queryKey: accountsKeys.all })
-        void cache.invalidateQueries({ queryKey: transferHistoryKey })
+        void cache.invalidateQueries({ queryKey: transferKeys.all })
 
         if (unknownAsset) {
             void cache.invalidateQueries({ queryKey: marketKeys.assets() })

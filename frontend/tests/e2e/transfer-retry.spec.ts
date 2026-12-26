@@ -137,6 +137,17 @@ async function expectUsdtBalances(page: Page, values: [string, string, string]) 
     }
 }
 
+async function expectSingleDepositInHistory(page: Page, transferId: string) {
+    const history = page.getByRole('region', { name: 'История переводов' })
+    await expect(history).toBeVisible({ timeout: 15_000 })
+    await expect(history.getByRole('button', { name: /^Подробности перевода / })).toHaveCount(1)
+    await expect(
+        history.getByRole('button', { name: `Подробности перевода ${transferId}` }),
+    ).toBeVisible()
+    await expect(history.getByText('Выполнено', { exact: true })).toHaveCount(1)
+    await expect(history.getByText('Пополнение', { exact: true })).toHaveCount(1)
+}
+
 function isTransferPostUrl(method: string, url: string) {
     return method === 'POST' && new URL(url).pathname === '/api/v1/transfers'
 }
@@ -349,6 +360,7 @@ test('keeps the same deposit attempt after COMMIT_UNKNOWN and 429, then replays 
 
     // Единственное зачисление: баланс вырос ровно на 100 USDT.
     await expectUsdtBalances(page, ['100', '0', '100'])
+    await expectSingleDepositInHistory(page, committed!.id)
 
     const accounts = await getAccounts(request, api, token)
     const usdt = accounts.find((account) => account.symbol === 'USDT')
@@ -483,6 +495,7 @@ test('restores an unknown deposit after reload and replays the stored attempt on
         .toBe(true)
 
     await expectUsdtBalances(page, ['100', '0', '100'])
+    await expectSingleDepositInHistory(page, committed!.id)
 
     const accounts = await getAccounts(request, api, reloadToken)
     const usdt = accounts.find((account) => account.symbol === 'USDT')
@@ -505,6 +518,7 @@ test('restores an unknown deposit after reload and replays the stored attempt on
 
     await reloadWallet(page)
     await expectUsdtBalances(page, ['100', '0', '100'])
+    await expectSingleDepositInHistory(page, committed!.id)
     await expect(
         page.getByRole('button', { name: 'Повторить ту же операцию', exact: true }),
     ).toHaveCount(0)

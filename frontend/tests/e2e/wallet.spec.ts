@@ -6,6 +6,14 @@ interface CapturedTransfer {
     body: Record<string, unknown>
 }
 
+interface TransferResult {
+    id: string
+    request_key: string
+    direction: string
+    amount: string
+    status: string
+}
+
 async function selectAsset(select: Locator, symbol: string) {
     const options = await select.locator('option').evaluateAll((nodes) =>
         nodes.map((node) => ({
@@ -54,6 +62,7 @@ async function confirmTransfer(page: Page, button: Locator) {
     await button.click()
     const response = await pending
     expect(response.status()).toBe(201)
+    return (await response.json()) as TransferResult
 }
 
 function usdtRow(page: Page) {
@@ -128,8 +137,17 @@ test('deposits and withdraws funds through the real API without request_key', as
         exact: true,
     })
     await expect(confirmDeposit).toBeVisible()
-    await confirmTransfer(page, confirmDeposit)
+    const deposited = await confirmTransfer(page, confirmDeposit)
     await expectUsdtBalances(page, ['100', '0', '100'])
+
+    const history = page.getByRole('region', { name: 'История переводов' })
+    await expect(history).toBeVisible()
+    const detailButtons = history.getByRole('button', { name: /^Подробности перевода / })
+    await expect(detailButtons).toHaveCount(1)
+    await expect(
+        history.getByRole('button', { name: `Подробности перевода ${deposited.id}` }),
+    ).toBeVisible()
+    await expect(history.getByText('Выполнено', { exact: true })).toHaveCount(1)
 
     await page.getByRole('button', { name: 'Вывести USDT', exact: true }).click()
     const withdrawal = page.getByRole('region', { name: 'Вывод' })
@@ -144,11 +162,40 @@ test('deposits and withdraws funds through the real API without request_key', as
         exact: true,
     })
     await expect(confirmWithdrawal).toBeVisible()
-    await confirmTransfer(page, confirmWithdrawal)
+    const withdrawn = await confirmTransfer(page, confirmWithdrawal)
     await expectUsdtBalances(page, ['60', '0', '60'])
+
+    await expect(detailButtons).toHaveCount(2)
+    await expect(history.getByText('Выполнено', { exact: true })).toHaveCount(2)
+    await expect(history.getByText('Пополнение', { exact: true })).toHaveCount(1)
+    await expect(history.getByText('Снятие', { exact: true })).toHaveCount(1)
+
+    const depositDetails = history.getByRole('button', {
+        name: `Подробности перевода ${deposited.id}`,
+    })
+    const withdrawDetails = history.getByRole('button', {
+        name: `Подробности перевода ${withdrawn.id}`,
+    })
+    const [depositBox, withdrawBox] = await Promise.all([
+        depositDetails.boundingBox(),
+        withdrawDetails.boundingBox(),
+    ])
+    expect(depositBox).not.toBeNull()
+    expect(withdrawBox).not.toBeNull()
+    expect(withdrawBox?.y ?? 0).toBeLessThan(depositBox?.y ?? 0)
+
+    const depositKey = deposited.request_key
+    expect(transfers[0]?.key).toBe(depositKey)
+    await depositDetails.click()
+    await expect(history.getByText(depositKey, { exact: true })).toBeVisible()
+    await expect(
+        history.getByRole('button', { name: 'Скопировать ключ', exact: true }),
+    ).toBeVisible()
 
     await page.reload()
     await expectUsdtBalances(page, ['60', '0', '60'])
+    await expect(history).toBeVisible()
+    await expect(detailButtons).toHaveCount(2)
 
     await page.getByRole('button', { name: 'Вывести USDT', exact: true }).click()
     const nextWithdrawal = page.getByRole('region', { name: 'Вывод' })
@@ -211,6 +258,12 @@ async function openWallet(page: Page, amounts: [string, string, string]) {
     await expect(page.getByRole('table', { name: 'Балансы активов' })).toBeVisible()
 }
 
+function balancesTableContainer(page: Page) {
+    return page
+        .locator('[data-slot="table-container"]')
+        .filter({ has: page.getByRole('table', { name: 'Балансы активов' }) })
+}
+
 async function expectNoPageOverflow(page: Page, width: number) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
         width,
@@ -229,7 +282,7 @@ async function expectRowActionsInViewport(page: Page) {
 test('fits ordinary balances on desktop without scrolling the table', async ({ page }) => {
     await openWallet(page, ['1250.75', '100.25', '1150.5'])
 
-    const widths = await page.locator('[data-slot="table-container"]').evaluate((node) => ({
+    const widths = await balancesTableContainer(page).evaluate((node) => ({
         scroll: node.scrollWidth,
         client: node.clientWidth,
     }))
@@ -256,7 +309,7 @@ test('keeps row actions visible with maximum balances and wraps cards on mobile'
     }
 
     // В конце прокрутки последняя числовая колонка не должна прятаться под действиями.
-    await page.locator('[data-slot="table-container"]').evaluate((node) => {
+    await balancesTableContainer(page).evaluate((node) => {
         node.scrollLeft = node.scrollWidth
     })
     await expectRowActionsInViewport(page)
@@ -272,7 +325,7 @@ test('keeps row actions visible with maximum balances and wraps cards on mobile'
 
     await page.setViewportSize({ width: 320, height: 700 })
     await expect(page.getByRole('list', { name: 'Балансы активов' })).toBeVisible()
-    await expect(page.getByRole('table')).toHaveCount(0)
+    await expect(page.getByRole('table', { name: 'Балансы активов' })).toHaveCount(0)
     await expect(page.getByText(balance)).toBeVisible()
     await expect(page.getByText('1000.5').first()).toBeVisible()
     await expect(page.getByText(balance)).toHaveCSS('overflow-wrap', 'anywhere')

@@ -8,6 +8,7 @@ import { marketKeys } from '@/features/market/hooks/queries'
 import { ApiError } from '@/shared/api/error'
 import { attemptStorageKey, storageConflictMessage, storageDeleteMessage } from '../recovery'
 import type { TransferBody } from '../types'
+import { useTransferHistory } from './queries'
 import { useTransfer } from './useTransfer'
 
 type RequestFn = (method: string, endpoint: string, options?: unknown) => Promise<unknown>
@@ -121,6 +122,52 @@ afterEach(() => {
 })
 
 describe('useTransfer', () => {
+    it('cancels an in-flight first history request before invalidating it after success', async () => {
+        const firstPage = deferred<{ items: TransferResult[]; next_before: string | null }>()
+        const stale = completed(firstKey, deposit, { id: '1' })
+        const fresh = completed(secondKey, deposit, { id: '2' })
+        let historyCalls = 0
+        mocks.request.mockImplementation(async (method, endpoint, options) => {
+            if (method === 'GET' && endpoint === '/transfers') {
+                historyCalls += 1
+                if (historyCalls === 1) {
+                    return firstPage.promise
+                }
+                return { items: [fresh], next_before: null }
+            }
+            const { idempotencyKey, body } = options as {
+                idempotencyKey: string
+                body: TransferBody
+            }
+            return completed(idempotencyKey, body)
+        })
+        const { Wrapper } = setup()
+        const { result } = renderHook(
+            () => ({ transfer: useTransfer(), history: useTransferHistory() }),
+            { wrapper: Wrapper },
+        )
+
+        await waitFor(() => expect(mocks.request).toHaveBeenCalledTimes(1))
+        expect(result.current.history.items).toEqual([])
+        expect(result.current.history.isFetching).toBe(true)
+
+        await act(async () => {
+            await result.current.transfer.submit(deposit)
+        })
+        expect(result.current.transfer.status).toBe('success')
+
+        await waitFor(() => expect(historyCalls).toBe(2))
+        await waitFor(() =>
+            expect(result.current.history.items.map((item) => item.id)).toEqual(['2']),
+        )
+
+        await act(async () => {
+            firstPage.resolve({ items: [stale], next_before: null })
+            await firstPage.promise
+        })
+        expect(result.current.history.items.map((item) => item.id)).toEqual(['2'])
+    })
+
     it('saves the attempt before the first send and clears it after a confirmed success', async () => {
         const seen: unknown[] = []
         mocks.request.mockImplementation(async (_method, _endpoint, options) => {
