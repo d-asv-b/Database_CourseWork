@@ -10,12 +10,12 @@ import { App } from './App'
 
 const tokens = () =>
     Response.json({ access_token: 'fixture', expires_in: 60, token_type: 'Bearer' })
-const profile = (permissions: number, id = '1') =>
+const profile = (permissions: number, id = '1', roles = ['TRADER']) =>
     Response.json({
         name: 'Тест',
         email: 'test@example.org',
         id,
-        roles: ['TRADER'],
+        roles,
         permissions,
     })
 const denied = () => new Response(null, { status: 401 })
@@ -59,13 +59,16 @@ function setup(
     permissions?: number,
     initialResponse = denied(),
     userId = freshUserId(),
+    roles = ['TRADER'],
 ) {
     history.replaceState(null, '', path)
     const fetch = vi.fn<typeof globalThis.fetch>()
     if (permissions === undefined) {
         fetch.mockResolvedValueOnce(initialResponse)
     } else {
-        fetch.mockResolvedValueOnce(tokens()).mockResolvedValueOnce(profile(permissions, userId))
+        fetch
+            .mockResolvedValueOnce(tokens())
+            .mockResolvedValueOnce(profile(permissions, userId, roles))
     }
 
     vi.stubGlobal('matchMedia', (query: string) => ({
@@ -384,12 +387,32 @@ it.each(['/', '/trade'])('opens the public terminal for a guest at %s', async (p
     expect(screen.queryByRole('menuitem', { name: 'Кошелёк' })).toBeNull()
 })
 
-it.each(['/wallet', '/settings', '/admin'])('redirects a guest from %s to login', async (path) => {
-    setup(path)
+const adminSections = [
+    { path: 'assets', label: 'Активы', bit: 2 },
+    { path: 'markets', label: 'Рынки', bit: 1 },
+    { path: 'simulation', label: 'Симуляция', bit: 8 },
+    { path: 'analytics', label: 'Аналитика', bit: 0 },
+    { path: 'accounts', label: 'Счета пользователей', bit: 4 },
+]
 
-    await screen.findByRole('heading', { name: 'Вход' })
-    expect(location.pathname).toBe('/login')
-})
+const adminUrls = ['/admin', ...adminSections.map(({ path }) => `/admin/${path}`)]
+
+const primaryNav = () => screen.getByRole('navigation', { name: 'Основная навигация' })
+const adminNav = () => screen.getByRole('navigation', { name: 'Разделы управления' })
+const navLabels = (nav: HTMLElement) =>
+    within(nav)
+        .getAllByRole('link')
+        .map((link) => link.textContent)
+
+it.each(['/wallet', '/settings', ...adminUrls])(
+    'redirects a guest from %s to login',
+    async (path) => {
+        setup(path)
+
+        await screen.findByRole('heading', { name: 'Вход' })
+        expect(location.pathname).toBe('/login')
+    },
+)
 
 it.each(['/', '/login', '/register'])(
     'redirects a signed-in user from %s to trade',
@@ -398,22 +421,110 @@ it.each(['/', '/login', '/register'])(
 
         await screen.findByRole('heading', { name: 'Торговый терминал' })
         expect(location.pathname).toBe('/trade')
-        expect(document.querySelector('nav a[href="/admin"]')).toBeNull()
+        expect(within(primaryNav()).queryByRole('link', { name: 'Управление' })).toBeNull()
     },
 )
 
-it('denies direct access to admin for traders', async () => {
-    setup('/admin', 0)
+it.each(adminUrls)('denies admin URL %s for a trader', async (path) => {
+    setup(path, 0)
 
     await screen.findByRole('heading', { name: /403/ })
     expect(location.pathname).toBe('/403')
+    expect(within(primaryNav()).queryByRole('link', { name: 'Управление' })).toBeNull()
+    expect(screen.queryByRole('navigation', { name: 'Разделы управления' })).toBeNull()
 })
 
-it('uses permissions rather than role names', async () => {
-    setup('/admin', 4)
+it('grants bit-based sections to a full mask without ADMIN but not analytics', async () => {
+    const { fetch } = setup('/admin', 15)
 
-    await screen.findByRole('heading', { name: 'Администрирование' })
-    expect(document.querySelector('nav a[href="/admin"]')).not.toBeNull()
+    await screen.findByRole('heading', { name: 'Управление' })
+    await waitFor(() => expect(location.pathname).toBe('/admin/assets'))
+    await screen.findByRole('heading', { name: 'Активы' })
+    expect(navLabels(adminNav())).toEqual(['Активы', 'Рынки', 'Симуляция', 'Счета пользователей'])
+    expect(within(primaryNav()).getByRole('link', { name: 'Управление' })).toBeDefined()
+    expect(fetch).toHaveBeenCalledTimes(2)
+})
+
+it('denies /admin/analytics without the ADMIN role even with a full mask', async () => {
+    setup('/admin/analytics', 15)
+
+    await screen.findByRole('heading', { name: /403/ })
+    expect(location.pathname).toBe('/403')
+    expect(screen.queryByRole('heading', { name: 'Аналитика' })).toBeNull()
+    expect(screen.queryByRole('navigation', { name: 'Разделы управления' })).toBeNull()
+})
+
+it('redirects the admin index to the first available section', async () => {
+    const { fetch } = setup('/admin', 15, denied(), freshUserId(), ['ADMIN'])
+
+    await screen.findByRole('heading', { name: 'Управление' })
+    await waitFor(() => expect(location.pathname).toBe('/admin/assets'))
+    await screen.findByRole('heading', { name: 'Активы' })
+    expect(navLabels(adminNav())).toEqual(adminSections.map(({ label }) => label))
+    expect(within(primaryNav()).getByRole('link', { name: 'Управление' })).toBeDefined()
+    expect(fetch).toHaveBeenCalledTimes(2)
+})
+
+it('gives an ADMIN role without permission bits access to analytics only', async () => {
+    const { fetch } = setup('/admin', 0, denied(), freshUserId(), ['ADMIN'])
+
+    await screen.findByRole('heading', { name: 'Управление' })
+    await waitFor(() => expect(location.pathname).toBe('/admin/analytics'))
+    await screen.findByRole('heading', { name: 'Аналитика' })
+    expect(navLabels(adminNav())).toEqual(['Аналитика'])
+    expect(
+        within(adminNav()).getByRole('link', { name: 'Аналитика' }).getAttribute('aria-current'),
+    ).toBe('page')
+    expect(within(primaryNav()).getByRole('link', { name: 'Управление' })).toBeDefined()
+    expect(fetch).toHaveBeenCalledTimes(2)
+})
+
+it('shows only sections available for partial admin rights', async () => {
+    const { fetch } = setup('/admin', 2, denied(), freshUserId(), ['TRADER'])
+
+    await screen.findByRole('heading', { name: 'Управление' })
+    await waitFor(() => expect(location.pathname).toBe('/admin/assets'))
+    await screen.findByRole('heading', { name: 'Активы' })
+    expect(navLabels(adminNav())).toEqual(['Активы'])
+    expect(
+        within(adminNav()).getByRole('link', { name: 'Активы' }).getAttribute('aria-current'),
+    ).toBe('page')
+    expect(within(primaryNav()).getByRole('link', { name: 'Управление' })).toBeDefined()
+    expect(fetch).toHaveBeenCalledTimes(2)
+})
+
+it.each(adminSections)(
+    'opens $label directly for an administrator and marks its link active',
+    async ({ path, label }) => {
+        const { fetch } = setup(`/admin/${path}`, 15, denied(), freshUserId(), ['ADMIN'])
+
+        await screen.findByRole('heading', { name: 'Управление' })
+        await screen.findByRole('heading', { name: label })
+        expect(navLabels(adminNav())).toEqual(adminSections.map((section) => section.label))
+        expect(
+            within(adminNav()).getByRole('link', { name: label }).getAttribute('aria-current'),
+        ).toBe('page')
+        expect(fetch).toHaveBeenCalledTimes(2)
+    },
+)
+
+it.each(adminSections.filter(({ bit }) => bit > 0))(
+    'blocks /admin/$path independently without mounting its content',
+    async ({ path, label, bit }) => {
+        setup(`/admin/${path}`, 15 & ~bit, denied(), freshUserId(), ['ADMIN'])
+
+        await screen.findByRole('heading', { name: /403/ })
+        expect(location.pathname).toBe('/403')
+        expect(screen.queryByRole('heading', { name: label })).toBeNull()
+        expect(screen.queryByRole('navigation', { name: 'Разделы управления' })).toBeNull()
+    },
+)
+
+it('keeps the 403 page available for signed-in users', async () => {
+    setup('/403', 0)
+
+    await screen.findByRole('heading', { name: /403/ })
+    expect(location.pathname).toBe('/403')
 })
 
 it('keeps the not-found page public', async () => {

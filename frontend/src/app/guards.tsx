@@ -1,5 +1,8 @@
 import { Navigate, Outlet, useLocation } from 'react-router'
 import { useAuth } from '@/features/auth/session/useAuth'
+import type { components } from '@/shared/api/generated'
+
+type Profile = components['schemas']['UserProfile']
 
 export function RequireAuth() {
     const { user } = useAuth()
@@ -16,9 +19,9 @@ export function RequireGuest() {
     return user ? <Navigate to={{ pathname: '/trade', search }} replace /> : <Outlet />
 }
 
-export function RequirePermission({ check }: { check: (permissions: number) => boolean }) {
+export function RequirePermission({ check }: { check: (user: Profile) => boolean }) {
     const { user } = useAuth()
-    const allowed = user && check(user.permissions)
+    const allowed = user !== null && check(user)
 
     return allowed ? <Outlet /> : <Navigate to="/403" replace />
 }

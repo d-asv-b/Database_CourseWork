@@ -1,13 +1,15 @@
 import { lazy, Suspense } from 'react'
 import { Navigate, Route, Routes } from 'react-router'
+import { adminSections, availableAdminSections, canAccessAdmin } from '@/features/auth/permissions'
 import { SessionBoundary } from '@/features/auth/session/SessionBoundary'
+import { useAuth } from '@/features/auth/session/useAuth'
+import { AdminLayout, AdminSectionStub } from '@/layouts/AdminLayout'
 import { AuthLayout } from '@/layouts/AuthLayout'
 import { MainLayout } from '@/layouts/MainLayout'
 import { ConnectionPage } from '@/pages/ConnectionPage'
 import { SettingsPage } from '@/pages/SettingsPage'
 import { SectionPage } from '@/pages/SectionPage'
 import { TradePage } from '@/pages/TradePage'
-import { canAccessAdmin } from '@/features/auth/permissions'
 import { RequireAuth, RequireGuest, RequirePermission } from './guards'
 
 const LoginPage = lazy(() => import('@/pages/LoginPage'))
@@ -15,6 +17,18 @@ const RegisterPage = lazy(() => import('@/pages/RegisterPage'))
 const WalletPage = lazy(() =>
     import('@/pages/WalletPage').then((module) => ({ default: module.WalletPage })),
 )
+
+function AdminIndex() {
+    const { user } = useAuth()
+    const sections = user ? availableAdminSections(user) : []
+    const first = sections[0]
+
+    if (!first) {
+        return <Navigate to="/403" replace />
+    }
+
+    return <Navigate to={`/admin/${first.path}`} replace />
+}
 
 export function AppRoutes() {
     return (
@@ -35,15 +49,20 @@ export function AppRoutes() {
                     <Route element={<MainLayout />}>
                         <Route path="settings" element={<SettingsPage />} />
                         <Route element={<RequirePermission check={canAccessAdmin} />}>
-                            <Route
-                                path="admin"
-                                element={
-                                    <SectionPage
-                                        title="Администрирование"
-                                        description="Здесь появятся инструменты управления биржей."
-                                    />
-                                }
-                            />
+                            <Route path="admin" element={<AdminLayout />}>
+                                <Route index element={<AdminIndex />} />
+                                {adminSections.map((section) => (
+                                    <Route
+                                        key={section.path}
+                                        element={<RequirePermission check={section.canAccess} />}
+                                    >
+                                        <Route
+                                            path={section.path}
+                                            element={<AdminSectionStub title={section.label} />}
+                                        />
+                                    </Route>
+                                ))}
+                            </Route>
                         </Route>
                         <Route
                             path="wallet"
