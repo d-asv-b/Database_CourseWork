@@ -95,11 +95,11 @@ describe('permissions', () => {
         expect(canAccessAdmin(profile(mask))).toBe(true)
     })
 
-    it('does not grant access to ReadAnyAccount alone, ADMIN without bits, guests or unknown bits', () => {
+    it('does not grant access to ReadAnyAccount alone, guests or unknown bits', () => {
         expect(canAccessAdmin(profile(Permission.ReadAnyAccount))).toBe(false)
         expect(paths(profile(Permission.ReadAnyAccount))).toEqual([])
-        expect(canAccessAdmin(profile(0, ['ADMIN']))).toBe(false)
-        expect(paths(profile(0, ['ADMIN']))).toEqual([])
+        expect(canAccessAdmin(profile(0, ['ADMIN']))).toBe(true)
+        expect(paths(profile(0, ['ADMIN']))).toEqual(['analytics'])
         expect(canAccessAdmin(profile(0))).toBe(false)
         expect(canAccessAdmin(profile(16))).toBe(false)
         expect(canAccessAdmin(profile(0, []))).toBe(false)
@@ -110,6 +110,7 @@ describe('permissions', () => {
             ['assets', 'Активы'],
             ['markets', 'Рынки'],
             ['simulation', 'Симуляция'],
+            ['analytics', 'Аналитика'],
         ])
     })
 
@@ -121,8 +122,7 @@ describe('permissions', () => {
         expect(paths(profile(bit))).toEqual([path])
     })
 
-    it('does not include removed analytics or accounts sections', () => {
-        expect(adminSections.map(({ path }) => path)).not.toContain('analytics')
+    it('does not include removed accounts sections', () => {
         expect(adminSections.map(({ path }) => path)).not.toContain('accounts')
     })
 
@@ -133,7 +133,7 @@ describe('permissions', () => {
         expect(paths(user)).toEqual(['assets', 'markets', 'simulation'])
     })
 
-    it('keeps ReadAnyAccount alone and ADMIN without bits out of the admin area', () => {
-        expect(paths(profile(15 & ~2 & ~1 & ~8, ['ADMIN']))).toEqual([])
+    it('limits ADMIN with ReadAnyAccount to analytics', () => {
+        expect(paths(profile(15 & ~2 & ~1 & ~8, ['ADMIN']))).toEqual(['analytics'])
     })
 })

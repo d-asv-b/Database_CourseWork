@@ -9,13 +9,14 @@ const sections = [
     { href: '/admin/assets', label: 'Активы' },
     { href: '/admin/markets', label: 'Рынки' },
     { href: '/admin/simulation', label: 'Симуляция' },
+    { href: '/admin/analytics', label: 'Аналитика' },
 ] as const
 
 type Section = (typeof sections)[number]
 
-const [assets, markets, simulation] = sections
+const [assets, markets, simulation, analytics] = sections
 
-const removedSections = ['/admin/analytics', '/admin/accounts'] as const
+const removedSections = ['/admin/accounts'] as const
 
 async function openProfile(page: Page, profile: Profile, path = '/admin') {
     const user = {
@@ -104,10 +105,11 @@ const accessCases: {
     allowed: Section[]
 }[] = [
     {
-        name: 'ManageAssets (2)',
-        profile: { roles: ['TRADER'], permissions: 2 },
-        allowed: [assets],
+        name: 'ADMIN without bits',
+        profile: { roles: ['ADMIN'], permissions: 0 },
+        allowed: [analytics],
     },
+    { name: 'ManageAssets (2)', profile: { roles: ['TRADER'], permissions: 2 }, allowed: [assets] },
     {
         name: 'ManageMarkets (1)',
         profile: { roles: ['TRADER'], permissions: 1 },
@@ -141,10 +143,6 @@ const noAccessCases: { name: string; profile: Profile }[] = [
         name: 'ReadAnyAccount (4) only',
         profile: { roles: ['TRADER'], permissions: 4 },
     },
-    {
-        name: 'ADMIN role with zero permissions',
-        profile: { roles: ['ADMIN'], permissions: 0 },
-    },
 ]
 
 for (const item of noAccessCases) {
@@ -168,7 +166,7 @@ test('shows only the remaining admin sections and removed URLs no longer exist',
     await expectLinks(page, sections)
 
     const nav = adminNav(page)
-    await expect(nav.getByRole('link', { name: 'Аналитика', exact: true })).toHaveCount(0)
+    await expect(nav.getByRole('link', { name: 'Аналитика', exact: true })).toHaveCount(1)
     await expect(nav.getByRole('link', { name: 'Счета пользователей', exact: true })).toHaveCount(0)
 
     for (const path of removedSections) {
@@ -190,7 +188,7 @@ test('navigates admin sections in order and restores the section on reload', asy
     }
 
     await page.reload()
-    await expectSection(page, simulation)
+    await expectSection(page, analytics)
     await expectLinks(page, sections)
 })
 
